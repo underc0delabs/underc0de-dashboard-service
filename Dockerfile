@@ -26,6 +26,8 @@ RUN npm ci --omit=dev
 
 COPY --from=builder /app/build ./build
 COPY migrations ./migrations
+COPY scripts/migration-helpers.cjs ./scripts/migration-helpers.cjs
+COPY seeders ./seeders
 COPY sequelize.config.cjs .sequelizerc ./
 COPY public/uploads ./public/uploads
 RUN mkdir -p public/uploads
