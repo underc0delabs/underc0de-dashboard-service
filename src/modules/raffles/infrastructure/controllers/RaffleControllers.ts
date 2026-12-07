@@ -23,14 +23,6 @@ const getAppUserId = (req: Request): number | null => {
     return Number.isFinite(id) ? id : null;
   }
 
-  const secret = process.env.APP_AUTH_SECRET?.trim();
-  const key = req.header("x-app-auth-key")?.trim();
-  const userId = req.header("x-user-id")?.trim();
-  if (secret && key === secret && userId) {
-    const id = Number(userId);
-    return Number.isFinite(id) ? id : null;
-  }
-
   if (auth?.id) {
     const id = Number(auth.id);
     return Number.isFinite(id) ? id : null;

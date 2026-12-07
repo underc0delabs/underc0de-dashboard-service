@@ -16,7 +16,11 @@ export const SaveUserAction = (
     execute: (body, req) => {
       return new Promise(async (resolve, reject) => {
         try {
-          const authId = req?.auth?.id;
+          const auth = req?.auth ?? {};
+          // Un usuario del panel crea usuarios; antes su id (de AdminUsers) se
+          // tomaba como id de la app y se editaba a otro usuario.
+          const isDashboard = Boolean(auth.isDashboardUser);
+          const authId = isDashboard ? null : auth.id;
           if (authId) {
             const payload: any = {
               name: body.name,
@@ -52,12 +56,14 @@ export const SaveUserAction = (
             name: body.name,
             lastname: body.lastname ?? "",
             phone: body.phone ?? "",
-            email: body.email,
+            // Alta desde la app con token del foro: el email es el de esa cuenta,
+            // no el del formulario (si no, cualquiera podía registrar el email de otro).
+            email: !isDashboard && auth.isNewUser && auth.email ? auth.email : body.email,
             idNumber: body.idNumber ?? "",
             // Valores fijos: antes venían del body y el propio usuario podía darse PRO o
             // cambiar su estado/tipo al registrarse.
             userType: 0,
-            status: true,
+            status: isDashboard && typeof body.status === "boolean" ? body.status : true,
             birthday,
             country: (body as any).country ?? null,
             province: (body as any).province ?? null,

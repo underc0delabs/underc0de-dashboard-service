@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { DependencyManager } from "../../../../dependencyManager.js";
 import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtValidator.js";
-import { jwtOrAppKeyAuth } from "../../../../middlewares/JwtOrAppKeyAuth.js";
+import { jwtOrAppKeyAuth, optionalAuth } from "../../../../middlewares/JwtOrAppKeyAuth.js";
 import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApiRateLimiter.js";
 import { getConnectionControllers } from "../controllers/controllersProvider.js";
 
@@ -37,7 +37,7 @@ const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   const router = Router();
   const path = "connections";
 
-  router.get(`/${path}/resolve`, resolveLimiter, resolve);
+  router.get(`/${path}/resolve`, resolveLimiter, optionalAuth(jwtValidator), resolve);
 
   router.get(`/${path}/share-code`, auth, ensureShareCode);
   router.post(`/${path}/share-code/rotate`, auth, rotateShareCode);
