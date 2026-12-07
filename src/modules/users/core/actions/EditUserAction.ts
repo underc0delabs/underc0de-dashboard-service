@@ -24,7 +24,21 @@ const EDIT_ALLOWED_KEYS = [
   "password",
 ] as const;
 
-const PRIVILEGED_EDIT_KEYS = new Set(["is_pro", "mpPayerId"]);
+/**
+ * Solo el panel los cambia. El email y el usuario vienen del foro (vinculan la cuenta
+ * y deciden quién es el dueño de la suscripción); tipo, estado y contraseña no son
+ * del usuario. La app solo edita datos personales y el email de Mercado Pago.
+ */
+const PRIVILEGED_EDIT_KEYS = new Set([
+  "is_pro",
+  "mpPayerId",
+  "username",
+  "email",
+  "idNumber",
+  "userType",
+  "status",
+  "password",
+]);
 
 /** Normaliza body: acepta mercadopagoEmail (camelCase) y subscriptionStatus / suscription del front */
 const buildUpdatePayload = (
