@@ -23,14 +23,7 @@ const getOptionalViewerId = (req: Request): number | null => {
     return Number.isFinite(id) ? id : null;
   }
 
-  const secret = process.env.APP_AUTH_SECRET?.trim();
-  const key = req.header("x-app-auth-key")?.trim();
-  const userId = req.header("x-user-id")?.trim();
-  if (secret && key === secret && userId) {
-    const id = Number(userId);
-    return Number.isFinite(id) ? id : null;
-  }
-
+  // Sin token válido no hay viewer: X-User-Id solo no identifica a nadie.
   return null;
 };
 
