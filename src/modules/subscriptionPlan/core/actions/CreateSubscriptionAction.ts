@@ -6,6 +6,18 @@ import { IEnvironmentRepository } from "../../../environments/core/repository/IE
 
 const OWNER_PREAPPROVAL_PREFIX = "owner-";
 
+/** Email de Mercado Pago inválido o no permitido: es un error del usuario (400), no del servidor. */
+export class InvalidMercadoPagoEmailException extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidMercadoPagoEmailException";
+  }
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const COLLECTOR_EMAIL_MESSAGE =
+  "Ese es el email de la cuenta de Underc0de que cobra la suscripción. Ingresá el email de tu propia cuenta de Mercado Pago.";
+
 import {
   mapMpCreateStatusToModel,
   mapMpDetailStatusToModel,
@@ -115,25 +127,30 @@ export const CreateSubscriptionAction = (
         if (!userEmail) throw new Error("El usuario no tiene email asociado");
 
         const incomingMpEmail = userData.mercadopagoEmail?.trim?.();
+        if (incomingMpEmail && !EMAIL_RE.test(incomingMpEmail)) {
+          throw new InvalidMercadoPagoEmailException("El email de Mercado Pago no es válido.");
+        }
+
+        const collectorEmail = process.env.MERCADO_PAGO_COLLECTOR_EMAIL?.trim().toLowerCase();
+        // Dueño solo por el email de la cuenta (viene del foro). El email de Mercado Pago lo
+        // escribe el usuario: si contara, cualquiera que pusiera el del cobrador sería PRO gratis.
+        const isCollector = Boolean(collectorEmail) && userEmail.toLowerCase() === collectorEmail;
+        if (isCollector) {
+          return grantOwnerSubscription(user, subscriptionPlanRepository, userRepository);
+        }
+
+        const mpEmail =
+          incomingMpEmail ||
+          (user as any).mercadopago_email?.trim?.() ||
+          userEmail;
+        if (collectorEmail && mpEmail.toLowerCase() === collectorEmail) {
+          throw new InvalidMercadoPagoEmailException(COLLECTOR_EMAIL_MESSAGE);
+        }
         if (incomingMpEmail) {
           await userRepository.edit(
             { mercadopago_email: incomingMpEmail } as any,
             userData.userId
           );
-        }
-
-        const collectorEmail = process.env.MERCADO_PAGO_COLLECTOR_EMAIL?.trim().toLowerCase();
-        const mpEmail =
-          incomingMpEmail ||
-          (user as any).mercadopago_email?.trim?.() ||
-          userEmail;
-        const isCollector =
-          collectorEmail &&
-          (userEmail.toLowerCase() === collectorEmail ||
-            (user as any).mercadopago_email?.trim?.().toLowerCase() === collectorEmail);
-
-        if (isCollector) {
-          return grantOwnerSubscription(user, subscriptionPlanRepository, userRepository);
         }
 
         let transactionAmountRaw: string | number | undefined;
@@ -183,10 +200,8 @@ export const CreateSubscriptionAction = (
         if (axios.isAxiosError(error)) {
           const msg = String(error.response?.data?.message ?? error.response?.data?.error ?? error.message);
           if (/payer and collector cannot be the same/i.test(msg)) {
-            const user = await userRepository.getById(userData.userId);
-            if (user) {
-              return grantOwnerSubscription(user, subscriptionPlanRepository, userRepository);
-            }
+            // Nunca otorgar PRO por esto: el pagador es la cuenta cobradora.
+            throw new InvalidMercadoPagoEmailException(COLLECTOR_EMAIL_MESSAGE);
           }
           throw new Error(`Error al crear suscripción en MercadoPago: ${msg}`);
         }

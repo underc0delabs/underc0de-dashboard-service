@@ -5,6 +5,7 @@ import { ISubscriptionPlanActions } from "../../core/actions/actionsProvider.js"
 import { InvalidIdException } from "../../core/exceptions/InvalidIdException.js";
 import { SubscriptionPlanNotExistException } from "../../core/exceptions/SubscriptionPlanNotExistException.js";
 import { NoActiveSubscriptionToCancelError, AppleSubscriptionManageInSettingsError } from "../../core/actions/CancelSubscriptionAction.js";
+import { InvalidMercadoPagoEmailException } from "../../core/actions/CreateSubscriptionAction.js";
 
 const SUBSCRIPTION_SUCCESS_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1;url=underc0de://subscriptions/success"><title>Pago completado</title></head><body style="font-family:sans-serif;text-align:center;padding:2rem;"><h1>Pago completado</h1><p>Volviendo a la app...</p><script>setTimeout(function(){window.location.href="underc0de://subscriptions/success";},800);</script></body></html>`;
 
@@ -29,6 +30,7 @@ export const SubscriptionPlanControllers = ({
   const errorResponses = createHashMap({
     [SubscriptionPlanNotExistException.name]: (res:Response, error: Error) => ErrorResponse(res,error,404),
     [InvalidIdException.name]:(res:Response, error: Error) => ErrorResponse(res,error,400),
+    [InvalidMercadoPagoEmailException.name]: (res: Response, error: Error) => ErrorResponse(res, error, 400),
   }, (res:Response, error: Error,) => ErrorResponse(res,error)) as any
   return {
     createSubscription(req: Request, res: Response) {

@@ -121,3 +121,34 @@ describe("EditUserAction - activar/desactivar desde el panel", () => {
     assert.equal(userEdits[0].is_pro, undefined);
   });
 });
+
+describe("EditUserAction - lo que el propio usuario puede cambiar", () => {
+  it("desde la app no se puede cambiar email, usuario, tipo, estado ni contraseña", async () => {
+    const userEdits: any[] = [];
+    const action = EditUserAction(
+      { edit: async (d: any) => { userEdits.push(d); }, getById: async () => ({ id: 5, subscriptionPlans: [] }) } as any,
+      { hash: (v: string) => v } as any,
+      { get: async () => ({ subscriptionPlans: [] }) } as any
+    );
+    await action.execute(
+      {
+        name: "Nuevo",
+        mercadopago_email: "pagador@mp.com",
+        email: "cobros@underc0de.test",
+        username: "otro",
+        userType: 1,
+        status: false,
+        password: "x",
+        idNumber: "1",
+      } as any,
+      "5",
+      { isAdminEdit: false }
+    );
+    const sent = userEdits[0];
+    assert.equal(sent.name, "Nuevo");
+    assert.equal(sent.mercadopago_email, "pagador@mp.com");
+    for (const k of ["email", "username", "userType", "status", "password", "idNumber"]) {
+      assert.equal(k in sent, false, `no debería mandar ${k}`);
+    }
+  });
+});
