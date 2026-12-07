@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { DependencyManager } from "../../../../dependencyManager.js";
 import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtValidator.js";
+import { requireDashboardUser } from "../../../../middlewares/RequireDashboardUser.js";
 import { getCategoryControllers } from "../controllers/controllersProvider.js";
 
 const getCategoryRoutes = (dependencyManager: DependencyManager) => {
@@ -12,9 +13,9 @@ const getCategoryRoutes = (dependencyManager: DependencyManager) => {
 
   categoryRouter.get(`/${path}`, get);
   categoryRouter.get(`/${path}/:id`, getById);
-  categoryRouter.post(`/${path}`, [jwtValidator], save);
-  categoryRouter.patch(`/${path}/:id`, [jwtValidator], edit);
-  categoryRouter.delete(`/${path}/:id`, [jwtValidator], remove);
+  categoryRouter.post(`/${path}`, [jwtValidator, requireDashboardUser], save);
+  categoryRouter.patch(`/${path}/:id`, [jwtValidator, requireDashboardUser], edit);
+  categoryRouter.delete(`/${path}/:id`, [jwtValidator, requireDashboardUser], remove);
 
   return categoryRouter;
 };

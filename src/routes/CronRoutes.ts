@@ -23,6 +23,7 @@ interface MercadoPagoSyncState {
   paymentsSaved?: number;
   usersRevoked?: number;
   stalePlansCancelled?: number;
+  subscriptionsFailed?: number;
   error?: string;
 }
 
@@ -152,6 +153,7 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
           paymentsSaved: result?.paymentsSaved ?? 0,
           usersRevoked: result?.usersRevoked ?? 0,
           stalePlansCancelled: result?.stalePlansCancelled ?? 0,
+          subscriptionsFailed: result?.subscriptionsFailed ?? 0,
         };
         console.log("[MP SYNC] Sincronización completada.", {
           subscriptionsCreated: result?.subscriptionsCreated ?? 0,
@@ -159,6 +161,7 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
           paymentsSaved: result?.paymentsSaved ?? 0,
           usersRevoked: result?.usersRevoked ?? 0,
           stalePlansCancelled: result?.stalePlansCancelled ?? 0,
+          subscriptionsFailed: result?.subscriptionsFailed ?? 0,
           duration: `${((Date.now() - new Date(startedAt).getTime()) / 1000).toFixed(1)}s`,
         });
       })

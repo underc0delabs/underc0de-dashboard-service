@@ -35,7 +35,7 @@ const toPlanRow = (sub: any) =>
  * `.find` devolvía el primero por id y podía seguir mostrando "expirado" si ese registro
  * tenía fechas viejas. Tomamos el ACTIVE más reciente por createdAt.
  */
-const pickLatestActiveSubscription = (plans: any[] | undefined): any | null => {
+export const pickLatestActiveSubscription = (plans: any[] | undefined): any | null => {
   if (!plans?.length) return null;
   const actives = plans.map(toPlanRow).filter((p: any) => p?.status === "ACTIVE");
   if (actives.length === 0) return null;
@@ -48,7 +48,7 @@ const pickLatestActiveSubscription = (plans: any[] | undefined): any | null => {
   });
 };
 
-const pickLatestCancelledSubscription = (plans: any[] | undefined): any | null => {
+export const pickLatestCancelledSubscription = (plans: any[] | undefined): any | null => {
   if (!plans?.length) return null;
   const cancelled = plans
     .map(toPlanRow)
@@ -72,6 +72,210 @@ const fullNameWithoutDuplicate = (name?: string | null, lastname?: string | null
   if (n === l) return n;
   if (l && n.endsWith(l)) return n;
   return `${n} ${l}`.trim();
+};
+
+/**
+ * Arma la vista de un usuario con su suscripción vigente y el flag `vip`.
+ * Extraído de `get()` para reutilizarlo (listado paginado, estadísticas del panel).
+ */
+export const mapUserWithSubscriptionInfo = (user: any) => {
+  const userJson = flattenInternalMember(user.toJSON() as Record<string, unknown>) as any;
+  const activeSubscription = pickLatestActiveSubscription(
+    userJson.subscriptionPlans
+  );
+  const cancelledSubscription = activeSubscription
+    ? null
+    : pickLatestCancelledSubscription(userJson.subscriptionPlans);
+  const subscriptionPlan = activeSubscription ?? cancelledSubscription;
+
+  let subscriptionStatus = null;
+  let isUpToDate = null;
+  let lastPayment = null;
+  let nextPaymentDate = null;
+
+  if (activeSubscription) {
+    subscriptionStatus = activeSubscription.status;
+    nextPaymentDate = activeSubscription.nextPaymentDate;
+    lastPayment = activeSubscription.payments?.[0] || null;
+
+    if (nextPaymentDate) {
+      const nextPayment = new Date(nextPaymentDate);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      if (nextPayment > today) {
+        isUpToDate = true;
+      } else if (lastPayment) {
+        const lastPaymentDate = new Date(lastPayment.paidAt);
+        lastPaymentDate.setHours(0, 0, 0, 0);
+        isUpToDate = lastPaymentDate >= nextPayment;
+      } else {
+        isUpToDate = false;
+      }
+    } else {
+      if (lastPayment) {
+        const lastPaymentDate = new Date(lastPayment.paidAt);
+        const today = new Date();
+        const daysSinceLastPayment = Math.floor((today.getTime() - lastPaymentDate.getTime()) / (1000 * 60 * 60 * 24));
+        isUpToDate = daysSinceLastPayment < 30;
+      } else {
+        isUpToDate = false;
+      }
+    }
+  } else if (cancelledSubscription) {
+    subscriptionStatus = 'CANCELLED';
+    nextPaymentDate = cancelledSubscription.nextPaymentDate;
+    lastPayment = cancelledSubscription.payments?.[0] || null;
+    if (nextPaymentDate) {
+      const end = new Date(nextPaymentDate);
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      isUpToDate = end >= startOfToday;
+    } else if (lastPayment) {
+      const lastPaymentDate = new Date(lastPayment.paidAt);
+      const today = new Date();
+      const daysSinceLastPayment = Math.floor(
+        (today.getTime() - lastPaymentDate.getTime()) / (1000 * 60 * 60 * 24)
+      );
+      isUpToDate = daysSinceLastPayment < 30;
+    } else {
+      isUpToDate = false;
+    }
+  }
+
+  // No forzar "expirado" solo por isUpToDate: si el plan en DB es ACTIVE, el usuario
+  // puede estar al día aun con fechas desfasadas; isUpToDate queda en el payload para
+  // filtros o UI secundaria.
+  const displayStatus = activeSubscription
+    ? subscriptionStatus
+    : cancelledSubscription
+      ? 'CANCELLED'
+      : subscriptionStatus;
+
+  if (
+    activeSubscription &&
+    isInternalPreapprovalId(activeSubscription.mpPreapprovalId)
+  ) {
+    isUpToDate = true;
+  }
+
+  const vip = resolveUserVip({
+    is_pro: userJson.is_pro,
+    activeSubscription,
+    cancelledSubscription,
+    isUpToDate,
+    subscriptionPlans: userJson.subscriptionPlans,
+  });
+
+  return {
+    ...userJson,
+    fullName: fullNameWithoutDuplicate(userJson.name, userJson.lastname),
+    vip,
+    subscription: buildPendingSubscriptionView(
+      userJson.subscriptionPlans,
+      activeSubscription,
+      cancelledSubscription,
+      vip
+    ) ?? (subscriptionPlan ? {
+      id: subscriptionPlan.id,
+      status: displayStatus,
+      rawStatus: subscriptionStatus,
+      provider: subscriptionPlan.provider ?? 'mercadopago',
+      startedAt: subscriptionPlan.startedAt,
+      nextPaymentDate: nextPaymentDate ?? subscriptionPlan.nextPaymentDate,
+      isUpToDate: isUpToDate,
+      lastPayment: lastPayment ? {
+        id: lastPayment.id,
+        amount: lastPayment.amount,
+        currency: lastPayment.currency,
+        paidAt: lastPayment.paidAt,
+      } : null,
+    } : null),
+  };
+};
+
+/** Campos que admiten filtro exacto por query string (mismos que `get`). */
+const USER_FILTER_FIELDS = [
+  "id",
+  "username",
+  "name",
+  "lastname",
+  "phone",
+  "email",
+  "idNumber",
+  "userType",
+  "birthday",
+  "country",
+  "province",
+  "status",
+  "fcmToken",
+  "mpPayerId",
+  "mercadopago_email",
+  "is_pro",
+  "createdAt",
+  "updatedAt",
+];
+
+/** Mismos includes que `get` (planes + último pago de cada plan). */
+const subscriptionIncludes = (withInternalMember: boolean): any[] => [
+  ...(withInternalMember
+    ? [{ model: InternalMember, as: "internalMember", required: false }]
+    : []),
+  {
+    model: SubscriptionPlan,
+    as: "subscriptionPlans",
+    required: false,
+    include: [
+      {
+        model: Payment,
+        as: "payments",
+        required: false,
+        separate: true,
+        order: [["paidAt", "DESC"]],
+        limit: 1,
+      },
+    ],
+  },
+];
+
+/**
+ * Usuarios que pueden ser PRO o tener suscripción (is_pro o alguna fila en SubscriptionPlans),
+ * ya mapeados con `mapUserWithSubscriptionInfo`. El resto de los usuarios nunca es VIP
+ * (ver resolveUserVip), así que alcanza para contar PRO sin traer toda la tabla.
+ */
+const listSubscriptionCandidates = async (where: any = {}): Promise<any[]> => {
+  const rows = await UserModel.findAll({
+    where: {
+      [Op.and]: [
+        where,
+        {
+          [Op.or]: [
+            { is_pro: true },
+            {
+              id: {
+                [Op.in]: Sequelize.literal(
+                  '(SELECT "userId" FROM "SubscriptionPlans" WHERE "userId" IS NOT NULL)'
+                ),
+              },
+            },
+          ],
+        },
+      ],
+    },
+    attributes: [
+      "id",
+      "username",
+      "name",
+      "lastname",
+      "email",
+      "is_pro",
+      "status",
+      "country",
+      "createdAt",
+    ],
+    include: subscriptionIncludes(false),
+  });
+  return rows.map(mapUserWithSubscriptionInfo);
 };
 
 export const MongoUserRepository = (): IUserRepository => ({
@@ -165,124 +369,119 @@ export const MongoUserRepository = (): IUserRepository => ({
       ]
     });
 
-    const usersWithSubscriptionInfo = users.map((user: any) => {
-      const userJson = flattenInternalMember(user.toJSON() as Record<string, unknown>) as any;
-      const activeSubscription = pickLatestActiveSubscription(
-        userJson.subscriptionPlans
-      );
-      const cancelledSubscription = activeSubscription
-        ? null
-        : pickLatestCancelledSubscription(userJson.subscriptionPlans);
-      const subscriptionPlan = activeSubscription ?? cancelledSubscription;
-
-      let subscriptionStatus = null;
-      let isUpToDate = null;
-      let lastPayment = null;
-      let nextPaymentDate = null;
-
-      if (activeSubscription) {
-        subscriptionStatus = activeSubscription.status;
-        nextPaymentDate = activeSubscription.nextPaymentDate;
-        lastPayment = activeSubscription.payments?.[0] || null;
-
-        if (nextPaymentDate) {
-          const nextPayment = new Date(nextPaymentDate);
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-
-          if (nextPayment > today) {
-            isUpToDate = true;
-          } else if (lastPayment) {
-            const lastPaymentDate = new Date(lastPayment.paidAt);
-            lastPaymentDate.setHours(0, 0, 0, 0);
-            isUpToDate = lastPaymentDate >= nextPayment;
-          } else {
-            isUpToDate = false;
-          }
-        } else {
-          if (lastPayment) {
-            const lastPaymentDate = new Date(lastPayment.paidAt);
-            const today = new Date();
-            const daysSinceLastPayment = Math.floor((today.getTime() - lastPaymentDate.getTime()) / (1000 * 60 * 60 * 24));
-            isUpToDate = daysSinceLastPayment < 30;
-          } else {
-            isUpToDate = false;
-          }
-        }
-      } else if (cancelledSubscription) {
-        subscriptionStatus = 'CANCELLED';
-        nextPaymentDate = cancelledSubscription.nextPaymentDate;
-        lastPayment = cancelledSubscription.payments?.[0] || null;
-        if (nextPaymentDate) {
-          const end = new Date(nextPaymentDate);
-          const startOfToday = new Date();
-          startOfToday.setHours(0, 0, 0, 0);
-          isUpToDate = end >= startOfToday;
-        } else if (lastPayment) {
-          const lastPaymentDate = new Date(lastPayment.paidAt);
-          const today = new Date();
-          const daysSinceLastPayment = Math.floor(
-            (today.getTime() - lastPaymentDate.getTime()) / (1000 * 60 * 60 * 24)
-          );
-          isUpToDate = daysSinceLastPayment < 30;
-        } else {
-          isUpToDate = false;
-        }
-      }
-
-      // No forzar "expirado" solo por isUpToDate: si el plan en DB es ACTIVE, el usuario
-      // puede estar al día aun con fechas desfasadas; isUpToDate queda en el payload para
-      // filtros o UI secundaria.
-      const displayStatus = activeSubscription
-        ? subscriptionStatus
-        : cancelledSubscription
-          ? 'CANCELLED'
-          : subscriptionStatus;
-
-      if (
-        activeSubscription &&
-        isInternalPreapprovalId(activeSubscription.mpPreapprovalId)
-      ) {
-        isUpToDate = true;
-      }
-
-      const vip = resolveUserVip({
-        is_pro: userJson.is_pro,
-        activeSubscription,
-        cancelledSubscription,
-        isUpToDate,
-        subscriptionPlans: userJson.subscriptionPlans,
-      });
-
-      return {
-        ...userJson,
-        fullName: fullNameWithoutDuplicate(userJson.name, userJson.lastname),
-        vip,
-        subscription: buildPendingSubscriptionView(
-          userJson.subscriptionPlans,
-          activeSubscription,
-          cancelledSubscription,
-          vip
-        ) ?? (subscriptionPlan ? {
-          id: subscriptionPlan.id,
-          status: displayStatus,
-          rawStatus: subscriptionStatus,
-          provider: subscriptionPlan.provider ?? 'mercadopago',
-          startedAt: subscriptionPlan.startedAt,
-          nextPaymentDate: nextPaymentDate ?? subscriptionPlan.nextPaymentDate,
-          isUpToDate: isUpToDate,
-          lastPayment: lastPayment ? {
-            id: lastPayment.id,
-            amount: lastPayment.amount,
-            currency: lastPayment.currency,
-            paidAt: lastPayment.paidAt,
-          } : null,
-        } : null),
-      };
-    });
+    const usersWithSubscriptionInfo = users.map(mapUserWithSubscriptionInfo);
 
     return {
       users: usersWithSubscriptionInfo,
+    };
+  },
+  listSubscriptionCandidates,
+  /**
+   * Listado paginado con búsqueda y filtros (solo se usa si llegan page/per_page/q/filter/sort).
+   * Respuesta: { users, pagination: { total, page, per_page, pages, counts } }.
+   */
+  async getPage(query: any = {}) {
+    const page = Math.max(1, parseInt(String(query.page ?? "1"), 10) || 1);
+    const perPage = Math.min(
+      200,
+      Math.max(1, parseInt(String(query.per_page ?? "25"), 10) || 25)
+    );
+    const search = String(query.q ?? "").trim();
+    const filter = String(query.filter ?? "all").trim().toLowerCase();
+    const sortable: Record<string, string> = {
+      id: "id",
+      username: "username",
+      name: "name",
+      email: "email",
+      createdAt: "createdAt",
+      created_at: "createdAt",
+      birthday: "birthday",
+    };
+    const sortKey = sortable[String(query.sort ?? "createdAt")] ?? "createdAt";
+    const sortDir =
+      String(query.order ?? query.dir ?? "desc").toLowerCase() === "asc"
+        ? "ASC"
+        : "DESC";
+
+    const conditions: any[] = [];
+    for (const key of USER_FILTER_FIELDS) {
+      const val = query[key];
+      if (val !== undefined && val !== null && val !== "") {
+        conditions.push({ [key]: val });
+      }
+    }
+    if (search) {
+      const like = `%${sanitizeIlikeLiteralFragment(search)}%`;
+      const or: any[] = [
+        { username: { [Op.iLike]: like } },
+        { name: { [Op.iLike]: like } },
+        { lastname: { [Op.iLike]: like } },
+        { email: { [Op.iLike]: like } },
+        { mercadopago_email: { [Op.iLike]: like } },
+        { phone: { [Op.iLike]: like } },
+        { idNumber: { [Op.iLike]: like } },
+      ];
+      if (/^\d+$/.test(search) && search.length < 10) {
+        or.push({ id: Number(search) });
+      }
+      conditions.push({ [Op.or]: or });
+    }
+    if (filter === "active") conditions.push({ status: true });
+    if (filter === "inactive") conditions.push({ status: false });
+    const baseWhere: any = conditions.length ? { [Op.and]: conditions } : {};
+
+    // Clasificación PRO con la misma lógica que el listado completo (resolveUserVip).
+    const candidates = await listSubscriptionCandidates(baseWhere);
+    const proIds: number[] = [];
+    const cancelledIds: number[] = [];
+    const pendingIds: number[] = [];
+    for (const u of candidates as any[]) {
+      if (u.vip) proIds.push(Number(u.id));
+      else if (String(u.subscription?.status ?? "").toUpperCase() === "CANCELLED")
+        cancelledIds.push(Number(u.id));
+      else if (String(u.subscription?.status ?? "").toUpperCase() === "PENDING")
+        pendingIds.push(Number(u.id));
+    }
+    const idsOrNone = (ids: number[]) => ({ id: { [Op.in]: ids.length ? ids : [-1] } });
+    let where: any = baseWhere;
+    if (filter === "pro") where = { [Op.and]: [baseWhere, idsOrNone(proIds)] };
+    if (filter === "free" && proIds.length)
+      where = { [Op.and]: [baseWhere, { id: { [Op.notIn]: proIds } }] };
+    if (filter === "cancelled") where = { [Op.and]: [baseWhere, idsOrNone(cancelledIds)] };
+    if (filter === "pending") where = { [Op.and]: [baseWhere, idsOrNone(pendingIds)] };
+
+    const [total, totalBase] = await Promise.all([
+      UserModel.count({ where }),
+      UserModel.count({ where: baseWhere }),
+    ]);
+    const rows = await UserModel.findAll({
+      where,
+      attributes: { exclude: ["password"] },
+      include: subscriptionIncludes(true),
+      order: [
+        [sortKey, sortDir],
+        ["id", sortDir],
+      ],
+      limit: perPage,
+      offset: (page - 1) * perPage,
+    });
+
+    return {
+      users: rows.map(mapUserWithSubscriptionInfo),
+      pagination: {
+        total,
+        page,
+        per_page: perPage,
+        pages: Math.max(1, Math.ceil(total / perPage)),
+        records: rows.length,
+        counts: {
+          all: totalBase,
+          pro: proIds.length,
+          free: totalBase - proIds.length,
+          cancelled: cancelledIds.length,
+          pending: pendingIds.length,
+        },
+      },
     };
   },
   async getOneByEmailIgnoreCase(email: string, includePassword = false) {

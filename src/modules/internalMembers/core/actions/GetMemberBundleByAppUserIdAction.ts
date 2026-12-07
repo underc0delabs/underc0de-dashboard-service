@@ -1,3 +1,8 @@
+import {
+  FORUM_STATUS,
+  MERCADOPAGO_STATUS,
+  SUBSCRIPTION_STATUS,
+} from "../domain/memberIntegrationStatuses.js";
 import { IUserRepository } from "../../../users/core/repository/IMongoUserRepository.js";
 import { UserNotExistException } from "../../../users/core/exceptions/UserNotExistException.js";
 import { IInternalMemberRepository } from "../repository/IInternalMemberRepository.js";
@@ -24,10 +29,16 @@ export const GetMemberBundleByAppUserIdAction = (
     if (!user) {
       throw new UserNotExistException();
     }
-    let member = await internalMemberRepository.findByAppUserId(Number(appUserId));
-    if (!member) {
-      member = await internalMemberRepository.createForAppUserId(Number(appUserId));
-    }
+    // Solo lectura: si todavía no existe el registro se devuelve uno vacío sin guardarlo.
+    // Los PATCH/POST de foro, Mercado Pago y suscripción lo crean cuando hace falta.
+    const member: any =
+      (await internalMemberRepository.findByAppUserId(Number(appUserId))) ?? {
+        id: null,
+        appUserId: Number(appUserId),
+        forumStatus: FORUM_STATUS.NOT_LINKED,
+        mercadopagoStatus: MERCADOPAGO_STATUS.NOT_CONFIGURED,
+        subscriptionStatus: SUBSCRIPTION_STATUS.NONE,
+      };
 
     const subsResult = await subscriptionPlanRepository.get({
       userId: Number(appUserId),

@@ -37,7 +37,15 @@ export const UserControllers = ({
       })
     },
     edit(req: Request, res: Response) {
-      const editExecution = edit.execute(req.body, req.params.id)
+      const auth = (req as any).auth as { role?: string } | undefined;
+      const b = req.body ?? {};
+      const allowed =
+        auth?.role === "admin"
+          ? ["name", "email", "password", "role", "status"]
+          : ["name", "password"]; // Editor editando su propio perfil (ver requireAdminRoleOrSelf)
+      const body: any = {};
+      for (const k of allowed) if (b[k] !== undefined) body[k] = b[k];
+      const editExecution = edit.execute(body, req.params.id)
       editExecution.then(user => {
         const message =`${name} editad${pronoun} correctamente`
         SuccessResponse(res,200,message,user)
