@@ -54,12 +54,14 @@ export const SaveUserAction = (
             phone: body.phone ?? "",
             email: body.email,
             idNumber: body.idNumber ?? "",
-            userType: body.userType ?? 0,
-            status: body.status ?? true,
+            // Valores fijos: antes venían del body y el propio usuario podía darse PRO o
+            // cambiar su estado/tipo al registrarse.
+            userType: 0,
+            status: true,
             birthday,
             country: (body as any).country ?? null,
             province: (body as any).province ?? null,
-            is_pro: body.vip ?? false,
+            is_pro: false,
             mercadopago_email:
               (body as any).mercadopago_email ??
               (body as any).mercadopagoEmail ??

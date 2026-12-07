@@ -16,7 +16,7 @@ const getSubscriptionPlanRoutes = (dependencyManager: DependencyManager) => {
     subscriptionPlanRouter.post(`/subscriptions/apple/restore`, [jwtValidator], restoreAppleSubscription)
     subscriptionPlanRouter.post(`/subscriptions/create`, [jwtValidator], createSubscription)
     subscriptionPlanRouter.post(`/subscriptions/cancel`, [jwtValidator], cancelUserSubscription)
-    subscriptionPlanRouter.get(`/${path}`,[jwtValidator], get)
+    subscriptionPlanRouter.get(`/${path}`,[jwtValidator, requireAdmin], get)
     subscriptionPlanRouter.get(`/${path}/sync-mercadopago`, [jwtValidator, requireAdmin], syncMercadoPago)
     subscriptionPlanRouter.post(`/subscriptions/confirm`, [validateMercadoPagoWebhook], confirmSubscription)
     subscriptionPlanRouter.post(`/subscriptions/refresh-status`, [jwtValidator], refreshSubscriptionStatus)

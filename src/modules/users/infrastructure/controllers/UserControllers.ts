@@ -41,6 +41,15 @@ export const UserControllers = ({
   ) as any;
   return {
     save(req: Request, res: Response) {
+      if ((req as any).auth?.isDashboardUser) {
+        // Desde el panel se crean miembros con POST /admin/members/provision.
+        return res.status(400).json({
+          status: 400,
+          success: false,
+          msg: "Desde el panel usá Alta miembro (POST /admin/members/provision)",
+          result: null,
+        });
+      }
       const saveExecution = save.execute(req.body, req);
       saveExecution
         .then((user) => {
@@ -82,9 +91,9 @@ export const UserControllers = ({
     get(req: Request, res: Response) {
       const getExecution = getAll.execute(req.query);
       getExecution
-        .then(({ users }) => {
+        .then(({ users, pagination }) => {
           const message = `${name}s obtenid${pronoun}s con exito`;
-          SuccessResponse(res, 200, message, users);
+          SuccessResponse(res, 200, message, users, pagination);
         })
         .catch((error) => {
           errorResponses[error.name](res, error);

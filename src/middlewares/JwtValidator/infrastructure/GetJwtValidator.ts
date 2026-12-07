@@ -11,6 +11,15 @@ export type AuthPayload = {
   id: string;
   isAdmin: boolean;
   isDashboardUser?: boolean;
+  /** Solo usuarios del panel: "admin" | "editor". */
+  role?: string;
+};
+
+const getAdminRecordField = (adminUser: any, key: string): unknown => {
+  if (!adminUser || typeof adminUser !== "object") return undefined;
+  if (typeof adminUser.get === "function") return adminUser.get(key);
+  if (typeof adminUser.toJSON === "function") return adminUser.toJSON()[key];
+  return adminUser[key];
 };
 
 const isActiveAccount = (status: unknown): boolean => status !== false;
@@ -76,21 +85,27 @@ const getJwtValidator = (
     const tryDashboardToken = async (): Promise<boolean> => {
       if (!secret) return false;
       try {
-        const decoded = jwt.verify(token, secret) as { id: string | number };
+        const decoded = jwt.verify(token, secret) as { id: string | number; typ?: string };
         const id = String(decoded.id);
-        const adminUser = await adminUserRepository.getById(id);
-        if (adminUser) {
-          if (!isActiveAccount(getAdminRecordStatus(adminUser))) {
+        // Los ids de AdminUsers y Users se superponen (1, 2, 3...). Antes se buscaba primero
+        // en AdminUsers, así que un usuario de la app con el mismo id que un admin obtenía
+        // permisos de admin. Ahora solo los tokens emitidos por el login del panel
+        // (typ: "admin") se resuelven contra AdminUsers; el resto, solo contra Users.
+        if (decoded.typ === "admin") {
+          const adminUser = await adminUserRepository.getById(id);
+          if (!adminUser || !isActiveAccount(getAdminRecordStatus(adminUser))) {
             return false;
           }
           (req as any).auth = {
             id,
             isAdmin: true,
             isDashboardUser: true,
+            role: String(getAdminRecordField(adminUser, "rol") ?? "").toLowerCase(),
           } as AuthPayload;
           next();
           return true;
         }
+        if (decoded.typ && decoded.typ !== "app") return false;
         const appUser = await userRepository.getById(id);
         if (appUser && (appUser as any).status !== false) {
           (req as any).auth = {

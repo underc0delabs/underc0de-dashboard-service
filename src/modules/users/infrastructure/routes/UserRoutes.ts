@@ -36,13 +36,13 @@ const getUserRoutes = (dependencyManager: DependencyManager) => {
   userRouter.post(`/login`, login);
   userRouter.post(`/${path}/refresh-token`, refreshToken);
   userRouter.post(`/${path}`, [jwtValidator], save);
-  userRouter.get(`/${path}`, [jwtValidator], get);
+  userRouter.get(`/${path}`, [jwtValidator, requireDashboardUser], get);
   userRouter.get(
     `/admin/${path}/birthdays`,
     [jwtValidator, requireDashboardUser],
     getUsersBirthdays,
   );
-  userRouter.get(`/${path}/metrics`, [jwtValidator], getMetrics);
+  userRouter.get(`/${path}/metrics`, [jwtValidator, requireDashboardUser], getMetrics);
   userRouter.post(`/${path}/fcm-token`, [jwtOrAppKeyAuth(jwtValidator)], saveFcmToken);
   userRouter.post(
     `/${path}/link-subscription`,
@@ -58,8 +58,10 @@ const getUserRoutes = (dependencyManager: DependencyManager) => {
     linkSubscription
   );
   userRouter.get(`/${path}/get-by-username/:username`, getByUsername);
-  userRouter.get(`/${path}/me`, authMeOrPatch, getMe);
-  userRouter.get(`/${path}/:id`, [jwtValidator], getById);
+  // /me siempre devuelve al usuario autenticado (auth.id); allowOnlySelfOrAdmin acá daba 403
+  // porque no hay :id en la ruta.
+  userRouter.get(`/${path}/me`, [jwtOrAppKeyAuth(jwtValidator)], getMe);
+  userRouter.get(`/${path}/:id`, [jwtValidator, allowOnlySelfOrAdmin], getById);
   userRouter.patch(`/admin/${path}/:id`, [jwtValidator, requireAdmin], edit);
   userRouter.post(
     `/admin/${path}/:id/mercadopago-reconcile`,
@@ -77,7 +79,7 @@ const getUserRoutes = (dependencyManager: DependencyManager) => {
     authMeOrPatch,
     deactivateAccount
   );
-  userRouter.delete(`/${path}/:id`, [jwtValidator], remove);
+  userRouter.delete(`/${path}/:id`, [jwtValidator, requireDashboardUser], remove);
   return userRouter;
 };
 const getJwtValidator = (dependencyManager: DependencyManager) => {

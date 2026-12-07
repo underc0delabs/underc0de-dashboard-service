@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { DependencyManager } from "../../../../dependencyManager.js";
 import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtValidator.js";
+import { requireAdminRole } from "../../../../middlewares/RequireAdminRole.js";
 import { getEnvironmentControllers } from "../controllers/controllersProvider.js";
 
 const getEnvironmentRoutes = (dependencyManager: DependencyManager) => {
@@ -10,7 +11,7 @@ const getEnvironmentRoutes = (dependencyManager: DependencyManager) => {
   const path = "environments";
 
   environmentRouter.get(`/${path}/:key`, [jwtValidator], getEnvironment);
-  environmentRouter.patch(`/${path}/:key`, [jwtValidator], updateEnvironment);
+  environmentRouter.patch(`/${path}/:key`, [jwtValidator, requireAdminRole], updateEnvironment);
 
   return environmentRouter;
 };

@@ -112,6 +112,9 @@ const cancelUserStaleActiveMpPlans = async (
   }
 };
 
+/** Evita dos sync simultáneos (cron nocturno + botón del panel) dentro del mismo proceso. */
+let syncInProgress = false;
+
 export interface ISyncMercadoPagoSubscriptionsAction {
   execute: () => Promise<any>;
 }
@@ -124,16 +127,31 @@ export const SyncMercadoPagoSubscriptionsAction = (
 ): ISyncMercadoPagoSubscriptionsAction => {
   return {
     execute: async () => {
+      if (syncInProgress) {
+        throw new Error("Ya hay una sincronización con Mercado Pago en curso");
+      }
+      syncInProgress = true;
+      try {
+        return await runSync();
+      } finally {
+        syncInProgress = false;
+      }
+    },
+  };
+
+  async function runSync() {
       const mpSubscriptions = await mercadoPagoSyncService.syncSubscriptions();
       console.log("[MP SYNC] Suscripciones desde MP:", mpSubscriptions.length);
 
       let subscriptionsCreated = 0;
       let subscriptionsUpdated = 0;
       let paymentsSaved = 0;
+      let subscriptionsFailed = 0;
 
       if (mpSubscriptions.length > 0) {
       for (const mpSub of mpSubscriptions) {
         const preapprovalId = String(mpSub.id);
+        try {
 
         const existing = await subscriptionPlanRepository.getOne({
           mpPreapprovalId: preapprovalId,
@@ -212,8 +230,24 @@ export const SyncMercadoPagoSubscriptionsAction = (
               subscriptionPayload.status === "ACTIVE",
               plans
             ),
-            mpPayerId: String(mpSub.payer_id),
           };
+          // mpPayerId es único: si el pagador ya está vinculado a otro usuario (p. ej. una
+          // persona que paga dos cuentas), no se pisa y se deja registrado para revisión.
+          if (mpSub.payer_id != null) {
+            const payerId = String(mpSub.payer_id);
+            const owner = await userRepository.getOne({ mpPayerId: payerId });
+            const ownerId = (owner as any)?.id ?? (owner as any)?.toJSON?.()?.id;
+            if (!owner || String(ownerId) === String(effectiveUserId)) {
+              userUpdatePayload.mpPayerId = payerId;
+            } else {
+              console.warn("[MP SYNC] payer_id ya vinculado a otro usuario; no se reasigna", {
+                preapprovalId,
+                payerId,
+                userId: effectiveUserId,
+                vinculadoA: ownerId,
+              });
+            }
+          }
           const hasMercadopagoEmail = (user as any)?.mercadopago_email?.trim?.();
           if (payerEmail && !hasMercadopagoEmail) {
             userUpdatePayload.mercadopago_email = payerEmail;
@@ -244,6 +278,13 @@ export const SyncMercadoPagoSubscriptionsAction = (
           } as any);
 
           paymentsSaved++;
+        }
+        } catch (error: any) {
+          subscriptionsFailed++;
+          console.error("[MP SYNC] Error procesando suscripción; se continúa con las demás", {
+            preapprovalId,
+            message: error?.message ?? String(error),
+          });
         }
       }
       }
@@ -303,7 +344,7 @@ export const SyncMercadoPagoSubscriptionsAction = (
         paymentsSaved,
         usersRevoked: revokedCount,
         stalePlansCancelled,
+        subscriptionsFailed,
       };
-    },
-  };
+  }
 };
