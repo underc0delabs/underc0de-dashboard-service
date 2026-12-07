@@ -1,0 +1,95 @@
+import { randomBytes } from "node:crypto";
+
+/**
+ * Códigos de error propios: UC-<ÁREA>-<NÚMERO>.
+ *
+ * Cada respuesta de error lleva `code` (qué pasó) y `ref` (cuál de todas las veces):
+ * con la ref se encuentra la línea exacta en el log del servidor ("[ERR <ref>]"),
+ * incluido el stack de los 500.
+ *
+ * Si un error no tiene código específico, se arma uno genérico con el área de la
+ * ruta y el status HTTP (por ejemplo UC-RAF-404 para /raffles).
+ */
+export const ERROR_CODES = {
+  // Sesión y permisos
+  AUTH_NO_TOKEN: "UC-AUTH-001", // la petición no trae token
+  AUTH_BAD_PREFIX: "UC-AUTH-002", // falta "Bearer "
+  AUTH_INVALID_TOKEN: "UC-AUTH-003", // token inválido (firma, formato, foro lo rechazó)
+  AUTH_EXPIRED: "UC-AUTH-004", // token vencido
+  AUTH_CLAIM_MISMATCH: "UC-AUTH-005", // X-User-Id no es el dueño del token
+  AUTH_WRONG_CREDENTIALS: "UC-AUTH-006", // usuario o contraseña incorrectos
+  AUTH_NOT_CONFIGURED: "UC-AUTH-500", // el servidor no tiene secretos de JWT
+  // Pedido mal formado
+  REQ_INVALID_ID: "UC-REQ-001",
+  // Usuarios
+  USR_NOT_FOUND: "UC-USR-001",
+  USR_NOT_ACTIVE: "UC-USR-002",
+  USR_CREATE_FROM_PANEL: "UC-USR-003", // el panel debe usar Alta miembro
+  FCM_USER_NOT_FOUND: "UC-FCM-001", // token push antes de que exista el usuario
+  // Suscripciones / Mercado Pago
+  SUB_NOT_FOUND: "UC-SUB-001",
+  MP_EMAIL_INVALID: "UC-MP-001", // formato de email inválido
+  MP_EMAIL_IS_COLLECTOR: "UC-MP-002", // pusieron el email de la cuenta que cobra
+  MP_API_ERROR: "UC-MP-003", // Mercado Pago rechazó o falló la creación
+  MP_PRICE_NOT_CONFIGURED: "UC-MP-004", // falta MERCADO_PAGO_PRICE
+  MP_NO_EMAIL: "UC-MP-005", // el usuario no tiene ningún email para pagar
+  // Interno
+  SRV_INTERNAL: "UC-SRV-500",
+} as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+
+/** Error con código propio y status HTTP. */
+export class CodedError extends Error {
+  constructor(
+    public readonly code: ErrorCode | string,
+    message: string,
+    public readonly status: number = 400,
+    name = "CodedError"
+  ) {
+    super(message);
+    this.name = name;
+  }
+}
+
+/** Código por nombre de excepción, para las que ya existían. */
+export const CODE_BY_ERROR_NAME: Record<string, string> = {
+  UserNotExistException: ERROR_CODES.USR_NOT_FOUND,
+  UserNotActiveException: ERROR_CODES.USR_NOT_ACTIVE,
+  WrongCredentialsException: ERROR_CODES.AUTH_WRONG_CREDENTIALS,
+  InvalidIdException: ERROR_CODES.REQ_INVALID_ID,
+  SubscriptionPlanNotExistException: ERROR_CODES.SUB_NOT_FOUND,
+};
+
+export const isUcCode = (value: unknown): value is string =>
+  typeof value === "string" && /^UC-[A-Z0-9]+-[A-Z0-9]+$/.test(value);
+
+export const newErrorRef = (): string => randomBytes(3).toString("hex");
+
+/** Área a partir de la ruta: /api/v1/raffles/3 -> RAF. */
+export const areaFromPath = (path: string): string => {
+  const clean = (path || "").split("?")[0];
+  const parts = clean.split("/").filter(Boolean);
+  const start = parts[0] === "api" ? (parts[1]?.startsWith("v") ? 2 : 1) : 0;
+  const segment = parts[start] ?? "gen";
+  const letters = segment.replace(/[^a-zA-Z]/g, "").toUpperCase();
+  return (letters || "GEN").slice(0, 3);
+};
+
+export const defaultErrorCode = (path: string, status: number): string =>
+  `UC-${areaFromPath(path)}-${status}`;
+
+/** Errores que no deben llegar tal cual al usuario (pueden filtrar SQL o detalles internos). */
+const INTERNAL_ERROR_NAME = /^(Sequelize|AxiosError|TypeError|ReferenceError|SyntaxError|RangeError)/;
+
+export const isInternalError = (error: unknown): boolean => {
+  const name = (error as any)?.name;
+  return typeof name === "string" && INTERNAL_ERROR_NAME.test(name);
+};
+
+export const resolveErrorCode = (error: unknown): string | undefined => {
+  const own = (error as any)?.code;
+  if (isUcCode(own)) return own;
+  const name = (error as any)?.name;
+  return typeof name === "string" ? CODE_BY_ERROR_NAME[name] : undefined;
+};

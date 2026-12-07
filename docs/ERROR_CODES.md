@@ -1,0 +1,50 @@
+# Códigos de error
+
+Cada error que ve un usuario termina en `[CÓDIGO · ref XXXXXX]`, por ejemplo:
+
+> Mercado Pago no pudo crear la suscripción: … [UC-MP-003 · ref 32ec76]
+
+- **Código:** indica qué pasó (tabla de abajo).
+- **ref:** identifica esa ocurrencia puntual. En el servidor:
+  `pm2 logs underc0de-dashboard-service --nostream --lines 5000 | grep "ERR 32ec76"`.
+  Si es un 500, también queda el stack con la misma ref.
+
+Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las tres primeras letras de la ruta, por ejemplo `UC-RAF-404` para `/raffles`.
+
+## Backend (`src/helpers/errorCodes.ts`)
+
+| Código | Significado |
+|---|---|
+| UC-AUTH-001 | La petición no trae token |
+| UC-AUTH-002 | Falta el prefijo `Bearer` |
+| UC-AUTH-003 | Token inválido (firma o formato, o el foro lo rechazó) |
+| UC-AUTH-004 | Token vencido |
+| UC-AUTH-005 | `X-User-Id` no corresponde al dueño del token |
+| UC-AUTH-006 | Usuario o contraseña incorrectos |
+| UC-AUTH-500 | El servidor no tiene configurados los secretos de JWT |
+| UC-REQ-001 | Id inválido |
+| UC-USR-001 | El usuario no existe |
+| UC-USR-002 | El usuario no está activo |
+| UC-USR-003 | Se intentó crear un miembro desde el panel con `POST /users` (hay que usar Alta miembro) |
+| UC-FCM-001 | Token de notificaciones enviado antes de que exista el usuario |
+| UC-SUB-001 | La suscripción no existe |
+| UC-MP-001 | El email de Mercado Pago tiene un formato inválido |
+| UC-MP-002 | El email de Mercado Pago es el de la cuenta que cobra |
+| UC-MP-003 | Mercado Pago rechazó o falló al crear la suscripción (el mensaje trae el detalle de MP) |
+| UC-MP-004 | Falta configurar `MERCADO_PAGO_PRICE` |
+| UC-MP-005 | El usuario no tiene ningún email para pagar |
+| UC-SRV-500 | Error interno: buscar la ref en el log para ver el stack |
+
+## App (`underc0demobileapp/src/Utils/errorCode.ts`)
+
+| Código | Significado |
+|---|---|
+| UC-APP-000 | Error no previsto en la app |
+| UC-APP-001 | El teléfono no tiene conexión |
+| UC-APP-002 | No se pudo conectar con el servidor (DNS, TLS, servidor caído) |
+| UC-APP-003 | El servidor tardó demasiado en responder |
+| UC-APP-004 | La sesión venció y no se pudo renovar |
+| UC-APP-005 | La respuesta del servidor no se pudo interpretar |
+| UC-APP-006 | No se pudo abrir el checkout de Mercado Pago |
+| UC-FOR-001 | El foro rechazó la operación (el mensaje es el del foro) |
+| UC-HTTP-xxx | Respuesta HTTP con error que no trae código propio |

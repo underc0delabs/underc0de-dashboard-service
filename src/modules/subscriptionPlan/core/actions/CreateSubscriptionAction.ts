@@ -3,14 +3,14 @@ import { MercadoPagoGateway } from "../../../../services/mercadopagoService/core
 import { ISubscriptionPlanRepository } from "../repository/ISubscriptionPlanRepository.js";
 import { IUserRepository } from "../../../users/core/repository/IMongoUserRepository.js";
 import { IEnvironmentRepository } from "../../../environments/core/repository/IEnvironmentRepository.js";
+import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
 
 const OWNER_PREAPPROVAL_PREFIX = "owner-";
 
 /** Email de Mercado Pago inválido o no permitido: es un error del usuario (400), no del servidor. */
-export class InvalidMercadoPagoEmailException extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "InvalidMercadoPagoEmailException";
+export class InvalidMercadoPagoEmailException extends CodedError {
+  constructor(message: string, code: string = ERROR_CODES.MP_EMAIL_INVALID) {
+    super(code, message, 400, "InvalidMercadoPagoEmailException");
   }
 }
 
@@ -124,7 +124,13 @@ export const CreateSubscriptionAction = (
         if (!user) throw new Error("Usuario no encontrado");
 
         const userEmail = (user as any).email?.trim?.();
-        if (!userEmail) throw new Error("El usuario no tiene email asociado");
+        if (!userEmail) {
+          throw new CodedError(
+            ERROR_CODES.MP_NO_EMAIL,
+            "Tu cuenta no tiene un email asociado. Completá tu perfil e intentá de nuevo.",
+            400
+          );
+        }
 
         const incomingMpEmail = userData.mercadopagoEmail?.trim?.();
         if (incomingMpEmail && !EMAIL_RE.test(incomingMpEmail)) {
@@ -144,7 +150,10 @@ export const CreateSubscriptionAction = (
           (user as any).mercadopago_email?.trim?.() ||
           userEmail;
         if (collectorEmail && mpEmail.toLowerCase() === collectorEmail) {
-          throw new InvalidMercadoPagoEmailException(COLLECTOR_EMAIL_MESSAGE);
+          throw new InvalidMercadoPagoEmailException(
+            COLLECTOR_EMAIL_MESSAGE,
+            ERROR_CODES.MP_EMAIL_IS_COLLECTOR
+          );
         }
         if (incomingMpEmail) {
           await userRepository.edit(
@@ -162,7 +171,11 @@ export const CreateSubscriptionAction = (
         }
         transactionAmountRaw = transactionAmountRaw ?? process.env.MERCADO_PAGO_PRICE;
         if (transactionAmountRaw == null || String(transactionAmountRaw).trim() === "") {
-          throw new Error("MERCADO_PAGO_PRICE no está configurado. Configuralo en Environments o en la variable de entorno.");
+          throw new CodedError(
+            ERROR_CODES.MP_PRICE_NOT_CONFIGURED,
+            "La suscripción PRO no está disponible en este momento (falta configurar el precio).",
+            500
+          );
         }
         const transactionAmount = Number(transactionAmountRaw);
         const alreadyPaidPreapprovalId = await resolvePreviousPendingCheckouts(
@@ -201,9 +214,16 @@ export const CreateSubscriptionAction = (
           const msg = String(error.response?.data?.message ?? error.response?.data?.error ?? error.message);
           if (/payer and collector cannot be the same/i.test(msg)) {
             // Nunca otorgar PRO por esto: el pagador es la cuenta cobradora.
-            throw new InvalidMercadoPagoEmailException(COLLECTOR_EMAIL_MESSAGE);
+            throw new InvalidMercadoPagoEmailException(
+              COLLECTOR_EMAIL_MESSAGE,
+              ERROR_CODES.MP_EMAIL_IS_COLLECTOR
+            );
           }
-          throw new Error(`Error al crear suscripción en MercadoPago: ${msg}`);
+          throw new CodedError(
+            ERROR_CODES.MP_API_ERROR,
+            `Mercado Pago no pudo crear la suscripción: ${msg}`,
+            422
+          );
         }
         throw error;
       }
