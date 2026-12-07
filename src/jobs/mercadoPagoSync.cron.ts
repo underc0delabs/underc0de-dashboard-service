@@ -49,14 +49,15 @@ const runMercadoPagoSync = async (dependencyManager: DependencyManager) => {
     paymentsSaved: result?.paymentsSaved ?? 0,
     usersRevoked: result?.usersRevoked ?? 0,
     stalePlansCancelled: result?.stalePlansCancelled ?? 0,
+    subscriptionsFailed: result?.subscriptionsFailed ?? 0,
   });
   return result;
 };
 
 export function startMercadoPagoSyncCron(dependencyManager: DependencyManager) {
-  /** Cada 6 horas (03:00, 09:00, 15:00, 21:00 ART). Complementa webhook + sync manual del admin. */
+  /** Una vez por día a las 03:00 ART. Complementa webhook + sync manual del admin. */
   cron.schedule(
-    "0 */6 * * *",
+    "0 3 * * *",
     async () => {
       try {
         await runMercadoPagoSync(dependencyManager);

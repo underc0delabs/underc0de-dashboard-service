@@ -30,6 +30,7 @@ export const LoginUserAction = (
           const token = await generateJWT(
             String(user.id),
             ADMIN_TOKEN_EXPIRES_SECONDS,
+            { typ: "admin" },
           );
           resolve({
             user: {

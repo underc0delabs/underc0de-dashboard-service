@@ -17,11 +17,13 @@ export const EditAdminUserAction = (
           if (password) {
             body.password = hashService.hash(password);
           }
-          await AdminUserRepository.edit({
-            ...body,
-            rol: body.role == "editor" ? "Editor" : "Admin",
-            updatedAt: new Date(),
-          }, id);
+          // Antes: sin `role` en el body, el usuario pasaba a Admin.
+          const { role, ...rest } = body as any;
+          const changes: any = { ...rest, updatedAt: new Date() };
+          if (role !== undefined && role !== null && role !== "") {
+            changes.rol = String(role).toLowerCase() === "editor" ? "Editor" : "Admin";
+          }
+          await AdminUserRepository.edit(changes, id);
           const result = await AdminUserRepository.getById(id);
           resolve(result);
         } catch (error) {
