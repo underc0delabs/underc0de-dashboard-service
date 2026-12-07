@@ -1,4 +1,5 @@
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
+import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
 
 export interface ISaveFcmTokenAction {
   execute: (body: { token: string; userId: string }) => Promise<any>;
@@ -13,7 +14,14 @@ export const SaveFcmTokenAction = (
         try {
           const user = await UserRepository.getById(body.userId);
           if (!user) {
-            reject(new Error("User not found"));
+            // Pasa cuando la app registra el token push antes de completar el alta.
+            reject(
+              new CodedError(
+                ERROR_CODES.FCM_USER_NOT_FOUND,
+                "Todavía no hay un usuario para registrar las notificaciones.",
+                404
+              )
+            );
             return;
           }
           /** Solo fcmToken: el objeto user de getById trae relaciones anidadas y rompe el UPDATE. */

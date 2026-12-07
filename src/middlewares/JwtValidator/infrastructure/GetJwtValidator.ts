@@ -1,3 +1,4 @@
+import { ERROR_CODES } from "../../../helpers/errorCodes.js";
 import axios from "axios";
 import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
@@ -56,6 +57,7 @@ const getJwtValidator = (
         status: 401,
         success: false,
         msg: "No hay token en la petición",
+        code: ERROR_CODES.AUTH_NO_TOKEN,
         type: "auth",
       });
     }
@@ -67,6 +69,7 @@ const getJwtValidator = (
         status: 401,
         success: false,
         msg: "Se necesita el prefijo Bearer",
+        code: ERROR_CODES.AUTH_BAD_PREFIX,
         type: "auth",
       });
     }
@@ -79,6 +82,7 @@ const getJwtValidator = (
         status: 500,
         success: false,
         msg: "Configuración de JWT no disponible",
+        code: ERROR_CODES.AUTH_NOT_CONFIGURED,
         type: "auth",
       });
     }
@@ -118,7 +122,13 @@ const getJwtValidator = (
     };
 
     const reject401 = (msg = "Token no válido") => {
-      res.status(401).json({ status: 401, success: false, msg, type: "auth" });
+      res.status(401).json({
+        status: 401,
+        success: false,
+        msg,
+        code: ERROR_CODES.AUTH_CLAIM_MISMATCH,
+        type: "auth",
+      });
       return true as const;
     };
 
@@ -309,6 +319,7 @@ const getJwtValidator = (
         status: 401,
         success: false,
         msg: isExpired ? "Sesión expirada" : "Token no válido",
+        code: isExpired ? ERROR_CODES.AUTH_EXPIRED : ERROR_CODES.AUTH_INVALID_TOKEN,
         type: "auth",
       });
     } catch (error: any) {
@@ -316,6 +327,10 @@ const getJwtValidator = (
         status: 401,
         success: false,
         msg: error?.name === "TokenExpiredError" ? "Sesión expirada" : "Token no válido",
+        code:
+          error?.name === "TokenExpiredError"
+            ? ERROR_CODES.AUTH_EXPIRED
+            : ERROR_CODES.AUTH_INVALID_TOKEN,
         type: "auth",
       });
     }

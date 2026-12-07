@@ -1,3 +1,4 @@
+import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import { Request, Response } from "express";
 import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
 import { createHashMap } from "../../../../helpers/utils.js";
@@ -7,7 +8,8 @@ import { UserNotActiveException } from "../../core/exceptions/UserNotActiveExcep
 import { UserNotExistException } from "../../core/exceptions/UserNotExistException.js";
 import { WrongCredentialsException } from "../../core/exceptions/WrongCredentialsException.js";
 const name = "Usuario";
-const pronoun = "o";
+const pronoun = "o";
+
 const sameText = (a: unknown, b: unknown) =>
   typeof a === "string" &&
   typeof b === "string" &&
@@ -80,6 +82,7 @@ export const UserControllers = ({
           status: 400,
           success: false,
           msg: "Desde el panel usá Alta miembro (POST /admin/members/provision)",
+          code: ERROR_CODES.USR_CREATE_FROM_PANEL,
           result: null,
         });
       }

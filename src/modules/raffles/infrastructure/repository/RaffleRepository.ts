@@ -81,8 +81,15 @@ const toRaffleRow = (row: unknown): RaffleRow => {
 
 const notDeletedWhere = { deletedAt: null };
 
+/** Los ids de sorteo son UUID: con otro valor Postgres tira error (500) en vez de "no existe". */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (id: unknown): boolean => typeof id === "string" && UUID_RE.test(id);
+
 export const RaffleRepository = () => ({
   async findById(id: string): Promise<RaffleRow | null> {
+    if (!isUuid(id)) {
+      return null;
+    }
     const row = await Raffle.findOne({ where: { id, ...notDeletedWhere } });
     return row ? toRaffleRow(row) : null;
   },
@@ -169,6 +176,9 @@ export const RaffleRepository = () => ({
       deletedAt: Date | null;
     }>,
   ): Promise<RaffleRow | null> {
+    if (!isUuid(id)) {
+      return null;
+    }
     const row = await Raffle.findOne({ where: { id, ...notDeletedWhere } });
     if (!row) {
       return null;
@@ -178,6 +188,9 @@ export const RaffleRepository = () => ({
   },
 
   async softDelete(id: string): Promise<boolean> {
+    if (!isUuid(id)) {
+      return false;
+    }
     const row = await Raffle.findOne({ where: { id, ...notDeletedWhere } });
     if (!row) {
       return false;
