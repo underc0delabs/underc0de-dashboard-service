@@ -34,6 +34,11 @@ export const ERROR_CODES = {
   SSO_NO_FORUM_ACCOUNT: "UC-SSO-004", // no hay cuenta del foro con ese email: crearla
   SSO_FORUM_ACCOUNT_BLOCKED: "UC-SSO-005", // la cuenta del foro está baneada o sin activar
   SSO_FORUM_UNAVAILABLE: "UC-SSO-006", // no se pudo consultar la base del foro
+  // Notificaciones
+  NTF_NOT_FOUND: "UC-NTF-001", // la notificación no existe o no es del usuario
+  NTF_INVALID_PAYLOAD: "UC-NTF-002", // título/cuerpo/tipo/targetId inválidos
+  NTF_INVALID_AUDIENCE: "UC-NTF-003", // audiencia inválida
+  NTF_INVALID_PREFERENCES: "UC-NTF-004", // preferencias con claves o valores inválidos
   // Suscripciones / Mercado Pago
   SUB_NOT_FOUND: "UC-SUB-001",
   MP_EMAIL_INVALID: "UC-MP-001", // formato de email inválido
