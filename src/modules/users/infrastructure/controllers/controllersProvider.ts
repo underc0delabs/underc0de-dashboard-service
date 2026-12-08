@@ -12,6 +12,7 @@ import { MercadoPagoSyncService } from "../../../../services/mercadopagoService/
 import { MercadoPagoGateway } from "../../../../services/mercadopagoService/core/gateway/mercadoPagoGateway.js";
 import { IInternalMemberRepository } from "../../../internalMembers/core/repository/IInternalMemberRepository.js";
 import { IFileStorageService } from "../../../merchants/infrastructure/services/FileStorageService.js";
+import type { IReferralActions } from "../../../referrals/core/actions/referralActions.js";
 
 export const getUserControllers = (dependencyManager: DependencyManager) => {
   const UserRepository = getUserRepository(dependencyManager);
@@ -44,9 +45,26 @@ export const getUserControllers = (dependencyManager: DependencyManager) => {
     mercadoPagoSyncService,
     internalMemberRepository,
     fileStorageService,
-    mercadoPagoGateway
+    mercadoPagoGateway,
+    buildOnUserCreated(dependencyManager)
   );
   return UserControllers(UserActions);
+};
+
+/** Alta con código de invitación: registra el referido y acredita las chances extra. */
+const buildOnUserCreated = (dependencyManager: DependencyManager) => {
+  const referralActions = dependencyManager.resolve(
+    "referralActions"
+  ) as IReferralActions;
+  return async (user: any, body: any) => {
+    const code = body?.referralCode;
+    const userId = Number(user?.id);
+    if (!code || !Number.isFinite(userId)) return;
+    const result = await referralActions.registerReferral(userId, code);
+    if (!result.ok) {
+      console.info(`[referrals] alta ${userId} sin referido: ${result.reason}`);
+    }
+  };
 };
 
 const getRefreshTokenRepository = (dependencyManager: DependencyManager) => {

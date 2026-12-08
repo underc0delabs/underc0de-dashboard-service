@@ -2,6 +2,7 @@ import { DependencyManager } from "../dependencyManager.js"
 import { UserModuleInitializer } from "./users/userModule.js"
 import { AdminUserModuleInitializer } from "./adminUsers/adminUserModule.js"
 import { MerchantModuleInitializer } from "./merchants/merchantModule.js"
+import { NotificationModuleInitializer } from "./notifications/notificationsModule.js"
 import { PushNotificationModuleInitializer } from "./pushNotifications/pushNotificationModule.js"
 import { SubscriptionPlanModuleInitializer } from "./subscriptionPlan/subscriptionPlanModule.js"
 import { PaymentModuleInitializer } from "./payment/paymentModule.js"
@@ -10,9 +11,12 @@ import { InternalMemberModuleInitializer } from "./internalMembers/internalMembe
 import { CategoryModuleInitializer } from "./categories/categoryModule.js"
 import { ConnectionModuleInitializer } from "./connections/connectionModule.js"
 import { RaffleModuleInitializer } from "./raffles/raffleModule.js"
+import { ReferralModuleInitializer } from "./referrals/referralModule.js"
 import { BingoModuleInitializer } from "./bingo/bingoModule.js"
 import { EventModuleInitializer } from "./events/eventModule.js"
 import { ForumLibraryModuleInitializer } from "./forumLibrary/forumLibraryModule.js"
+import { GamificationModuleInitializer } from "./gamification/gamificationModule.js"
+import { WalletModuleInitializer } from "./wallet/walletModule.js"
 
 const ModulesInitializer = (dependencyManager:DependencyManager) => {
     UserModuleInitializer(dependencyManager)
@@ -20,11 +24,15 @@ const ModulesInitializer = (dependencyManager:DependencyManager) => {
     MerchantModuleInitializer(dependencyManager)
     CategoryModuleInitializer(dependencyManager)
     ConnectionModuleInitializer(dependencyManager)
+    WalletModuleInitializer(dependencyManager)
     RaffleModuleInitializer(dependencyManager)
+    ReferralModuleInitializer(dependencyManager)
     BingoModuleInitializer(dependencyManager)
     EventModuleInitializer(dependencyManager)
     ForumLibraryModuleInitializer(dependencyManager)
+    GamificationModuleInitializer(dependencyManager)
     PushNotificationModuleInitializer(dependencyManager)
+    NotificationModuleInitializer(dependencyManager)
     SubscriptionPlanModuleInitializer(dependencyManager)
     PaymentModuleInitializer(dependencyManager)
     InternalMemberModuleInitializer(dependencyManager)

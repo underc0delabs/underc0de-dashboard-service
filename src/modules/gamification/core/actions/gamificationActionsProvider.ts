@@ -1,0 +1,372 @@
+import { getFileUrl } from "../../../../helpers/file-url.js";
+import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
+import { UserNotActiveException } from "../../../users/core/exceptions/UserNotActiveException.js";
+import { UserNotExistException } from "../../../users/core/exceptions/UserNotExistException.js";
+import type {
+  GamificationUserRow,
+  IGamificationRepository,
+  UserBadgeRow,
+} from "../../infrastructure/repository/GamificationRepository.js";
+import type {
+  ForumActivitySnapshot,
+  IForumActivityGateway,
+} from "../../infrastructure/gateways/forumActivityGateway.js";
+import { BADGE_CATALOG, BadgeCategory, findBadge } from "../domain/badgeCatalog.js";
+import {
+  accountAgeDays,
+  BadgeMetrics,
+  evaluateBadges,
+  isProfileComplete,
+  pendingAwards,
+} from "../domain/badgeEvaluator.js";
+import { parseMonth, toArgentinaDay, toArgentinaMonth } from "../domain/argentinaDay.js";
+import { computeStreaks, StreakSummary } from "../domain/streaks.js";
+import {
+  computeMonthlyPoints,
+  LEADERBOARD_POINTS,
+  LEADERBOARD_TOP_SIZE,
+  PointsBreakdown,
+  rankUsers,
+  RankedUser,
+} from "../domain/leaderboardPoints.js";
+
+export interface BadgeView {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  category: BadgeCategory;
+  awarded: boolean;
+  awardedAt: string | null;
+  /** null en las del foro cuando no hay datos del foro. */
+  progress: { current: number | null; target: number };
+}
+
+export interface MyBadgesResult {
+  badges: BadgeView[];
+  /** Insignias otorgadas en ESTE pedido (para la celebración en la app). */
+  newlyAwarded: string[];
+  streak: StreakSummary;
+  forumDataAvailable: boolean;
+}
+
+export interface PublicBadge {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  awardedAt: string;
+}
+
+export interface ActivityResult {
+  day: string;
+  streak: StreakSummary;
+  forumLevel: number | null;
+}
+
+export interface LeaderboardEntry {
+  position: number;
+  username: string;
+  avatarUrl: string | null;
+  level: number | null;
+  points: number;
+  isSelf: boolean;
+}
+
+export interface LeaderboardResult {
+  month: string;
+  generatedAt: string;
+  pointsTable: typeof LEADERBOARD_POINTS;
+  totalParticipants: number;
+  entries: LeaderboardEntry[];
+  me: {
+    position: number | null;
+    points: number;
+    level: number | null;
+    breakdown: PointsBreakdown;
+  } | null;
+}
+
+export interface IGamificationActions {
+  getMyBadges(userId: number, forumToken?: string | null): Promise<MyBadgesResult>;
+  getPublicBadges(userId: number): Promise<PublicBadge[]>;
+  recordActivity(userId: number, forumToken?: string | null): Promise<ActivityResult>;
+  getLeaderboard(month: string | undefined, viewerId: number | null): Promise<LeaderboardResult>;
+  /** Evalúa y guarda insignias sin datos del foro (job periódico). */
+  evaluateBadgesForUser(userId: number): Promise<string[]>;
+}
+
+const sameText = (a: unknown, b: unknown) =>
+  typeof a === "string" &&
+  typeof b === "string" &&
+  a.trim() !== "" &&
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+type RankedWithAvatar = RankedUser & { avatar: string | null };
+
+interface CachedRanking {
+  expiresAt: number;
+  ranked: RankedWithAvatar[];
+  breakdowns: Map<number, PointsBreakdown>;
+}
+
+const RANKING_CACHE_TTL_MS = 60_000;
+
+export const getGamificationActions = (
+  repository: IGamificationRepository,
+  forumGateway: IForumActivityGateway,
+  now: () => Date = () => new Date(),
+): IGamificationActions => {
+  const rankingCache = new Map<string, CachedRanking>();
+
+  const requireActiveUser = async (userId: number): Promise<GamificationUserRow> => {
+    if (!Number.isFinite(userId) || userId <= 0) throw new UserNotExistException();
+    const user = await repository.findUser(userId);
+    if (!user) throw new UserNotExistException();
+    if (user.status === false) throw new UserNotActiveException();
+    return user;
+  };
+
+  /**
+   * Consulta el foro solo si el token del foro es del mismo usuario (por
+   * username o email) y solo lo que haga falta. Cualquier error → sin datos.
+   */
+  const readForum = async (
+    user: GamificationUserRow,
+    forumToken: string | null | undefined,
+    options: { includeTotal: boolean; includeLevel: boolean },
+  ): Promise<ForumActivitySnapshot | null> => {
+    const token = forumToken?.trim();
+    if (!token || (!options.includeTotal && !options.includeLevel)) return null;
+    const identity = forumGateway.readIdentity(token);
+    if (!identity) return null;
+    const owns =
+      sameText(identity.memberName, user.username) || sameText(identity.email, user.email);
+    if (!owns) return null;
+    try {
+      return await forumGateway.fetchSnapshot(token, options);
+    } catch {
+      return null;
+    }
+  };
+
+  const buildMetrics = async (
+    user: GamificationUserRow,
+    forumPosts: number | null,
+  ): Promise<BadgeMetrics> => {
+    const counts = await repository.getBadgeCounts(user.id, user.email);
+    return {
+      profileComplete: isProfileComplete(user) ? 1 : 0,
+      raffleEntries: counts.raffleEntries,
+      rafflesWon: counts.rafflesWon,
+      eventsAttended: counts.eventsAttended,
+      connections: counts.connections,
+      isPro: user.is_pro || counts.activePlans > 0 ? 1 : 0,
+      accountAgeDays: accountAgeDays(user.createdAt, now()),
+      forumPosts,
+    };
+  };
+
+  /** Evalúa y otorga lo que falte. Devuelve los ids insertados en esta llamada. */
+  const evaluateAndAward = async (
+    user: GamificationUserRow,
+    forumPosts: number | null,
+    ownedRows?: UserBadgeRow[],
+  ) => {
+    const [metrics, owned] = await Promise.all([
+      buildMetrics(user, forumPosts),
+      ownedRows ? Promise.resolve(ownedRows) : repository.listUserBadges(user.id),
+    ]);
+    const progress = evaluateBadges(metrics);
+    const toAward = pendingAwards(
+      progress,
+      owned.map((row) => row.badgeId),
+    );
+    const awardedAt = now();
+    const newlyAwarded: string[] = [];
+    for (const badgeId of toAward) {
+      if (await repository.awardBadge(user.id, badgeId, awardedAt)) {
+        newlyAwarded.push(badgeId);
+      }
+    }
+    return { progress, owned, newlyAwarded, awardedAt };
+  };
+
+  const computeRanking = async (monthKey: string): Promise<CachedRanking> => {
+    const cached = rankingCache.get(monthKey);
+    if (cached && cached.expiresAt > Date.now()) return cached;
+
+    const range = parseMonth(monthKey)!;
+    const raw = await repository.getMonthlyRawData(range);
+    const candidateIds = new Set<number>([
+      ...raw.raffleEntries.keys(),
+      ...raw.connections.keys(),
+      ...raw.eventCheckins.keys(),
+      ...raw.badges.keys(),
+      ...raw.activeDays.keys(),
+    ]);
+    const users = await repository.findActiveUsersByIds(Array.from(candidateIds));
+    const breakdowns = new Map<number, PointsBreakdown>();
+    const scored = users.map((user) => {
+      const breakdown = computeMonthlyPoints({
+        raffleEntries: raw.raffleEntries.get(user.id) ?? 0,
+        connections: raw.connections.get(user.id) ?? 0,
+        eventCheckins: raw.eventCheckins.get(user.id) ?? 0,
+        badges: raw.badges.get(user.id) ?? 0,
+        activeDays: raw.activeDays.get(user.id) ?? [],
+      });
+      breakdowns.set(user.id, breakdown);
+      return { userId: user.id, username: user.username, points: breakdown.total };
+    });
+    const avatars = new Map(users.map((user) => [user.id, user.avatar]));
+    const ranked: RankedWithAvatar[] = rankUsers(scored).map((entry) => ({
+      ...entry,
+      avatar: avatars.get(entry.userId) ?? null,
+    }));
+    const result: CachedRanking = {
+      expiresAt: Date.now() + RANKING_CACHE_TTL_MS,
+      ranked,
+      breakdowns,
+    };
+    rankingCache.set(monthKey, result);
+    if (rankingCache.size > 24) {
+      const oldest = rankingCache.keys().next().value;
+      if (oldest) rankingCache.delete(oldest);
+    }
+    return result;
+  };
+
+  return {
+    async getMyBadges(userId, forumToken) {
+      const user = await requireActiveUser(userId);
+      const ownedBefore = await repository.listUserBadges(user.id);
+      const ownedIds = new Set(ownedBefore.map((row) => row.badgeId));
+      const forumBadgesPending = BADGE_CATALOG.some(
+        (badge) => badge.category === "forum" && !ownedIds.has(badge.id),
+      );
+      const forum = await readForum(user, forumToken, {
+        includeTotal: forumBadgesPending,
+        includeLevel: false,
+      });
+      const forumPosts = forum?.totalPosts ?? null;
+
+      const { progress, owned, newlyAwarded, awardedAt } = await evaluateAndAward(
+        user,
+        forumPosts,
+        ownedBefore,
+      );
+      const awardedMap = new Map(owned.map((row) => [row.badgeId, row.awardedAt]));
+      for (const id of newlyAwarded) awardedMap.set(id, awardedAt);
+
+      const badges: BadgeView[] = progress.map(({ badge, current, target }) => {
+        const awardedDate = awardedMap.get(badge.id) ?? null;
+        return {
+          id: badge.id,
+          name: badge.name,
+          description: badge.description,
+          icon: badge.icon,
+          category: badge.category,
+          awarded: awardedDate != null,
+          awardedAt: awardedDate ? awardedDate.toISOString() : null,
+          progress: {
+            current: awardedDate != null ? target : current,
+            target,
+          },
+        };
+      });
+
+      const days = await repository.listActivityDays(user.id);
+      return {
+        badges,
+        newlyAwarded,
+        streak: computeStreaks(days, toArgentinaDay(now())),
+        forumDataAvailable: forumPosts != null || !forumBadgesPending,
+      };
+    },
+
+    async getPublicBadges(userId) {
+      const user = await requireActiveUser(userId);
+      const rows = await repository.listUserBadges(user.id);
+      return rows
+        .map((row) => {
+          const badge = findBadge(row.badgeId);
+          if (!badge) return null;
+          return {
+            id: badge.id,
+            name: badge.name,
+            description: badge.description,
+            icon: badge.icon,
+            awardedAt: row.awardedAt.toISOString(),
+          };
+        })
+        .filter((item): item is PublicBadge => item != null);
+    },
+
+    async recordActivity(userId, forumToken) {
+      const user = await requireActiveUser(userId);
+      const day = toArgentinaDay(now());
+      const forum = await readForum(user, forumToken, {
+        includeTotal: false,
+        includeLevel: true,
+      });
+      const forumLevel = forum?.level ?? null;
+      await repository.recordActivityDay(user.id, day, forumLevel);
+      const days = await repository.listActivityDays(user.id);
+      return {
+        day,
+        streak: computeStreaks(days, day),
+        forumLevel,
+      };
+    },
+
+    async getLeaderboard(month, viewerId) {
+      const monthKey = month?.trim() ? month.trim() : toArgentinaMonth(now());
+      const range = parseMonth(monthKey);
+      if (!range || range.month > toArgentinaMonth(now())) {
+        throw new CodedError(
+          ERROR_CODES.GAM_INVALID_MONTH,
+          "Mes inválido. Usá el formato YYYY-MM (hasta el mes actual).",
+          400,
+          "InvalidMonthException",
+        );
+      }
+
+      const { ranked, breakdowns } = await computeRanking(range.month);
+      const top = ranked.slice(0, LEADERBOARD_TOP_SIZE);
+      const selfEntry = viewerId ? ranked.find((entry) => entry.userId === viewerId) : undefined;
+      const levelIds = top.map((entry) => entry.userId);
+      if (viewerId && !levelIds.includes(viewerId)) levelIds.push(viewerId);
+      const levels = await repository.latestForumLevels(levelIds);
+
+      return {
+        month: range.month,
+        generatedAt: now().toISOString(),
+        pointsTable: LEADERBOARD_POINTS,
+        totalParticipants: ranked.length,
+        entries: top.map((entry) => ({
+          position: entry.position,
+          username: entry.username,
+          avatarUrl: getFileUrl(entry.avatar),
+          level: levels.get(entry.userId) ?? null,
+          points: entry.points,
+          isSelf: viewerId != null && entry.userId === viewerId,
+        })),
+        me: viewerId
+          ? {
+              position: selfEntry?.position ?? null,
+              points: selfEntry?.points ?? 0,
+              level: levels.get(viewerId) ?? null,
+              breakdown: breakdowns.get(viewerId) ?? computeMonthlyPoints({}),
+            }
+          : null,
+      };
+    },
+
+    async evaluateBadgesForUser(userId) {
+      const user = await repository.findUser(userId);
+      if (!user || user.status === false) return [];
+      const { newlyAwarded } = await evaluateAndAward(user, null);
+      return newlyAwarded;
+    },
+  };
+};

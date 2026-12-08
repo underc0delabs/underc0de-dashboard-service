@@ -1,3 +1,4 @@
+import { notifyWalletPassMaybeChanged } from "../../../../services/wallet/walletPassChangeHook.js";
 import { Op } from "sequelize";
 import InternalMemberModel from "../../../internalMembers/infrastructure/models/InternalMemberModel.js";
 import UserModel from "../../../users/infrastructure/models/UserModel.js";
@@ -102,6 +103,8 @@ export const ConnectionRepository = () => ({
 
   async setUserShareCode(userId: number, shareCode: string): Promise<string> {
     await UserModel.update({ shareCode }, { where: { id: userId } });
+    // El QR del pase codifica el shareCode: si rota, el pase queda viejo.
+    notifyWalletPassMaybeChanged(userId);
     return shareCode;
   },
 

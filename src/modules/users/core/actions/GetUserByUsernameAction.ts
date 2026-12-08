@@ -1,3 +1,4 @@
+import { profileCompletenessSummary } from "../domain/profileCompleteness.js";
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { UserNotExistException } from "../exceptions/UserNotExistException.js";
 import { toPublicProfessionalProfile } from "../domain/professionalProfile.js";
@@ -87,6 +88,7 @@ export const GetUserByUsernameAction = (
             avatar: (full as any).avatar,
             professionalProfile: toPublicProfessionalProfile(full),
             payments: payments,
+            ...profileCompletenessSummary(full),
           });
         } catch (error) {
           reject(error);

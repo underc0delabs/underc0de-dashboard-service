@@ -1,6 +1,6 @@
 # Foro: guardados, seguidos y "Para vos"
 
-Tablas (migraciones `20261208120100-create-saved-posts.cjs`, `20261208120200-create-followed-topics.cjs`):
+Tablas (migraciones `20261208120700-create-saved-posts.cjs`, `20261208120800-create-followed-topics.cjs`):
 
 - `SavedPosts` y `FollowedTopics`: `userId` (FK Users, cascade), `topicId` (id del tema en el foro SMF), `title`, `authorName`, `snapshot` (jsonb: `replyCount`, `viewCount`, `postedAt`). Único `(userId, topicId)`. Máx. 200 por usuario y tipo (`UC-FRM-002`).
 - `FollowedTopics` además: `lastKnownReplyCount` (respuestas ya avisadas; al seguir se toma `snapshot.replyCount`) y `lastNotifiedAt`.

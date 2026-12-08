@@ -27,6 +27,10 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-USR-002 | El usuario no está activo |
 | UC-USR-003 | Se intentó crear un miembro desde el panel con `POST /users` (hay que usar Alta miembro) |
 | UC-FCM-001 | Token de notificaciones enviado antes de que exista el usuario |
+| UC-NTF-001 | La notificación no existe o no es del usuario |
+| UC-NTF-002 | Envío de notificación inválido (título, cuerpo, tipo o `targetId`) |
+| UC-NTF-003 | Audiencia de notificación inválida |
+| UC-NTF-004 | Preferencias de notificación con claves o valores inválidos |
 | UC-SUB-001 | La suscripción no existe |
 | UC-MP-001 | El email de Mercado Pago tiene un formato inválido |
 | UC-MP-002 | El email de Mercado Pago es el de la cuenta que cobra |
@@ -36,6 +40,13 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-PRO-001 | Algún campo del perfil profesional es inválido (largo, URL no http/https, demasiadas skills o certificaciones); el mensaje dice cuál |
 | UC-FRM-001 | `topicId` inválido o datos del tema del foro mal formados (guardados / seguidos) |
 | UC-FRM-002 | Se llegó al máximo de temas guardados o seguidos |
+| UC-GAM-001 | `?month=` del ranking no es `YYYY-MM` válido o es un mes futuro |
+| UC-GAM-002 | El id de `/users/:id/badges` no es numérico |
+| UC-WAL-001 | Apple Wallet no está configurado: faltan variables `APPLE_WALLET_*` o `PUBLIC_BASE_URL` (el log del servidor lista cuáles faltan) |
+| UC-WAL-002 | Google Wallet no está configurado: faltan `GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_PATH` o `PUBLIC_BASE_URL` |
+| UC-WAL-003 | No se pudo firmar el pase: el certificado, la clave o la service account no se pueden leer o no corresponden |
+| UC-WAL-004 | El link de descarga del pase de Apple venció o ya se usó (pedir uno nuevo desde la app) |
+| UC-WAL-005 | El web service de actualizaciones de PassKit está apagado (`APPLE_WALLET_UPDATES_ENABLED`) |
 | UC-SRV-500 | Error interno: buscar la ref en el log para ver el stack |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)

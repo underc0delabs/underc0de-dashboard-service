@@ -118,6 +118,12 @@ const User = sequelize.define('User', {
         allowNull: true,
         unique: true,
     },
+    // Código personal de referidos (estable; shareCode es de Conexiones y se puede rotar).
+    referralCode: {
+        type: DataTypes.STRING(32),
+        allowNull: true,
+        unique: true,
+    },
     createdAt: {
         type: DataTypes.DATE,
         allowNull: false,

@@ -2,7 +2,7 @@
 
 ## Datos
 
-Columnas nuevas en `Users` (migración `20261208120000-add-professional-profile-to-users.cjs`):
+Columnas nuevas en `Users` (migración `20261208120600-add-professional-profile-to-users.cjs`):
 
 | Campo | Tipo | Validación |
 |---|---|---|
