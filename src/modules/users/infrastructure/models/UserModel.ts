@@ -55,7 +55,8 @@ const User = sequelize.define('User', {
         defaultValue: true
     },
     fcmToken: {
-        type: DataTypes.STRING,
+        // TEXT: hay tokens de FCM de más de 255 caracteres (varchar(255) daba 500 al registrarlos).
+        type: DataTypes.TEXT,
         allowNull: true
     },
     mpPayerId: {
