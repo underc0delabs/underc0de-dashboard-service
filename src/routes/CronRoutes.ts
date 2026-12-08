@@ -12,6 +12,7 @@ import { IEnvironmentRepository } from "../modules/environments/core/repository/
 import { MercadoPagoGateway } from "../services/mercadopagoService/core/gateway/mercadoPagoGateway.js";
 import { runRafflesSync } from "../jobs/runRafflesSync.js";
 import { runGamificationBadgesSweep } from "../jobs/gamificationBadges.cron.js";
+import { runNotificationsScan } from "../jobs/notifications.cron.js";
 
 type SyncStatus = "idle" | "running" | "completed" | "failed";
 
@@ -224,6 +225,23 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
         msg: message,
         result: null,
       });
+    }
+  });
+
+  /** Corre a mano el job de avisos (raffle_closing / event_reminder). No duplica envíos. */
+  router.post("/notifications-scan", cronAuth, async (_req: Request, res: Response) => {
+    try {
+      const result = await runNotificationsScan(dependencyManager);
+      return res.status(200).json({
+        status: 200,
+        success: true,
+        msg: "Avisos programados procesados",
+        result: { ...result, finishedAt: new Date().toISOString() },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[NOTIFICATIONS JOB] HTTP cron failed:", message);
+      return res.status(500).json({ status: 500, success: false, msg: message, result: null });
     }
   });
 

@@ -26,6 +26,11 @@ export const ERROR_CODES = {
   USR_NOT_ACTIVE: "UC-USR-002",
   USR_CREATE_FROM_PANEL: "UC-USR-003", // el panel debe usar Alta miembro
   FCM_USER_NOT_FOUND: "UC-FCM-001", // token push antes de que exista el usuario
+  // Notificaciones
+  NTF_NOT_FOUND: "UC-NTF-001", // la notificación no existe o no es del usuario
+  NTF_INVALID_PAYLOAD: "UC-NTF-002", // título/cuerpo/tipo/targetId inválidos
+  NTF_INVALID_AUDIENCE: "UC-NTF-003", // audiencia inválida
+  NTF_INVALID_PREFERENCES: "UC-NTF-004", // preferencias con claves o valores inválidos
   // Suscripciones / Mercado Pago
   SUB_NOT_FOUND: "UC-SUB-001",
   MP_EMAIL_INVALID: "UC-MP-001", // formato de email inválido
