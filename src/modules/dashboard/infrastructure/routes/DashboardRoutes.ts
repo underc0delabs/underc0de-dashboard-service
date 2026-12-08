@@ -7,6 +7,7 @@ import type { IUserRepository } from "../../../users/core/repository/IMongoUserR
 import { GetDashboardStatsAction } from "../../core/actions/GetDashboardStatsAction.js";
 import { DashboardStatsRepository } from "../repository/DashboardStatsRepository.js";
 import { GetEngagementMetricsAction } from "../../core/actions/GetEngagementMetricsAction.js";
+import { FeatureAdoptionRepository } from "../repository/FeatureAdoptionRepository.js";
 import { EngagementMetricsRepository } from "../repository/EngagementMetricsRepository.js";
 
 /**
@@ -22,7 +23,11 @@ const getDashboardRoutes = (dependencyManager: DependencyManager) => {
   const userRepository = dependencyManager.resolve("userRepository") as IUserRepository;
   const getStats = GetDashboardStatsAction(DashboardStatsRepository(), userRepository);
 
-  const getMetrics = GetEngagementMetricsAction(EngagementMetricsRepository(), userRepository);
+  const getMetrics = GetEngagementMetricsAction(
+    EngagementMetricsRepository(),
+    userRepository,
+    FeatureAdoptionRepository()
+  );
 
   const router = Router();
   router.get(

@@ -2,6 +2,8 @@ import type { IUserRepository } from "../../../users/core/repository/IMongoUserR
 import { dateKeyIn } from "../../../userActivity/core/dailyActivityRecorder.js";
 import type { IEngagementMetricsRepository } from "../../infrastructure/repository/EngagementMetricsRepository.js";
 import { TZ } from "../../infrastructure/repository/DashboardStatsRepository.js";
+import type { IFeatureAdoptionRepository } from "../../infrastructure/repository/FeatureAdoptionRepository.js";
+import { findBadge } from "../../../gamification/core/domain/badgeCatalog.js";
 import { lastMonths } from "./GetDashboardStatsAction.js";
 import {
   addDays,
@@ -31,7 +33,8 @@ export interface IGetEngagementMetricsAction {
  */
 export const GetEngagementMetricsAction = (
   repository: IEngagementMetricsRepository,
-  userRepository: IUserRepository
+  userRepository: IUserRepository,
+  adoptionRepository?: IFeatureAdoptionRepository
 ): IGetEngagementMetricsAction => {
   let cache: { at: number; data: unknown } | null = null;
 
@@ -50,7 +53,7 @@ export const GetEngagementMetricsAction = (
         : addDays(today, -7 * COHORT_WEEKS)
     );
 
-    const [daily, mauIds, wau, monthly, cohorts, snapshot, raffleRows, candidates] = await Promise.all([
+    const [daily, mauIds, wau, monthly, cohorts, snapshot, raffleRows, candidates, adoptionRaw] = await Promise.all([
       repository.dailyActive(addDays(today, -(DAILY_DAYS - 1)), today),
       repository.activeUserIds(mauFrom, today),
       repository.distinctActive(wauFrom, today),
@@ -61,6 +64,7 @@ export const GetEngagementMetricsAction = (
       userRepository.listSubscriptionCandidates
         ? userRepository.listSubscriptionCandidates({})
         : Promise.resolve([]),
+      adoptionRepository ? adoptionRepository.adoption(firstMonthStart, today) : Promise.resolve(null),
     ]);
 
     const dailySeries = fillDailySeries(today, DAILY_DAYS, daily);
@@ -123,6 +127,7 @@ export const GetEngagementMetricsAction = (
         currentMonth: currentRaffle,
         byMonth: raffles,
       },
+      adoption: adoptionRaw ? buildAdoption(adoptionRaw, months, snapshot.total) : null,
     };
   };
 
@@ -134,6 +139,41 @@ export const GetEngagementMetricsAction = (
       const data = await compute(options?.now ?? new Date());
       if (!options?.now) cache = { at: Date.now(), data };
       return data;
+    },
+  };
+};
+
+/** Agrega porcentajes y nombres legibles a los datos crudos de adopción. */
+export const buildAdoption = (raw: any, months: string[], totalUsers: number) => {
+  const inbox = raw.notifications.inboxByType;
+  const delivered = inbox.reduce((a: number, r: any) => a + r.delivered, 0);
+  const read = inbox.reduce((a: number, r: any) => a + r.read, 0);
+  return {
+    ...raw,
+    referrals: {
+      ...raw.referrals,
+      byMonth: months.map((month) => ({
+        month,
+        count: raw.referrals.byMonth.find((m: any) => m.month === month)?.count ?? 0,
+      })),
+    },
+    notifications: {
+      ...raw.notifications,
+      inbox: { delivered, read, readPct: pct(read, delivered) },
+      inboxByType: inbox.map((r: any) => ({ ...r, readPct: pct(r.read, r.delivered) })),
+    },
+    badges: {
+      ...raw.badges,
+      usersWithBadgesPct: pct(raw.badges.usersWithBadges, totalUsers),
+      byBadge: raw.badges.byBadge.map((b: any) => ({
+        ...b,
+        name: findBadge(b.badgeId)?.name ?? b.badgeId,
+        pct: pct(b.users, totalUsers),
+      })),
+    },
+    professionalProfile: {
+      ...raw.professionalProfile,
+      withAnyPct: pct(raw.professionalProfile.withAny, totalUsers),
     },
   };
 };
