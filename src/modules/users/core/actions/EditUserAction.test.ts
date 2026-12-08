@@ -152,3 +152,44 @@ describe("EditUserAction - lo que el propio usuario puede cambiar", () => {
     }
   });
 });
+
+describe("EditUserAction - perfil profesional", () => {
+  const build = () => {
+    const userEdits: any[] = [];
+    const action = EditUserAction(
+      { edit: async (d: any) => { userEdits.push(d); }, getById: async () => ({ id: 5, subscriptionPlans: [] }) } as any,
+      { hash: (v: string) => v } as any,
+      { get: async () => ({ subscriptionPlans: [] }) } as any
+    );
+    return { action, userEdits };
+  };
+
+  it("el propio usuario puede editar su perfil profesional junto con los datos personales", async () => {
+    const { action, userEdits } = build();
+    await action.execute(
+      {
+        name: "Nuevo",
+        headline: "Pentester",
+        skills: ["Python"],
+        githubUrl: "https://github.com/neo",
+        email: "otro@x.com",
+      } as any,
+      "5",
+      { isAdminEdit: false }
+    );
+    const sent = userEdits[0];
+    assert.equal(sent.headline, "Pentester");
+    assert.deepEqual(sent.skills, ["Python"]);
+    assert.equal(sent.githubUrl, "https://github.com/neo");
+    assert.equal("email" in sent, false);
+  });
+
+  it("si un campo es inválido no guarda nada y responde UC-PRO-001", async () => {
+    const { action, userEdits } = build();
+    await assert.rejects(
+      action.execute({ name: "Nuevo", websiteUrl: "javascript:alert(1)" } as any, "5", { isAdminEdit: false }),
+      (e: any) => e.code === "UC-PRO-001" && e.status === 400
+    );
+    assert.equal(userEdits.length, 0);
+  });
+});

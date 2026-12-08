@@ -33,6 +33,9 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-MP-003 | Mercado Pago rechazó o falló al crear la suscripción (el mensaje trae el detalle de MP) |
 | UC-MP-004 | Falta configurar `MERCADO_PAGO_PRICE` |
 | UC-MP-005 | El usuario no tiene ningún email para pagar |
+| UC-PRO-001 | Algún campo del perfil profesional es inválido (largo, URL no http/https, demasiadas skills o certificaciones); el mensaje dice cuál |
+| UC-FRM-001 | `topicId` inválido o datos del tema del foro mal formados (guardados / seguidos) |
+| UC-FRM-002 | Se llegó al máximo de temas guardados o seguidos |
 | UC-SRV-500 | Error interno: buscar la ref en el log para ver el stack |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)

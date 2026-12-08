@@ -7,6 +7,8 @@ export interface PublicProfile {
   displayName: string;
   avatarUrl: string | null;
   isPro: boolean;
+  /** Título del perfil profesional (público). */
+  headline: string | null;
 }
 
 type UserLike = {
@@ -16,6 +18,7 @@ type UserLike = {
   lastname?: string | null;
   avatar?: string | null;
   is_pro?: boolean | null;
+  headline?: string | null;
 };
 
 const fullNameWithoutDuplicate = (
@@ -37,6 +40,7 @@ export const toPublicProfile = (user: UserLike): PublicProfile => ({
   displayName: fullNameWithoutDuplicate(user.name, user.lastname),
   avatarUrl: getFileUrl(user.avatar ?? null),
   isPro: Boolean(user.is_pro),
+  headline: (user.headline ?? "").trim() || null,
 });
 
 export const generateShareCode = (): string =>

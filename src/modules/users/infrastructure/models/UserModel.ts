@@ -84,6 +84,35 @@ const User = sequelize.define('User', {
         type: DataTypes.STRING,
         allowNull: true,
     },
+    // Perfil profesional (público): ver core/domain/professionalProfile.ts
+    headline: {
+        type: DataTypes.STRING(120),
+        allowNull: true,
+    },
+    bio: {
+        type: DataTypes.STRING(300),
+        allowNull: true,
+    },
+    skills: {
+        type: DataTypes.JSONB,
+        allowNull: true,
+    },
+    githubUrl: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+    },
+    linkedinUrl: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+    },
+    websiteUrl: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+    },
+    certifications: {
+        type: DataTypes.JSONB,
+        allowNull: true,
+    },
     shareCode: {
         type: DataTypes.STRING(64),
         allowNull: true,

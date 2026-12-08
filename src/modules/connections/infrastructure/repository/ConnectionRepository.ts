@@ -35,6 +35,7 @@ export type UserRow = {
   is_pro: boolean | null;
   shareCode: string | null;
   birthday?: string | null;
+  headline?: string | null;
 };
 
 export type FriendBirthdayRow = {

@@ -17,11 +17,14 @@ import getBingoRoutes from "../modules/bingo/infrastructure/routes/BingoRoutes.j
 import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.js"
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
+import { PublicProfilePageRoute } from "../routes/PublicProfilePageRoute.js"
+import getForumLibraryRoutes from "../modules/forumLibrary/infrastructure/routes/ForumLibraryRoutes.js"
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
 
 const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
     app.use(ConnectRedirectRoute())
+    app.use(PublicProfilePageRoute(dependencyManager))
     app.use(prefix, getUserRoutes(dependencyManager))
     app.use(prefix, getAdminMemberRoutes(dependencyManager))
     app.use(prefix, getAdminUserRoutes(dependencyManager))
@@ -37,6 +40,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getEventRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))
     app.use(prefix, getForumRoutes())
+    app.use(prefix, getForumLibraryRoutes(dependencyManager))
     app.use(prefix, getDashboardRoutes(dependencyManager))
     app.use(prefix + '/cron', CronRoutes(dependencyManager))
 }

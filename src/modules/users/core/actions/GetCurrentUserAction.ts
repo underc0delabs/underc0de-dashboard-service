@@ -1,5 +1,6 @@
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { UserNotExistException } from "../exceptions/UserNotExistException.js";
+import { toPublicProfessionalProfile } from "../domain/professionalProfile.js";
 import { ISubscriptionPlanRepository } from "../../../subscriptionPlan/core/repository/ISubscriptionPlanRepository.js";
 import { IPaymentRepository } from "../../../payment/core/repository/IPaymentRepository.js";
 
@@ -50,6 +51,7 @@ export const GetCurrentUserAction = (
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
         avatar: (user as any).avatar,
+        professionalProfile: toPublicProfessionalProfile(user),
         payments: payments,
       };
     },
