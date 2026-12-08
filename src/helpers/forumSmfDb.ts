@@ -215,3 +215,43 @@ export const isForumMemberBanned = async (member: ForumMemberRow): Promise<boole
   if (warnings.length === 0) return true;
   return Number(warnings[0]?.warning ?? 0) >= 35;
 };
+
+/**
+ * Totales públicos del foro (los mismos que muestra su pie de página): primer registro,
+ * miembros, mensajes y temas (smf_settings) y conectados ahora (smf_log_online, sin bots).
+ */
+export const fetchCommunityRaw = async (): Promise<{
+  firstRegisteredAt: number;
+  totalMembers: number;
+  totalMessages: number;
+  totalTopics: number;
+  onlineMembers: number;
+  onlineGuests: number;
+}> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) {
+    throw new Error("Base del foro no configurada (FORUM_DB_*)");
+  }
+  const [settings] = await db.query<RowDataPacket[]>(
+    `SELECT variable, value FROM ${table(config, "settings")}
+      WHERE variable IN ('totalMembers', 'totalMessages', 'totalTopics')`,
+  );
+  const byName = new Map(settings.map((r) => [String(r.variable), Number(r.value)]));
+  const [[first]] = await db.query<RowDataPacket[]>(
+    `SELECT MIN(date_registered) AS first FROM ${table(config, "members")} WHERE date_registered > 0`,
+  );
+  const [[online]] = await db.query<RowDataPacket[]>(
+    `SELECT COALESCE(SUM(id_member > 0), 0) AS members,
+            COALESCE(SUM(id_member = 0 AND id_spider = 0), 0) AS guests
+       FROM ${table(config, "log_online")}`,
+  );
+  return {
+    firstRegisteredAt: Number(first?.first ?? 0),
+    totalMembers: byName.get("totalMembers") ?? 0,
+    totalMessages: byName.get("totalMessages") ?? 0,
+    totalTopics: byName.get("totalTopics") ?? 0,
+    onlineMembers: Number(online?.members ?? 0),
+    onlineGuests: Number(online?.guests ?? 0),
+  };
+};
