@@ -5,10 +5,10 @@
  * - UserBadges: insignias otorgadas (el catálogo vive en código, ver
  *   src/modules/gamification/core/domain/badgeCatalog.ts). Único por
  *   (userId, badgeId) para que la evaluación sea idempotente.
- * - UserActivityDays: un registro por usuario y día (hora de Argentina) en que
- *   abrió la app con sesión. Base de las rachas y de los puntos del ranking.
- *   forumLevel guarda el nivel 1–4 del foro de ese día (si la app mandó el
- *   token del foro), para mostrarlo en el ranking sin consultar al foro.
+ * - Rachas y ranking reutilizan "UserDailyActivity" (migración
+ *   20261208120300-create-user-daily-activity, la llena el jwtValidator). Acá
+ *   solo se le agrega "forumLevel": nivel 1–4 del foro de ese día (si la app
+ *   mandó el token del foro), para mostrarlo en el ranking sin consultar al foro.
  */
 module.exports = {
   async up(queryInterface, Sequelize) {
@@ -53,50 +53,20 @@ module.exports = {
       });
     }
 
-    if (!(await queryInterface.tableExists('UserActivityDays'))) {
-      await queryInterface.createTable('UserActivityDays', {
-        id: {
-          allowNull: false,
-          primaryKey: true,
-          type: Sequelize.UUID,
-          defaultValue: Sequelize.UUIDV4,
-        },
-        userId: {
-          type: Sequelize.INTEGER,
-          allowNull: false,
-          references: { model: 'Users', key: 'id' },
-          onUpdate: 'CASCADE',
-          onDelete: 'CASCADE',
-        },
-        day: {
-          type: Sequelize.DATEONLY,
-          allowNull: false,
-        },
-        forumLevel: {
-          type: Sequelize.SMALLINT,
-          allowNull: true,
-        },
-        createdAt: {
-          allowNull: false,
-          type: Sequelize.DATE,
-        },
-        updatedAt: {
-          allowNull: false,
-          type: Sequelize.DATE,
-        },
-      });
-      await queryInterface.addIndex('UserActivityDays', ['userId', 'day'], {
-        unique: true,
-        name: 'user_activity_days_user_day_unique',
-      });
-      await queryInterface.addIndex('UserActivityDays', ['day'], {
-        name: 'user_activity_days_day_idx',
+    const activity = await queryInterface.describeTable('UserDailyActivity');
+    if (!activity.forumLevel) {
+      await queryInterface.addColumn('UserDailyActivity', 'forumLevel', {
+        type: Sequelize.SMALLINT,
+        allowNull: true,
       });
     }
   },
 
   async down(queryInterface) {
-    await queryInterface.dropTable('UserActivityDays');
+    const activity = await queryInterface.describeTable('UserDailyActivity').catch(() => null);
+    if (activity && activity.forumLevel) {
+      await queryInterface.removeColumn('UserDailyActivity', 'forumLevel');
+    }
     await queryInterface.dropTable('UserBadges');
   },
 };

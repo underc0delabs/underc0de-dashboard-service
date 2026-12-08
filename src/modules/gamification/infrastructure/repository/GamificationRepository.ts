@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../../../server/DbConnection.js";
+import { recordDailyActivity } from "../../../userActivity/recordDailyActivity.js";
 
 /**
  * Acceso a datos de gamificación. SQL crudo y compatible con Postgres 9.2
@@ -78,8 +79,8 @@ export interface IGamificationRepository {
   listUserBadges(userId: number): Promise<UserBadgeRow[]>;
   /** Inserta si no existe. Devuelve true solo si la insertó este llamado. */
   awardBadge(userId: number, badgeId: string, awardedAt: Date): Promise<boolean>;
-  /** Registra el día (idempotente). Devuelve true si es el primer registro del día. */
-  recordActivityDay(userId: number, day: string, forumLevel: number | null): Promise<boolean>;
+  /** Registra el día en "UserDailyActivity" (idempotente) y el nivel del foro si viene. */
+  recordActivityDay(userId: number, day: string, forumLevel: number | null): Promise<void>;
   listActivityDays(userId: number): Promise<string[]>;
   getMonthlyRawData(range: {
     start: Date;
@@ -185,37 +186,20 @@ export const GamificationRepository = (): IGamificationRepository => ({
   },
 
   async recordActivityDay(userId, day, forumLevel) {
-    const now = new Date();
-    let inserted = false;
-    try {
-      const [rows] = (await sequelize.query(
-        `INSERT INTO "UserActivityDays" (id, "userId", day, "forumLevel", "createdAt", "updatedAt")
-         SELECT CAST(:id AS uuid), CAST(:userId AS integer), CAST(:day AS date),
-                CAST(:forumLevel AS smallint), CAST(:now AS timestamptz),
-                CAST(:now AS timestamptz)
-          WHERE NOT EXISTS (
-            SELECT 1 FROM "UserActivityDays" WHERE "userId" = :userId AND day = CAST(:day AS date)
-          )
-         RETURNING id`,
-        { replacements: { id: randomUUID(), userId, day, forumLevel, now } },
-      )) as [unknown[], unknown];
-      inserted = Array.isArray(rows) && rows.length > 0;
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-    }
-    if (!inserted && forumLevel != null) {
-      await sequelize.query(
-        `UPDATE "UserActivityDays" SET "forumLevel" = :forumLevel, "updatedAt" = :now
-          WHERE "userId" = :userId AND day = :day`,
-        { replacements: { userId, day, forumLevel, now } },
-      );
-    }
-    return inserted;
+    // La fila del día la crea recordDailyActivity (módulo userActivity); acá solo
+    // se guarda el nivel del foro si lo hay.
+    await recordDailyActivity(userId);
+    if (forumLevel == null) return;
+    await sequelize.query(
+      `UPDATE "UserDailyActivity" SET "forumLevel" = :forumLevel
+        WHERE "userId" = :userId AND "date" = CAST(:day AS date)`,
+      { replacements: { userId, day, forumLevel } },
+    );
   },
 
   async listActivityDays(userId) {
     const rows = await select<{ day: unknown }>(
-      `SELECT day FROM "UserActivityDays" WHERE "userId" = :userId ORDER BY day ASC`,
+      `SELECT "date" AS day FROM "UserDailyActivity" WHERE "userId" = :userId ORDER BY "date" ASC`,
       { userId },
     );
     return rows.map((row) => toDayString(row.day));
@@ -261,8 +245,8 @@ export const GamificationRepository = (): IGamificationRepository => ({
         replacements,
       ),
       select<{ userId: unknown; day: unknown }>(
-        `SELECT "userId", day FROM "UserActivityDays"
-          WHERE day >= :firstDay AND day < :nextMonthFirstDay`,
+        `SELECT "userId", "date" AS day FROM "UserDailyActivity"
+          WHERE "date" >= :firstDay AND "date" < :nextMonthFirstDay`,
         replacements,
       ),
     ]);
@@ -302,9 +286,9 @@ export const GamificationRepository = (): IGamificationRepository => ({
     const map = new Map<number, number>();
     if (ids.length === 0) return map;
     const rows = await select<{ userId: unknown; forumLevel: unknown }>(
-      `SELECT DISTINCT ON ("userId") "userId", "forumLevel" FROM "UserActivityDays"
+      `SELECT DISTINCT ON ("userId") "userId", "forumLevel" FROM "UserDailyActivity"
         WHERE "userId" IN (:ids) AND "forumLevel" IS NOT NULL
-        ORDER BY "userId", day DESC`,
+        ORDER BY "userId", "date" DESC`,
       { ids },
     );
     for (const row of rows) {

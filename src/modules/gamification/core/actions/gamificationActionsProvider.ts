@@ -60,7 +60,6 @@ export interface PublicBadge {
 
 export interface ActivityResult {
   day: string;
-  recordedNow: boolean;
   streak: StreakSummary;
   forumLevel: number | null;
 }
@@ -311,11 +310,10 @@ export const getGamificationActions = (
         includeLevel: true,
       });
       const forumLevel = forum?.level ?? null;
-      const recordedNow = await repository.recordActivityDay(user.id, day, forumLevel);
+      await repository.recordActivityDay(user.id, day, forumLevel);
       const days = await repository.listActivityDays(user.id);
       return {
         day,
-        recordedNow,
         streak: computeStreaks(days, day),
         forumLevel,
       };

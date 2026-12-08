@@ -71,7 +71,6 @@ const makeRepo = (
       const existed = map.has(day);
       if (!existed || forumLevel != null) map.set(day, forumLevel ?? map.get(day) ?? null);
       days.set(userId, map);
-      return !existed;
     },
     async listActivityDays(userId) {
       return Array.from(days.get(userId)?.keys() ?? []).sort();
@@ -179,14 +178,13 @@ test("recordActivity registra un día por fecha ART y calcula la racha", async (
 
   const day1 = await actions.recordActivity(1, "token");
   assert.equal(day1.day, "2026-12-07");
-  assert.equal(day1.recordedNow, true);
   assert.equal(day1.forumLevel, 3);
   assert.equal(day1.streak.current, 1);
 
   now = new Date("2026-12-08T02:30:00Z"); // 07/12 23:30 ART: mismo día
   const again = await actions.recordActivity(1, null);
   assert.equal(again.day, "2026-12-07");
-  assert.equal(again.recordedNow, false);
+  assert.equal(again.streak.current, 1);
 
   now = new Date("2026-12-08T03:05:00Z"); // 08/12 00:05 ART: día nuevo
   const day2 = await actions.recordActivity(1, null);
