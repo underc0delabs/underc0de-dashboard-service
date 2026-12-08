@@ -19,6 +19,7 @@ import getSocialAuthRoutes from "../modules/socialAuth/infrastructure/routes/Soc
 import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.js"
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
+import getGamificationRoutes from "../modules/gamification/infrastructure/routes/GamificationRoutes.js"
 import { PublicShareRoutes } from "../routes/PublicShareRoutes.js"
 import getReferralRoutes from "../modules/referrals/infrastructure/routes/ReferralRoutes.js"
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
@@ -47,6 +48,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getReferralRoutes(dependencyManager))
     app.use(prefix, getBingoRoutes(dependencyManager))
     app.use(prefix, getEventRoutes(dependencyManager))
+    app.use(prefix, getGamificationRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))
     app.use(prefix, getForumRoutes())
     app.use(prefix, getDashboardRoutes(dependencyManager))

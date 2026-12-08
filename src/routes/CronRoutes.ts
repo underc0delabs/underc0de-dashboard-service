@@ -11,6 +11,7 @@ import { getSubscriptionPlanActions } from "../modules/subscriptionPlan/core/act
 import { IEnvironmentRepository } from "../modules/environments/core/repository/IEnvironmentRepository.js";
 import { MercadoPagoGateway } from "../services/mercadopagoService/core/gateway/mercadoPagoGateway.js";
 import { runRafflesSync } from "../jobs/runRafflesSync.js";
+import { runGamificationBadgesSweep } from "../jobs/gamificationBadges.cron.js";
 import { runNotificationsScan } from "../jobs/notifications.cron.js";
 
 type SyncStatus = "idle" | "running" | "completed" | "failed";
@@ -178,6 +179,27 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
           console.error("[MP SYNC] MP response:", JSON.stringify(error.response.data).slice(0, 300));
         }
       });
+  });
+
+  /** Barrido manual de insignias (mismo trabajo que el cron opcional de gamificación). */
+  router.post("/gamification-badges", cronAuth, async (_req: Request, res: Response) => {
+    try {
+      const result = await runGamificationBadgesSweep(dependencyManager);
+      return res.status(200).json({
+        status: 200,
+        success: true,
+        msg: "Evaluación de insignias completada",
+        result: { ...result, finishedAt: new Date().toISOString() },
+      });
+    } catch (error) {
+      console.error("[CRON] gamification-badges", error);
+      return res.status(500).json({
+        status: 500,
+        success: false,
+        msg: "Error evaluando insignias",
+        result: null,
+      });
+    }
   });
 
   router.post("/raffles-sync", cronAuth, async (_req: Request, res: Response) => {

@@ -37,6 +37,8 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-MP-003 | Mercado Pago rechazó o falló al crear la suscripción (el mensaje trae el detalle de MP) |
 | UC-MP-004 | Falta configurar `MERCADO_PAGO_PRICE` |
 | UC-MP-005 | El usuario no tiene ningún email para pagar |
+| UC-GAM-001 | `?month=` del ranking no es `YYYY-MM` válido o es un mes futuro |
+| UC-GAM-002 | El id de `/users/:id/badges` no es numérico |
 | UC-WAL-001 | Apple Wallet no está configurado: faltan variables `APPLE_WALLET_*` o `PUBLIC_BASE_URL` (el log del servidor lista cuáles faltan) |
 | UC-WAL-002 | Google Wallet no está configurado: faltan `GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_PATH` o `PUBLIC_BASE_URL` |
 | UC-WAL-003 | No se pudo firmar el pase: el certificado, la clave o la service account no se pueden leer o no corresponden |

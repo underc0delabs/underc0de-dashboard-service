@@ -46,6 +46,9 @@ export const ERROR_CODES = {
   MP_API_ERROR: "UC-MP-003", // Mercado Pago rechazó o falló la creación
   MP_PRICE_NOT_CONFIGURED: "UC-MP-004", // falta MERCADO_PAGO_PRICE
   MP_NO_EMAIL: "UC-MP-005", // el usuario no tiene ningún email para pagar
+  // Gamificación
+  GAM_INVALID_MONTH: "UC-GAM-001", // ?month= no es YYYY-MM válido o es futuro
+  GAM_INVALID_USER_ID: "UC-GAM-002", // :id de /users/:id/badges no es numérico
   // Credencial en Wallet
   WAL_APPLE_NOT_CONFIGURED: "UC-WAL-001", // faltan variables de entorno de Apple Wallet
   WAL_GOOGLE_NOT_CONFIGURED: "UC-WAL-002", // faltan variables de entorno de Google Wallet
