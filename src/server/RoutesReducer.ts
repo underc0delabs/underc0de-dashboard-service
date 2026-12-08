@@ -15,6 +15,7 @@ import getCategoryRoutes from "../modules/categories/infrastructure/routes/Categ
 import getConnectionRoutes from "../modules/connections/infrastructure/routes/ConnectionRoutes.js"
 import getRaffleRoutes from "../modules/raffles/infrastructure/routes/RaffleRoutes.js"
 import getBingoRoutes from "../modules/bingo/infrastructure/routes/BingoRoutes.js"
+import getSocialAuthRoutes from "../modules/socialAuth/infrastructure/routes/SocialAuthRoutes.js"
 import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.js"
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
@@ -24,6 +25,7 @@ const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
     app.use(ConnectRedirectRoute())
     app.use(prefix, getUserRoutes(dependencyManager))
+    app.use(prefix, getSocialAuthRoutes(dependencyManager))
     app.use(prefix, getAdminMemberRoutes(dependencyManager))
     app.use(prefix, getAdminUserRoutes(dependencyManager))
     app.use(prefix, getMerchantRoutes(dependencyManager))

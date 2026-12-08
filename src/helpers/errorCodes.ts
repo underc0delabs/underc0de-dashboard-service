@@ -25,7 +25,15 @@ export const ERROR_CODES = {
   USR_NOT_FOUND: "UC-USR-001",
   USR_NOT_ACTIVE: "UC-USR-002",
   USR_CREATE_FROM_PANEL: "UC-USR-003", // el panel debe usar Alta miembro
+  USR_SIGNUP_MISSING_FIELDS: "UC-USR-004", // alta sin nombre o apellido
   FCM_USER_NOT_FOUND: "UC-FCM-001", // token push antes de que exista el usuario
+  // Login con Google / Apple
+  SSO_DISABLED: "UC-SSO-001", // proveedor apagado o sin configurar en el servidor
+  SSO_INVALID_TOKEN: "UC-SSO-002", // el ID token no es válido (firma, audiencia, vencido)
+  SSO_EMAIL_NOT_VERIFIED: "UC-SSO-003", // el proveedor no da un email verificado
+  SSO_NO_FORUM_ACCOUNT: "UC-SSO-004", // no hay cuenta del foro con ese email: crearla
+  SSO_FORUM_ACCOUNT_BLOCKED: "UC-SSO-005", // la cuenta del foro está baneada o sin activar
+  SSO_FORUM_UNAVAILABLE: "UC-SSO-006", // no se pudo consultar la base del foro
   // Notificaciones
   NTF_NOT_FOUND: "UC-NTF-001", // la notificación no existe o no es del usuario
   NTF_INVALID_PAYLOAD: "UC-NTF-002", // título/cuerpo/tipo/targetId inválidos
