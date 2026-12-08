@@ -9,6 +9,7 @@ import {
 import { createSimpleWindowRateLimiter } from "../middlewares/simpleApiRateLimiter.js";
 import { IUserRepository } from "../modules/users/core/repository/IMongoUserRepository.js";
 import { toPublicProfessionalProfile } from "../modules/users/core/domain/professionalProfile.js";
+import { clientIp } from "../middlewares/clientIp.js";
 
 const fullName = (name?: string | null, lastname?: string | null): string => {
   const n = (name ?? "").trim();
@@ -41,7 +42,7 @@ export const PublicProfilePageRoute = (dependencyManager: DependencyManager): Ro
   const limiter = createSimpleWindowRateLimiter({
     windowMs: 60_000,
     max: 60,
-    key: (req) => `${req.ip ?? "unknown"}|public-profile-page`,
+    key: (req) => `${clientIp(req)}|public-profile-page`,
   });
 
   router.get("/u/:username", limiter, async (req: Request, res: Response) => {

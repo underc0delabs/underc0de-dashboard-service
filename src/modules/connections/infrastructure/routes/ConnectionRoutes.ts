@@ -4,6 +4,7 @@ import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtVal
 import { jwtOrAppKeyAuth, optionalAuth } from "../../../../middlewares/JwtOrAppKeyAuth.js";
 import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApiRateLimiter.js";
 import { getConnectionControllers } from "../controllers/controllersProvider.js";
+import { clientIp } from "../../../../middlewares/clientIp.js";
 
 const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = getJwtValidator(dependencyManager);
@@ -31,7 +32,7 @@ const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   const resolveLimiter = createSimpleWindowRateLimiter({
     windowMs: 60_000,
     max: 120,
-    key: (req) => `${req.ip ?? "unknown"}|connections-resolve`,
+    key: (req) => `${clientIp(req)}|connections-resolve`,
   });
 
   const router = Router();

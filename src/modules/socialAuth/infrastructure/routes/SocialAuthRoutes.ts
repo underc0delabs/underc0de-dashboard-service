@@ -17,6 +17,7 @@ import { isSocialProvider, SocialAuthError, SocialProvider } from "../../core/do
 import { AppleTokenVerifier } from "../services/appleTokenVerifier.js";
 import { GoogleTokenVerifier } from "../services/googleTokenVerifier.js";
 import { createForumTokenIssuer } from "../services/forumTokenIssuer.js";
+import { clientIp } from "../../../../middlewares/clientIp.js";
 
 /**
  * Un proveedor está disponible si está prendido por env, tiene audiencias y el
@@ -58,7 +59,7 @@ const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
   const limiter = createSimpleWindowRateLimiter({
     windowMs: 15 * 60 * 1000,
     max: 20,
-    key: (req) => `sso:${req.ip}`,
+    key: (req) => `sso:${clientIp(req)}`,
   });
 
   router.get("/auth/sso/config", (_req: Request, res: Response) => {

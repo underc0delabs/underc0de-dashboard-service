@@ -8,6 +8,7 @@ import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApi
 import { requireDashboardUser } from "../../../../middlewares/RequireDashboardUser.js";
 import { getUserControllers } from "../controllers/controllersProvider.js";
 import { uploadAvatarMiddleware } from "../middlewares/uploadAvatarMiddleware.js";
+import { clientIp } from "../../../../middlewares/clientIp.js";
 
 const getUserRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = getJwtValidator(dependencyManager);
@@ -51,7 +52,7 @@ const getUserRoutes = (dependencyManager: DependencyManager) => {
       createSimpleWindowRateLimiter({
         windowMs: 15 * 60 * 1000,
         max: 10,
-        key: (req) => `link-subscription:${(req as any).auth?.id ?? req.ip}`,
+        key: (req) => `link-subscription:${(req as any).auth?.id ?? clientIp(req)}`,
       }),
     ],
     linkSubscription

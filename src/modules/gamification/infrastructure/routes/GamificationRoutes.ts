@@ -4,9 +4,10 @@ import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtVal
 import { jwtOrAppKeyAuth, optionalAuth } from "../../../../middlewares/JwtOrAppKeyAuth.js";
 import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApiRateLimiter.js";
 import { getGamificationControllers } from "../controllers/controllersProvider.js";
+import { clientIp } from "../../../../middlewares/clientIp.js";
 
 const authKey = (req: Request, scope: string) =>
-  `${(req as { auth?: { id?: string } }).auth?.id ?? req.ip ?? "unknown"}|${scope}`;
+  `${(req as { auth?: { id?: string } }).auth?.id ?? clientIp(req)}|${scope}`;
 
 const getGamificationRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = dependencyManager.resolve("jwtValidator") as IJwtValidator;
@@ -23,7 +24,7 @@ const getGamificationRoutes = (dependencyManager: DependencyManager) => {
   const publicLimiter = createSimpleWindowRateLimiter({
     windowMs: 60_000,
     max: 120,
-    key: (req) => `${req.ip ?? "unknown"}|gamification-public`,
+    key: (req) => `${clientIp(req)}|gamification-public`,
   });
 
   const router = Router();

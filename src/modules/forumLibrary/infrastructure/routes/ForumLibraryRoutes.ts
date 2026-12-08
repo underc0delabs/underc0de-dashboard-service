@@ -6,6 +6,7 @@ import { requireCronOrAdmin } from "../../../../middlewares/RequireCronOrAdmin.j
 import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApiRateLimiter.js";
 import { IForumLibraryService } from "../../core/forumLibraryService.js";
 import { ForumLibraryControllers } from "../controllers/ForumLibraryControllers.js";
+import { clientIp } from "../../../../middlewares/clientIp.js";
 
 const getForumLibraryRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = dependencyManager.resolve("jwtValidator") as IJwtValidator;
@@ -15,7 +16,7 @@ const getForumLibraryRoutes = (dependencyManager: DependencyManager) => {
   const forYouLimiter = createSimpleWindowRateLimiter({
     windowMs: 60_000,
     max: 30,
-    key: (req) => `${(req as any).auth?.id ?? req.ip}|forum-for-you`,
+    key: (req) => `${(req as any).auth?.id ?? clientIp(req)}|forum-for-you`,
   });
 
   const router = Router();
