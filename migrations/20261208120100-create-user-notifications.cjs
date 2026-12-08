@@ -43,7 +43,7 @@ module.exports = {
           allowNull: false,
         },
         data: {
-          type: Sequelize.JSONB,
+          type: Sequelize.JSON,
           allowNull: false,
           defaultValue: {},
         },

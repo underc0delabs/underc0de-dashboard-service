@@ -26,7 +26,7 @@ const PushNotification = sequelize.define('PushNotification', {
         }
     },
     audienceUserIds: {
-        type: DataTypes.JSONB,
+        type: DataTypes.JSON,
         allowNull: true
     },
     status: {

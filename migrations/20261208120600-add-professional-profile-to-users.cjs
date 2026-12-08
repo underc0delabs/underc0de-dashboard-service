@@ -14,7 +14,7 @@ module.exports = {
       allowNull: true,
     });
     await ensureColumn(queryInterface, Sequelize, 'Users', 'skills', {
-      type: Sequelize.JSONB,
+      type: Sequelize.JSON,
       allowNull: true,
     });
     await ensureColumn(queryInterface, Sequelize, 'Users', 'githubUrl', {
@@ -30,7 +30,7 @@ module.exports = {
       allowNull: true,
     });
     await ensureColumn(queryInterface, Sequelize, 'Users', 'certifications', {
-      type: Sequelize.JSONB,
+      type: Sequelize.JSON,
       allowNull: true,
     });
   },

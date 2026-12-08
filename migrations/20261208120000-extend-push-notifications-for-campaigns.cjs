@@ -19,6 +19,29 @@ module.exports = {
   async up(queryInterface, Sequelize) {
     const table = 'PushNotifications';
 
+    // En producción la columna id quedó sin secuencia (no tenía DEFAULT), así
+    // que cualquier INSERT fallaba con "null value in column id". Se crea la
+    // secuencia si falta. Compatible con Postgres 9.2 (sin IF NOT EXISTS).
+    await queryInterface.sequelize.query(`
+      DO $$
+      BEGIN
+        IF (SELECT column_default FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'PushNotifications'
+              AND column_name = 'id') IS NULL THEN
+          IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relkind = 'S'
+                         AND relname = 'PushNotifications_id_seq') THEN
+            CREATE SEQUENCE "PushNotifications_id_seq";
+          END IF;
+          PERFORM setval('"PushNotifications_id_seq"',
+            GREATEST((SELECT COALESCE(MAX(id), 0) FROM "PushNotifications"), 0) + 1, false);
+          ALTER SEQUENCE "PushNotifications_id_seq" OWNED BY "PushNotifications".id;
+          ALTER TABLE "PushNotifications"
+            ALTER COLUMN id SET DEFAULT nextval('"PushNotifications_id_seq"'::regclass);
+        END IF;
+      END
+      $$;
+    `);
+
     await ensureColumn(queryInterface, Sequelize, table, 'type', {
       type: Sequelize.STRING(40),
       allowNull: false,
@@ -29,7 +52,7 @@ module.exports = {
       allowNull: true,
     });
     await ensureColumn(queryInterface, Sequelize, table, 'audienceUserIds', {
-      type: Sequelize.JSONB,
+      type: Sequelize.JSON,
       allowNull: true,
     });
     await ensureColumn(queryInterface, Sequelize, table, 'source', {

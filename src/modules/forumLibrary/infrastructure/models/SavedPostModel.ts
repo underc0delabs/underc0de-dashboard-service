@@ -26,7 +26,7 @@ const SavedPost = sequelize.define("SavedPost", {
     allowNull: true,
   },
   snapshot: {
-    type: DataTypes.JSONB,
+    type: DataTypes.JSON,
     allowNull: true,
   },
   createdAt: {

@@ -408,10 +408,17 @@ export const RaffleRepository = () => ({
     if (valid.length === 0) {
       return;
     }
-    await RaffleBonusEntry.bulkCreate(
-      valid.map(r => ({ ...r, referralId: r.referralId ?? null })),
-      { ignoreDuplicates: true },
-    );
+    // Postgres 9.2 (prod) no tiene ON CONFLICT, que es lo que genera
+    // `ignoreDuplicates`: se inserta de a uno y se ignora la clave duplicada.
+    for (const r of valid) {
+      try {
+        await RaffleBonusEntry.create({ ...r, referralId: r.referralId ?? null });
+      } catch (error: any) {
+        if (error?.name !== "SequelizeUniqueConstraintError") {
+          throw error;
+        }
+      }
+    }
   },
 
   /** Ids de sorteos (no borrados) en los estados pedidos. */
