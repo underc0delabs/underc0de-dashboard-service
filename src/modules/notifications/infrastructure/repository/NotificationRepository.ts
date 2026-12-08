@@ -227,7 +227,16 @@ export const NotificationRepository = (
   },
 
   async savePreferences(userId, prefs) {
-    await UserNotificationPreference.upsert({ userId, ...prefs } as any);
+    // Sin Model.upsert: en Postgres genera ON CONFLICT, que no existe en 9.2 (prod).
+    const updated = await UserNotificationPreference.update(prefs as any, { where: { userId } });
+    if (updated[0] > 0) return;
+    try {
+      await UserNotificationPreference.create({ userId, ...prefs } as any);
+    } catch (error: any) {
+      if (error?.name !== "SequelizeUniqueConstraintError") throw error;
+      // Otro request lo creó en el medio: se aplica el cambio sobre esa fila.
+      await UserNotificationPreference.update(prefs as any, { where: { userId } });
+    }
   },
 
   async listCampaigns(offset, limit) {

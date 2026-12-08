@@ -29,7 +29,7 @@ const FollowedTopic = sequelize.define("FollowedTopic", {
     allowNull: true,
   },
   snapshot: {
-    type: DataTypes.JSONB,
+    type: DataTypes.JSON,
     allowNull: true,
   },
   lastKnownReplyCount: {

@@ -33,7 +33,7 @@ module.exports = {
         allowNull: true,
       },
       snapshot: {
-        type: Sequelize.JSONB,
+        type: Sequelize.JSON,
         allowNull: true,
       },
       lastKnownReplyCount: {

@@ -94,7 +94,7 @@ const User = sequelize.define('User', {
         allowNull: true,
     },
     skills: {
-        type: DataTypes.JSONB,
+        type: DataTypes.JSON,
         allowNull: true,
     },
     githubUrl: {
@@ -110,7 +110,7 @@ const User = sequelize.define('User', {
         allowNull: true,
     },
     certifications: {
-        type: DataTypes.JSONB,
+        type: DataTypes.JSON,
         allowNull: true,
     },
     shareCode: {

@@ -32,7 +32,7 @@ const UserNotification = sequelize.define(
       allowNull: false,
     },
     data: {
-      type: DataTypes.JSONB,
+      type: DataTypes.JSON,
       allowNull: false,
       defaultValue: {},
     },
