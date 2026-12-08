@@ -46,6 +46,11 @@ export const ERROR_CODES = {
   MP_API_ERROR: "UC-MP-003", // Mercado Pago rechazó o falló la creación
   MP_PRICE_NOT_CONFIGURED: "UC-MP-004", // falta MERCADO_PAGO_PRICE
   MP_NO_EMAIL: "UC-MP-005", // el usuario no tiene ningún email para pagar
+  // Perfil profesional
+  PRO_INVALID: "UC-PRO-001", // algún campo del perfil profesional no pasó la validación
+  // Foro: guardados, seguidos y feed
+  FRM_INVALID_TOPIC: "UC-FRM-001", // topicId inválido o datos del tema mal formados
+  FRM_LIMIT_REACHED: "UC-FRM-002", // se llegó al máximo de temas guardados/seguidos
   // Gamificación
   GAM_INVALID_MONTH: "UC-GAM-001", // ?month= no es YYYY-MM válido o es futuro
   GAM_INVALID_USER_ID: "UC-GAM-002", // :id de /users/:id/badges no es numérico

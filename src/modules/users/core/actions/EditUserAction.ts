@@ -4,6 +4,7 @@ import { IHashService } from "../services/IHashService.js";
 import { ISubscriptionPlanRepository } from "../../../subscriptionPlan/core/repository/ISubscriptionPlanRepository.js";
 import { lifetimeNextPaymentDate } from "../domain/userVipPolicy.js";
 import { parseBirthday } from "../../../../helpers/parseBirthday.js";
+import { buildProfessionalUpdate } from "../domain/professionalProfile.js";
 
 const EDIT_ALLOWED_KEYS = [
   "username",
@@ -64,6 +65,9 @@ const buildUpdatePayload = (
   if (payload.birthday != null && typeof payload.birthday === "string") {
     payload.birthday = parseBirthday(String(payload.birthday));
   }
+  // Perfil profesional: lo edita el propio usuario (no es privilegiado), pero
+  // se valida acá porque es público. Si algo no cierra, 400 sin guardar nada.
+  Object.assign(payload, buildProfessionalUpdate(body));
   return payload;
 };
 

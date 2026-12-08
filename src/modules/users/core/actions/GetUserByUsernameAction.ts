@@ -1,6 +1,7 @@
 import { profileCompletenessSummary } from "../domain/profileCompleteness.js";
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { UserNotExistException } from "../exceptions/UserNotExistException.js";
+import { toPublicProfessionalProfile } from "../domain/professionalProfile.js";
 import { ISubscriptionPlanRepository } from "../../../subscriptionPlan/core/repository/ISubscriptionPlanRepository.js";
 import { IPaymentRepository } from "../../../payment/core/repository/IPaymentRepository.js";
 import { IInternalMemberRepository } from "../../../internalMembers/core/repository/IInternalMemberRepository.js";
@@ -85,6 +86,7 @@ export const GetUserByUsernameAction = (
             createdAt: full.createdAt,
             updatedAt: full.updatedAt,
             avatar: (full as any).avatar,
+            professionalProfile: toPublicProfessionalProfile(full),
             payments: payments,
             ...profileCompletenessSummary(full),
           });

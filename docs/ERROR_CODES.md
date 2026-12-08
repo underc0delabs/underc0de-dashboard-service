@@ -37,6 +37,9 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-MP-003 | Mercado Pago rechazó o falló al crear la suscripción (el mensaje trae el detalle de MP) |
 | UC-MP-004 | Falta configurar `MERCADO_PAGO_PRICE` |
 | UC-MP-005 | El usuario no tiene ningún email para pagar |
+| UC-PRO-001 | Algún campo del perfil profesional es inválido (largo, URL no http/https, demasiadas skills o certificaciones); el mensaje dice cuál |
+| UC-FRM-001 | `topicId` inválido o datos del tema del foro mal formados (guardados / seguidos) |
+| UC-FRM-002 | Se llegó al máximo de temas guardados o seguidos |
 | UC-GAM-001 | `?month=` del ranking no es `YYYY-MM` válido o es un mes futuro |
 | UC-GAM-002 | El id de `/users/:id/badges` no es numérico |
 | UC-WAL-001 | Apple Wallet no está configurado: faltan variables `APPLE_WALLET_*` o `PUBLIC_BASE_URL` (el log del servidor lista cuáles faltan) |

@@ -19,6 +19,8 @@ import getSocialAuthRoutes from "../modules/socialAuth/infrastructure/routes/Soc
 import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.js"
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
+import { PublicProfilePageRoute } from "../routes/PublicProfilePageRoute.js"
+import getForumLibraryRoutes from "../modules/forumLibrary/infrastructure/routes/ForumLibraryRoutes.js"
 import getGamificationRoutes from "../modules/gamification/infrastructure/routes/GamificationRoutes.js"
 import { PublicShareRoutes } from "../routes/PublicShareRoutes.js"
 import getReferralRoutes from "../modules/referrals/infrastructure/routes/ReferralRoutes.js"
@@ -28,6 +30,7 @@ import getWalletRoutes from "../modules/wallet/infrastructure/routes/WalletRoute
 const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
     app.use(ConnectRedirectRoute())
+    app.use(PublicProfilePageRoute(dependencyManager))
     // Antes que users: /users/me/wallet* no debe caer en otras rutas de /users.
     app.use(prefix, getWalletRoutes(dependencyManager))
     app.use(PublicShareRoutes(dependencyManager))
@@ -51,6 +54,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getGamificationRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))
     app.use(prefix, getForumRoutes())
+    app.use(prefix, getForumLibraryRoutes(dependencyManager))
     app.use(prefix, getDashboardRoutes(dependencyManager))
     app.use(prefix + '/cron', CronRoutes(dependencyManager))
 }

@@ -8,41 +8,12 @@ import { InvalidIdException } from "../../core/exceptions/InvalidIdException.js"
 import { UserNotActiveException } from "../../core/exceptions/UserNotActiveException.js";
 import { UserNotExistException } from "../../core/exceptions/UserNotExistException.js";
 import { WrongCredentialsException } from "../../core/exceptions/WrongCredentialsException.js";
+import {
+  canSeePrivateProfile,
+  toPublicUserProfile,
+} from "../../core/domain/publicUserProfile.js";
 const name = "Usuario";
 const pronoun = "o";
-
-const sameText = (a: unknown, b: unknown) =>
-  typeof a === "string" &&
-  typeof b === "string" &&
-  a.trim() !== "" &&
-  a.trim().toLowerCase() === b.trim().toLowerCase();
-
-/**
- * get-by-username era público y devolvía email, teléfono, DNI, pagos y el
- * token de push de cualquier usuario. Los datos privados ahora solo van al
- * dueño de la cuenta (por su token de la app o del foro) o al panel.
- */
-const canSeePrivateProfile = (auth: any, user: any): boolean => {
-  if (!auth || !user) return false;
-  if (auth.isDashboardUser) return true;
-  if (auth.id != null && String(auth.id) === String(user.id)) return true;
-  return (
-    sameText(auth.forumMemberName, user.username) ||
-    sameText(auth.forumEmail, user.email)
-  );
-};
-
-const toPublicProfile = (user: any) => ({
-  id: user.id,
-  username: user.username,
-  name: user.name,
-  lastname: user.lastname,
-  fullName: user.fullName,
-  vip: user.vip,
-  avatar: user.avatar,
-  status: user.status,
-  createdAt: user.createdAt,
-});
 
 export const UserControllers = ({
   save,
@@ -234,7 +205,7 @@ export const UserControllers = ({
             res,
             200,
             message,
-            canSeePrivateProfile(auth, user) ? user : toPublicProfile(user),
+            canSeePrivateProfile(auth, user) ? user : toPublicUserProfile(user),
           );
         })
         .catch(async (error: any) => {
