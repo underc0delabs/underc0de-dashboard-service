@@ -1,7 +1,11 @@
 import { consecutiveRuns } from "./streaks.js";
 
 /**
- * Puntos del ranking mensual. Todo se cuenta dentro del mes (hora de Argentina):
+ * Puntos del ranking mensual. Todo se cuenta dentro del mes (hora de Argentina).
+ * El foro es el corazón de la comunidad: siempre suma más que cualquier otra acción
+ * y desempata el ranking.
+ * - forumTopic / forumReply: tema nuevo o respuesta en el foro (hasta FORUM_DAILY_CAP
+ *   mensajes por día, para que no convenga hacer spam).
  * - raffleEntry: cada participación en un sorteo.
  * - connection: cada amistad aceptada (suman los dos usuarios).
  * - eventCheckin: cada evento presencial distinto con al menos un check-in.
@@ -10,6 +14,8 @@ import { consecutiveRuns } from "./streaks.js";
  * - streakWeekBonus: por cada 7 días seguidos dentro del mes (7, 14, 21, 28).
  */
 export const LEADERBOARD_POINTS = {
+  forumTopic: 40,
+  forumReply: 30,
   raffleEntry: 10,
   connection: 15,
   eventCheckin: 20,
@@ -20,6 +26,17 @@ export const LEADERBOARD_POINTS = {
 
 export const LEADERBOARD_TOP_SIZE = 50;
 
+/** Mensajes del foro por día que suman puntos (el resto no suma). */
+export const FORUM_DAILY_CAP = 10;
+
+export interface ForumDayActivity {
+  day: string;
+  /** Temas abiertos ese día. */
+  topics: number;
+  /** Mensajes en total ese día (incluye los que abrieron tema). */
+  messages: number;
+}
+
 export interface MonthlyActivity {
   raffleEntries: number;
   connections: number;
@@ -27,9 +44,12 @@ export interface MonthlyActivity {
   badges: number;
   /** Días activos del mes ("YYYY-MM-DD"). */
   activeDays: string[];
+  /** Actividad del foro por día. */
+  forumDays: ForumDayActivity[];
 }
 
 export interface PointsBreakdown {
+  forum: number;
   raffles: number;
   connections: number;
   events: number;
@@ -44,6 +64,28 @@ const safeCount = (value: unknown): number => {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 };
 
+/** Puntos del foro: por día cuentan hasta FORUM_DAILY_CAP mensajes, primero los temas. */
+export const forumPoints = (days: ForumDayActivity[] | undefined): number => {
+  const byDay = new Map<string, { topics: number; messages: number }>();
+  for (const d of days ?? []) {
+    if (!d || typeof d.day !== "string") continue;
+    const prev = byDay.get(d.day) ?? { topics: 0, messages: 0 };
+    byDay.set(d.day, {
+      topics: prev.topics + safeCount(d.topics),
+      messages: prev.messages + safeCount(d.messages),
+    });
+  }
+  let total = 0;
+  for (const { topics, messages } of byDay.values()) {
+    const counted = Math.min(Math.max(messages, topics), FORUM_DAILY_CAP);
+    const countedTopics = Math.min(topics, counted);
+    total +=
+      countedTopics * LEADERBOARD_POINTS.forumTopic +
+      (counted - countedTopics) * LEADERBOARD_POINTS.forumReply;
+  }
+  return total;
+};
+
 /** Bono de racha: por cada tramo de días seguidos, 1 bono cada 7 días. */
 export const streakBonusPoints = (activeDays: string[]): number =>
   consecutiveRuns(activeDays).reduce(
@@ -55,6 +97,7 @@ export const computeMonthlyPoints = (
   activity: Partial<MonthlyActivity>,
 ): PointsBreakdown => {
   const days = Array.from(new Set(activity.activeDays ?? []));
+  const forum = forumPoints(activity.forumDays);
   const raffles = safeCount(activity.raffleEntries) * LEADERBOARD_POINTS.raffleEntry;
   const connections = safeCount(activity.connections) * LEADERBOARD_POINTS.connection;
   const events = safeCount(activity.eventCheckins) * LEADERBOARD_POINTS.eventCheckin;
@@ -62,13 +105,14 @@ export const computeMonthlyPoints = (
   const activeDays = days.length * LEADERBOARD_POINTS.activeDay;
   const streakBonus = streakBonusPoints(days);
   return {
+    forum,
     raffles,
     connections,
     events,
     badges,
     activeDays,
     streakBonus,
-    total: raffles + connections + events + badges + activeDays + streakBonus,
+    total: forum + raffles + connections + events + badges + activeDays + streakBonus,
   };
 };
 
@@ -76,6 +120,8 @@ export interface ScoredUser {
   userId: number;
   username: string;
   points: number;
+  /** Puntos del foro: desempatan (el foro tiene prioridad). */
+  forumPoints?: number;
 }
 
 export interface RankedUser extends ScoredUser {
@@ -84,7 +130,8 @@ export interface RankedUser extends ScoredUser {
 }
 
 /**
- * Ordena por puntos (desc) y, en empate, por username para que el orden sea
+ * Ordena por puntos (desc); en empate gana quien tiene más puntos del foro y después
+ * por username para que el orden sea
  * estable entre consultas. Usuarios con 0 puntos no entran al ranking.
  */
 export const rankUsers = (users: ScoredUser[]): RankedUser[] => {
@@ -93,15 +140,17 @@ export const rankUsers = (users: ScoredUser[]): RankedUser[] => {
     .sort(
       (a, b) =>
         b.points - a.points ||
+        (b.forumPoints ?? 0) - (a.forumPoints ?? 0) ||
         a.username.localeCompare(b.username, "es", { sensitivity: "base" }) ||
         a.userId - b.userId,
     );
   let position = 0;
-  let previousPoints: number | null = null;
+  let previousPoints: string | null = null;
   return sorted.map((user, index) => {
-    if (user.points !== previousPoints) {
+    const key = `${user.points}|${user.forumPoints ?? 0}`;
+    if (key !== previousPoints) {
       position = index + 1;
-      previousPoints = user.points;
+      previousPoints = key;
     }
     return { ...user, position };
   });

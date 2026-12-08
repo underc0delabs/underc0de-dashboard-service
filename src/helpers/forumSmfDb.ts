@@ -249,3 +249,260 @@ export const fetchCommunityRaw = async (): Promise<{
     onlineGuests: Number(online?.guests ?? 0),
   };
 };
+
+// ---------------------------------------------------------------------------
+// Actividad del foro para gamificación y avisos de respuestas (solo lectura).
+// Todas las consultas van parametrizadas; los ids se filtran a enteros positivos.
+// ---------------------------------------------------------------------------
+
+const ARGENTINA_OFFSET_SECONDS = 3 * 60 * 60;
+const positiveIds = (ids: number[]) =>
+  [...new Set(ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+
+let recycleBoardCache: { at: number; id: number } | null = null;
+
+/** Sección papelera (si está activa). Se cachea 10 minutos. */
+const getRecycleBoardId = async (): Promise<number> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) return 0;
+  if (recycleBoardCache && Date.now() - recycleBoardCache.at < 10 * 60_000) {
+    return recycleBoardCache.id;
+  }
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT variable, value FROM ${table(config, "settings")}
+      WHERE variable IN ('recycle_enable', 'recycle_board')`,
+  );
+  const byName = new Map(rows.map((r) => [String(r.variable), String(r.value)]));
+  const id = byName.get("recycle_enable") === "1" ? Number(byName.get("recycle_board")) || 0 : 0;
+  recycleBoardCache = { at: Date.now(), id };
+  return id;
+};
+
+export interface ForumMemberIdentity {
+  memberId: number;
+  memberName: string;
+  email: string;
+}
+
+export interface ForumDailyActivityRow {
+  memberId: number;
+  /** "YYYY-MM-DD" en hora de Argentina. */
+  day: string;
+  topics: number;
+  messages: number;
+}
+
+/**
+ * Mensajes aprobados por miembro y día (hora de Argentina) entre dos instantes Unix
+ * (segundos, [from, to)). Excluye la papelera. `topics` = mensajes que abrieron tema.
+ */
+export const fetchForumDailyActivity = async (
+  fromUnix: number,
+  toUnix: number,
+): Promise<ForumDailyActivityRow[]> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) return [];
+  const recycle = await getRecycleBoardId();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT m.id_member,
+            FLOOR((m.poster_time - ?) / 86400) AS dayn,
+            SUM(m.id_msg = t.id_first_msg) AS topics,
+            COUNT(*) AS messages
+       FROM ${table(config, "messages")} m
+       JOIN ${table(config, "topics")} t ON t.id_topic = m.id_topic
+      WHERE m.poster_time >= ? AND m.poster_time < ?
+        AND m.approved = 1 AND m.id_member > 0 AND m.id_board <> ?
+      GROUP BY m.id_member, dayn`,
+    [ARGENTINA_OFFSET_SECONDS, Math.floor(fromUnix), Math.floor(toUnix), recycle],
+  );
+  return rows.map((r) => ({
+    memberId: Number(r.id_member),
+    day: new Date(Number(r.dayn) * 86400_000).toISOString().slice(0, 10),
+    topics: Number(r.topics) || 0,
+    messages: Number(r.messages) || 0,
+  }));
+};
+
+export const fetchForumMembersByIds = async (ids: number[]): Promise<ForumMemberIdentity[]> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  const unique = positiveIds(ids);
+  if (!config || !db || unique.length === 0) return [];
+  const out: ForumMemberIdentity[] = [];
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500);
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id_member, member_name, email_address FROM ${table(config, "members")}
+        WHERE id_member IN (${chunk.map(() => "?").join(", ")})`,
+      chunk,
+    );
+    for (const r of rows) {
+      out.push({
+        memberId: Number(r.id_member),
+        memberName: String(r.member_name ?? ""),
+        email: String(r.email_address ?? ""),
+      });
+    }
+  }
+  return out;
+};
+
+export interface ForumLifetimeRow extends ForumMemberIdentity {
+  posts: number;
+  topics: number;
+}
+
+/**
+ * Totales históricos de miembros buscados por nombre de usuario o email:
+ * `posts` es el contador del foro y `topics` los temas aprobados que abrió.
+ */
+export const fetchForumLifetimeByIdentity = async (
+  names: string[],
+  emails: string[],
+): Promise<ForumLifetimeRow[]> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  const cleanNames = [...new Set(names.map((n) => n.trim()).filter((n) => n && n.length <= 80))].slice(0, 500);
+  const cleanEmails = [...new Set(emails.map((e) => e.trim()).filter((e) => e && e.length <= 255))].slice(0, 500);
+  if (!config || !db || (cleanNames.length === 0 && cleanEmails.length === 0)) return [];
+  const where: string[] = [];
+  const params: string[] = [];
+  if (cleanNames.length) {
+    where.push(`member_name IN (${cleanNames.map(() => "?").join(", ")})`);
+    params.push(...cleanNames);
+  }
+  if (cleanEmails.length) {
+    where.push(`email_address IN (${cleanEmails.map(() => "?").join(", ")})`);
+    params.push(...cleanEmails);
+  }
+  const [members] = await db.query<RowDataPacket[]>(
+    `SELECT id_member, member_name, email_address, posts FROM ${table(config, "members")}
+      WHERE ${where.join(" OR ")}`,
+    params,
+  );
+  const ids = positiveIds(members.map((m) => Number(m.id_member)));
+  const topics = new Map<number, number>();
+  if (ids.length) {
+    const recycle = await getRecycleBoardId();
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id_member_started, COUNT(*) AS n FROM ${table(config, "topics")}
+        WHERE id_member_started IN (${ids.map(() => "?").join(", ")})
+          AND approved = 1 AND id_board <> ?
+        GROUP BY id_member_started`,
+      [...ids, recycle],
+    );
+    for (const r of rows) topics.set(Number(r.id_member_started), Number(r.n) || 0);
+  }
+  return members.map((m) => ({
+    memberId: Number(m.id_member),
+    memberName: String(m.member_name ?? ""),
+    email: String(m.email_address ?? ""),
+    posts: Math.max(0, Number(m.posts) || 0),
+    topics: topics.get(Number(m.id_member)) ?? 0,
+  }));
+};
+
+export interface ForumNewMessageRow {
+  messageId: number;
+  topicId: number;
+  boardId: number;
+  posterId: number;
+  posterName: string;
+  posterTime: number;
+  isFirst: boolean;
+  topicStarterId: number;
+  topicTitle: string;
+  replyCount: number;
+  body: string;
+}
+
+/** Último id de mensaje (para arrancar el cursor sin avisar el historial). */
+export const fetchMaxForumMessageId = async (): Promise<number> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) throw new Error("Base del foro no configurada (FORUM_DB_*)");
+  const [[row]] = await db.query<RowDataPacket[]>(
+    `SELECT COALESCE(MAX(id_msg), 0) AS max_id FROM ${table(config, "messages")}`,
+  );
+  return Number(row?.max_id) || 0;
+};
+
+/**
+ * Mensajes nuevos (id > afterId), aprobados y SOLO de secciones visibles para
+ * miembros comunes (member_groups incluye 0): así un aviso nunca filtra títulos de
+ * secciones privadas o de staff. Excluye la papelera.
+ */
+export const fetchNewForumMessages = async (
+  afterId: number,
+  limit: number,
+): Promise<ForumNewMessageRow[]> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) throw new Error("Base del foro no configurada (FORUM_DB_*)");
+  const recycle = await getRecycleBoardId();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT m.id_msg, m.id_topic, m.id_board, m.id_member, m.poster_name, m.poster_time,
+            (m.id_msg = t.id_first_msg) AS is_first, t.id_member_started, t.num_replies,
+            mf.subject AS topic_title, LEFT(m.body, 20000) AS body
+       FROM ${table(config, "messages")} m
+       JOIN ${table(config, "topics")} t ON t.id_topic = m.id_topic
+       JOIN ${table(config, "boards")} b ON b.id_board = m.id_board
+       LEFT JOIN ${table(config, "messages")} mf ON mf.id_msg = t.id_first_msg
+      WHERE m.id_msg > ? AND m.approved = 1 AND m.id_board <> ?
+        AND FIND_IN_SET('0', b.member_groups) > 0
+      ORDER BY m.id_msg ASC
+      LIMIT ?`,
+    [Math.max(0, Math.floor(afterId)), recycle, Math.max(1, Math.min(500, Math.floor(limit)))],
+  );
+  return rows.map((r) => ({
+    messageId: Number(r.id_msg),
+    topicId: Number(r.id_topic),
+    boardId: Number(r.id_board),
+    posterId: Number(r.id_member) || 0,
+    posterName: String(r.poster_name ?? ""),
+    posterTime: Number(r.poster_time) || 0,
+    isFirst: Number(r.is_first) === 1,
+    topicStarterId: Number(r.id_member_started) || 0,
+    topicTitle: String(r.topic_title ?? ""),
+    replyCount: Number(r.num_replies) || 0,
+    body: String(r.body ?? ""),
+  }));
+};
+
+/** Autor (id_member) de cada mensaje citado. */
+export const fetchMessageAuthors = async (messageIds: number[]): Promise<Map<number, number>> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  const unique = positiveIds(messageIds).slice(0, 1000);
+  const out = new Map<number, number>();
+  if (!config || !db || unique.length === 0) return out;
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT id_msg, id_member FROM ${table(config, "messages")}
+      WHERE id_msg IN (${unique.map(() => "?").join(", ")})`,
+    unique,
+  );
+  for (const r of rows) out.set(Number(r.id_msg), Number(r.id_member) || 0);
+  return out;
+};
+
+/** Menciones (@usuario) de cada mensaje: id_mentioned es el miembro mencionado. */
+export const fetchMessageMentions = async (messageIds: number[]): Promise<Map<number, number[]>> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  const unique = positiveIds(messageIds).slice(0, 1000);
+  const out = new Map<number, number[]>();
+  if (!config || !db || unique.length === 0) return out;
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT content_id, id_mentioned FROM ${table(config, "mentions")}
+      WHERE content_type = 'msg' AND content_id IN (${unique.map(() => "?").join(", ")})`,
+    unique,
+  );
+  for (const r of rows) {
+    const list = out.get(Number(r.content_id)) ?? [];
+    list.push(Number(r.id_mentioned));
+    out.set(Number(r.content_id), list);
+  }
+  return out;
+};

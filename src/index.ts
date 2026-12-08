@@ -14,6 +14,7 @@ import { startGamificationBadgesCron } from "./jobs/gamificationBadges.cron.js";
 import { startForumProGroupCron } from "./jobs/forumProGroup.cron.js";
 import type { IUserRepository } from "./modules/users/core/repository/IMongoUserRepository.js";
 import { startNotificationsCron } from "./jobs/notifications.cron.js";
+import { startForumReplyPushCron } from "./jobs/forumReplies.cron.js";
 import "./modules/modelsRelations.js";
 import { initializeFirebaseAdmin } from "./services/pushNotificationService/service/firebaseAdmin.js";
 
@@ -42,6 +43,7 @@ try {
     startGamificationBadgesCron(dependencyManager)
     startForumProGroupCron(dependencyManager.resolve("userRepository") as IUserRepository)
     startNotificationsCron(dependencyManager)
+    startForumReplyPushCron(dependencyManager)
 
     app.get("/health", (_req, res) => res.status(200).send("ok"))
     StartServer(app)

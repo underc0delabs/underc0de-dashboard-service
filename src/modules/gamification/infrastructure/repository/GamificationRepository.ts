@@ -69,7 +69,15 @@ export interface MonthlyRawData {
 export interface PublicLeaderboardUser {
   id: number;
   username: string;
+  /** Solo para asociar con el foro: nunca se devuelve en respuestas públicas. */
+  email: string;
   avatar: string | null;
+}
+
+export interface AppUserIdentityRow {
+  id: number;
+  username: string;
+  email: string;
 }
 
 export interface IGamificationRepository {
@@ -90,6 +98,8 @@ export interface IGamificationRepository {
   }): Promise<MonthlyRawData>;
   findActiveUsersByIds(ids: number[]): Promise<PublicLeaderboardUser[]>;
   latestForumLevels(ids: number[]): Promise<Map<number, number>>;
+  /** Usuarios activos cuyo username o email (sin mayúsculas) está en las listas. */
+  findUsersByForumIdentity(names: string[], emails: string[]): Promise<AppUserIdentityRow[]>;
 }
 
 const toCountMap = (rows: Array<{ userId: unknown; n: unknown }>): UserCountMap => {
@@ -272,12 +282,13 @@ export const GamificationRepository = (): IGamificationRepository => ({
   async findActiveUsersByIds(ids) {
     if (ids.length === 0) return [];
     const rows = await select<PublicLeaderboardUser>(
-      `SELECT id, username, avatar FROM "Users" WHERE status = true AND id IN (:ids)`,
+      `SELECT id, username, email, avatar FROM "Users" WHERE status = true AND id IN (:ids)`,
       { ids },
     );
     return rows.map((row) => ({
       id: num(row.id),
       username: String(row.username ?? ""),
+      email: String(row.email ?? ""),
       avatar: row.avatar ?? null,
     }));
   },
@@ -296,5 +307,26 @@ export const GamificationRepository = (): IGamificationRepository => ({
       if (level >= 1 && level <= 4) map.set(num(row.userId), level);
     }
     return map;
+  },
+
+  async findUsersByForumIdentity(names, emails) {
+    const cleanNames = [...new Set(names.map((n) => String(n ?? "").trim().toLowerCase()).filter(Boolean))];
+    const cleanEmails = [...new Set(emails.map((e) => String(e ?? "").trim().toLowerCase()).filter(Boolean))];
+    if (cleanNames.length === 0 && cleanEmails.length === 0) return [];
+    // Listas vacías: un valor imposible para que el IN siga siendo válido.
+    const rows = await select<{ id: unknown; username: unknown; email: unknown }>(
+      `SELECT id, username, email FROM "Users"
+        WHERE status = true
+          AND (LOWER(username) IN (:names) OR LOWER(email) IN (:emails))`,
+      {
+        names: cleanNames.length ? cleanNames : ["//ninguno//"],
+        emails: cleanEmails.length ? cleanEmails : ["//ninguno//"],
+      },
+    );
+    return rows.map((row) => ({
+      id: num(row.id),
+      username: String(row.username ?? ""),
+      email: String(row.email ?? ""),
+    }));
   },
 });

@@ -112,6 +112,22 @@ export const BADGE_CATALOG: readonly BadgeDefinition[] = [
     category: "forum",
     criterion: { metric: "forumPosts", threshold: 10 },
   },
+  {
+    id: "forum_100_posts",
+    name: "Veterano del foro",
+    description: "Llegaste a 100 mensajes en el foro.",
+    icon: "🛡️",
+    category: "forum",
+    criterion: { metric: "forumPosts", threshold: 100 },
+  },
+  {
+    id: "forum_1000_posts",
+    name: "Leyenda del foro",
+    description: "Llegaste a 1.000 mensajes en el foro.",
+    icon: "👑",
+    category: "forum",
+    criterion: { metric: "forumPosts", threshold: 1000 },
+  },
 ] as const;
 
 export const BADGE_IDS = new Set(BADGE_CATALOG.map((badge) => badge.id));

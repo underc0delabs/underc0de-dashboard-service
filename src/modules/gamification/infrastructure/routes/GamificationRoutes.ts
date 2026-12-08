@@ -12,7 +12,7 @@ const authKey = (req: Request, scope: string) =>
 const getGamificationRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = dependencyManager.resolve("jwtValidator") as IJwtValidator;
   const auth = jwtOrAppKeyAuth(jwtValidator);
-  const { getMyBadges, getPublicBadges, recordActivity, getLeaderboard } =
+  const { getMyBadges, getPublicBadges, recordActivity, getLeaderboard, getMyLevel } =
     getGamificationControllers(dependencyManager);
 
   // Las rutas "me" pueden consultar la API del foro: limitamos por usuario.
@@ -32,6 +32,7 @@ const getGamificationRoutes = (dependencyManager: DependencyManager) => {
   // /users/me/* antes que /users/:id/* para que "me" no se tome como id.
   router.get("/users/me/badges", auth, meLimiter, getMyBadges);
   router.post("/users/me/activity", auth, meLimiter, recordActivity);
+  router.get("/users/me/level", auth, meLimiter, getMyLevel);
   router.get("/users/:id/badges", publicLimiter, getPublicBadges);
   router.get("/leaderboard", publicLimiter, optionalAuth(jwtValidator), getLeaderboard);
 

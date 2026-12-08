@@ -73,6 +73,15 @@ export const GamificationControllers = (actions: IGamificationActions) => {
         .catch((error) => handleError(res, error));
     },
 
+    getMyLevel(req: Request, res: Response) {
+      const userId = requireAppUser(req, res);
+      if (userId == null) return;
+      actions
+        .getMyLevel(userId)
+        .then((result) => SuccessResponse(res, 200, "Nivel obtenido con éxito", result))
+        .catch((error) => handleError(res, error));
+    },
+
     getLeaderboard(req: Request, res: Response) {
       const month = typeof req.query.month === "string" ? req.query.month : undefined;
       actions
