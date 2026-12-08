@@ -18,6 +18,13 @@ import {
   deadlineToInstant,
 } from "../raffleDateTime.js";
 import { formatWinnerDisplayName } from "../raffleWinnerDisplayName.js";
+import {
+  createParticipantEntriesResolver,
+  isProUser,
+  resolveViewerEntries,
+  type ParticipantEntriesResolver,
+} from "../participantEntries.js";
+import { totalEntries } from "../raffleEntries.js";
 
 const dateFieldLabels: Record<string, string> = {
   participationDeadline: "Fecha de cierre de participación",
@@ -144,18 +151,29 @@ const drawWinnerIfClosed = async (
   repo: IRaffleRepository,
   raffleId: string,
   adminId: number | null,
+  resolveEntries: ParticipantEntriesResolver,
 ): Promise<RaffleRow | null> => {
   const raffle = await repo.findById(raffleId);
   if (!raffle || raffle.status !== RAFFLE_STATUS.CLOSED) {
     return null;
   }
 
-  const pool = await repo.listParticipantUserIds(raffleId);
-  if (pool.length === 0) {
+  const userIds = await repo.listParticipantUserIds(raffleId);
+  if (userIds.length === 0) {
     return null;
   }
 
-  const winnerUserId = repo.pickRandomParticipant(pool);
+  // Cada participante pesa según sus entradas (base + perfil completo + PRO + referidos).
+  const pool = await resolveEntries(raffleId, userIds);
+  const winnerUserId = repo.pickWeightedParticipant(pool);
+
+  // Calcular las entradas lleva varias consultas: si otro pedido (cron, otra
+  // pantalla) sorteó mientras tanto, gana el primero y no se duplica el sorteo.
+  const claimed = await repo.markDrawnIfClosed(raffleId, winnerUserId);
+  if (!claimed) {
+    return repo.findById(raffleId);
+  }
+
   const drawNumber = await repo.getNextDrawNumber(raffleId);
   const draw = await repo.createDraw({
     raffleId,
@@ -178,6 +196,7 @@ const drawWinnerIfClosed = async (
     payload: {
       drawNumber,
       participantCount: pool.length,
+      totalEntries: totalEntries(pool),
       winnerDisplayName: winnerName,
       automatic: adminId == null,
     },
@@ -191,6 +210,7 @@ const drawWinnerIfClosed = async (
 export const syncRaffleDeadlines = async (
   repo: IRaffleRepository,
   raffle: RaffleRow,
+  resolveEntries: ParticipantEntriesResolver,
 ): Promise<RaffleRow> => {
   const nowMs = Date.now();
   let updated = raffle;
@@ -246,7 +266,7 @@ export const syncRaffleDeadlines = async (
   }
 
   if (updated.status === RAFFLE_STATUS.CLOSED) {
-    const drawn = await drawWinnerIfClosed(repo, updated.id, null);
+    const drawn = await drawWinnerIfClosed(repo, updated.id, null, resolveEntries);
     if (drawn) {
       updated = drawn;
     }
@@ -257,6 +277,7 @@ export const syncRaffleDeadlines = async (
 
 export const syncAllRaffleDeadlines = async (
   repo: IRaffleRepository,
+  resolveEntries: ParticipantEntriesResolver,
 ): Promise<{
   processed: number;
   updated: number;
@@ -292,7 +313,7 @@ export const syncAllRaffleDeadlines = async (
       raffle.participationDeadline,
       nowMs,
     );
-    const synced = await syncRaffleDeadlines(repo, raffle);
+    const synced = await syncRaffleDeadlines(repo, raffle, resolveEntries);
 
     let action = "none";
     if (synced.status !== beforeStatus && synced.winnerUserId !== beforeWinner) {
@@ -411,24 +432,35 @@ const isProMember = async (
   if (!user) {
     return false;
   }
-  const profile = user as {vip?: boolean; is_pro?: boolean};
-  return Boolean(profile.vip || profile.is_pro);
+  return isProUser(user);
+};
+
+type RaffleFileStorage = {
+  saveFile: (file: Express.Multer.File, subfolder: string) => Promise<string>;
 };
 
 export const RaffleActionsProvider = (
   raffleRepository: IRaffleRepository,
-  fileStorageService: {
-    saveFile: (
-      file: Express.Multer.File,
-      subfolder: string,
-    ) => Promise<string>;
-  },
+  fileStorageService: RaffleFileStorage,
   userRepository: IUserRepository,
+): IRaffleActions =>
+  buildRaffleActions(
+    raffleRepository,
+    fileStorageService,
+    userRepository,
+    createParticipantEntriesResolver(raffleRepository, userRepository),
+  );
+
+const buildRaffleActions = (
+  raffleRepository: IRaffleRepository,
+  fileStorageService: RaffleFileStorage,
+  userRepository: IUserRepository,
+  resolveEntries: ParticipantEntriesResolver,
 ): IRaffleActions => ({
   async listAdmin() {
     const rows = await raffleRepository.listAll();
     const synced = await Promise.all(
-      rows.map(r => syncRaffleDeadlines(raffleRepository, r)),
+      rows.map(r => syncRaffleDeadlines(raffleRepository, r, resolveEntries)),
     );
     return Promise.all(
       synced.map(r => mapAdminRaffle(raffleRepository, r)),
@@ -440,7 +472,7 @@ export const RaffleActionsProvider = (
     if (!raffle) {
       throw new RaffleNotFoundException();
     }
-    const synced = await syncRaffleDeadlines(raffleRepository, raffle);
+    const synced = await syncRaffleDeadlines(raffleRepository, raffle, resolveEntries);
     return mapAdminRaffle(raffleRepository, synced);
   },
 
@@ -571,7 +603,7 @@ export const RaffleActionsProvider = (
       actorId: String(adminId),
     });
 
-    const synced = await syncRaffleDeadlines(raffleRepository, updated!);
+    const synced = await syncRaffleDeadlines(raffleRepository, updated!, resolveEntries);
     return mapAdminRaffle(raffleRepository, synced);
   },
 
@@ -581,7 +613,7 @@ export const RaffleActionsProvider = (
       throw new RaffleNotFoundException();
     }
 
-    raffle = await syncRaffleDeadlines(raffleRepository, raffle);
+    raffle = await syncRaffleDeadlines(raffleRepository, raffle, resolveEntries);
 
     if (raffle.status === RAFFLE_STATUS.COMPLETED) {
       return mapAdminRaffle(raffleRepository, raffle);
@@ -618,6 +650,7 @@ export const RaffleActionsProvider = (
         raffleRepository,
         id,
         adminId,
+        resolveEntries,
       );
       raffle = drawn ?? raffle;
     }
@@ -630,7 +663,7 @@ export const RaffleActionsProvider = (
     if (!raffle) {
       throw new RaffleNotFoundException();
     }
-    raffle = await syncRaffleDeadlines(raffleRepository, raffle);
+    raffle = await syncRaffleDeadlines(raffleRepository, raffle, resolveEntries);
 
     if (raffle.status === RAFFLE_STATUS.DRAWN) {
       return mapAdminRaffle(raffleRepository, raffle);
@@ -640,7 +673,12 @@ export const RaffleActionsProvider = (
       throw new RaffleConflictException("El sorteo debe estar cerrado para sortear");
     }
 
-    const drawn = await drawWinnerIfClosed(raffleRepository, id, adminId);
+    const drawn = await drawWinnerIfClosed(
+      raffleRepository,
+      id,
+      adminId,
+      resolveEntries,
+    );
     if (!drawn) {
       throw new RaffleConflictException("No hay participantes");
     }
@@ -653,7 +691,7 @@ export const RaffleActionsProvider = (
     if (!raffle) {
       throw new RaffleNotFoundException();
     }
-    raffle = await syncRaffleDeadlines(raffleRepository, raffle);
+    raffle = await syncRaffleDeadlines(raffleRepository, raffle, resolveEntries);
 
     if (
       raffle.status !== RAFFLE_STATUS.EXPIRED &&
@@ -667,13 +705,14 @@ export const RaffleActionsProvider = (
     await raffleRepository.supersedeDraws(id);
     const forfeited = await raffleRepository.listForfeitedWinnerIds(id);
     const all = await raffleRepository.listParticipantUserIds(id);
-    const pool = all.filter(uid => !forfeited.includes(uid));
+    const eligible = all.filter(uid => !forfeited.includes(uid));
 
-    if (pool.length === 0) {
+    if (eligible.length === 0) {
       throw new RaffleConflictException("No hay participantes elegibles");
     }
 
-    const winnerUserId = raffleRepository.pickRandomParticipant(pool);
+    const pool = await resolveEntries(id, eligible);
+    const winnerUserId = raffleRepository.pickWeightedParticipant(pool);
     const drawNumber = await raffleRepository.getNextDrawNumber(id);
     const draw = await raffleRepository.createDraw({
       raffleId: id,
@@ -696,6 +735,7 @@ export const RaffleActionsProvider = (
       payload: {
         drawNumber,
         participantCount: pool.length,
+        totalEntries: totalEntries(pool),
         winnerDisplayName: winnerName,
       },
       actorType: "admin",
@@ -710,7 +750,7 @@ export const RaffleActionsProvider = (
     if (!raffle) {
       throw new RaffleNotFoundException();
     }
-    raffle = await syncRaffleDeadlines(raffleRepository, raffle);
+    raffle = await syncRaffleDeadlines(raffleRepository, raffle, resolveEntries);
 
     if (raffle.status === RAFFLE_STATUS.COMPLETED) {
       return mapAdminRaffle(raffleRepository, raffle);
@@ -855,7 +895,7 @@ export const RaffleActionsProvider = (
     await assertActiveUser(raffleRepository, userId);
     const rows = await raffleRepository.listForApp(userId);
     const synced = await Promise.all(
-      rows.map(r => syncRaffleDeadlines(raffleRepository, r)),
+      rows.map(r => syncRaffleDeadlines(raffleRepository, r, resolveEntries)),
     );
     return Promise.all(
       synced.map(r => mapPublicRaffle(raffleRepository, r, userId)),
@@ -869,11 +909,17 @@ export const RaffleActionsProvider = (
       throw new RaffleNotFoundException();
     }
     assertVisibleInApp(raffle);
-    const synced = await syncRaffleDeadlines(raffleRepository, raffle);
+    const synced = await syncRaffleDeadlines(raffleRepository, raffle, resolveEntries);
     const detail = await mapPublicRaffle(raffleRepository, synced, userId);
     const events = await raffleRepository.listEvents(id);
     return {
       ...detail,
+      myEntries: await resolveViewerEntries(
+        raffleRepository,
+        userRepository,
+        id,
+        userId,
+      ),
       timeline: events.map(e => ({
         type: e.type,
         createdAt: e.createdAt,
@@ -889,7 +935,7 @@ export const RaffleActionsProvider = (
       throw new RaffleNotFoundException();
     }
     assertVisibleInApp(raffle);
-    raffle = await syncRaffleDeadlines(raffleRepository, raffle);
+    raffle = await syncRaffleDeadlines(raffleRepository, raffle, resolveEntries);
 
     if (raffle.status !== RAFFLE_STATUS.PUBLISHED) {
       throw new RaffleConflictException("El sorteo ya no acepta participantes");
@@ -918,10 +964,19 @@ export const RaffleActionsProvider = (
       actorId: String(userId),
     });
 
-    return mapPublicRaffle(
+    const entered = await mapPublicRaffle(
       raffleRepository,
       (await raffleRepository.findById(id))!,
       userId,
     );
+    return {
+      ...entered,
+      myEntries: await resolveViewerEntries(
+        raffleRepository,
+        userRepository,
+        id,
+        userId,
+      ),
+    };
   },
 });

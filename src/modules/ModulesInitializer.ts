@@ -10,6 +10,7 @@ import { InternalMemberModuleInitializer } from "./internalMembers/internalMembe
 import { CategoryModuleInitializer } from "./categories/categoryModule.js"
 import { ConnectionModuleInitializer } from "./connections/connectionModule.js"
 import { RaffleModuleInitializer } from "./raffles/raffleModule.js"
+import { ReferralModuleInitializer } from "./referrals/referralModule.js"
 import { BingoModuleInitializer } from "./bingo/bingoModule.js"
 import { EventModuleInitializer } from "./events/eventModule.js"
 
@@ -20,6 +21,7 @@ const ModulesInitializer = (dependencyManager:DependencyManager) => {
     CategoryModuleInitializer(dependencyManager)
     ConnectionModuleInitializer(dependencyManager)
     RaffleModuleInitializer(dependencyManager)
+    ReferralModuleInitializer(dependencyManager)
     BingoModuleInitializer(dependencyManager)
     EventModuleInitializer(dependencyManager)
     PushNotificationModuleInitializer(dependencyManager)

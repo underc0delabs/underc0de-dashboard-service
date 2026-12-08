@@ -17,11 +17,14 @@ import getBingoRoutes from "../modules/bingo/infrastructure/routes/BingoRoutes.j
 import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.js"
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
+import { PublicShareRoutes } from "../routes/PublicShareRoutes.js"
+import getReferralRoutes from "../modules/referrals/infrastructure/routes/ReferralRoutes.js"
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
 
 const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
     app.use(ConnectRedirectRoute())
+    app.use(PublicShareRoutes(dependencyManager))
     app.use(prefix, getUserRoutes(dependencyManager))
     app.use(prefix, getAdminMemberRoutes(dependencyManager))
     app.use(prefix, getAdminUserRoutes(dependencyManager))
@@ -33,6 +36,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getCategoryRoutes(dependencyManager))
     app.use(prefix, getConnectionRoutes(dependencyManager))
     app.use(prefix, getRaffleRoutes(dependencyManager))
+    app.use(prefix, getReferralRoutes(dependencyManager))
     app.use(prefix, getBingoRoutes(dependencyManager))
     app.use(prefix, getEventRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))

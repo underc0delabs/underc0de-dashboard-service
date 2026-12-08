@@ -8,9 +8,13 @@ export interface ISaveUserAction {
   execute: (body: IUser, req?: any) => Promise<any>;
 }
 
+/** Se llama después de crear una cuenta nueva desde la app (p. ej. registrar referido). */
+export type OnUserCreated = (user: any, body: any) => Promise<unknown>;
+
 export const SaveUserAction = (
   UserRepository: IUserRepository,
-  hashService: IHashService
+  hashService: IHashService,
+  onUserCreated?: OnUserCreated
 ): ISaveUserAction => {
   return {
     execute: (body, req) => {
@@ -78,6 +82,12 @@ export const SaveUserAction = (
             delete user.mercadopago_email;
           }
           const result = await UserRepository.save(user);
+          if (onUserCreated && !isDashboard) {
+            // Un fallo acá (p. ej. código de invitación inválido) no frena el alta.
+            await onUserCreated(result, body).catch((error) => {
+              console.warn("[users] onUserCreated falló:", error?.message ?? error);
+            });
+          }
           resolve(result);
         } catch (error) {
           reject(error);
