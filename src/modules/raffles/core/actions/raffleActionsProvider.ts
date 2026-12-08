@@ -1,3 +1,4 @@
+import { emitDomainEvent } from "../../../../helpers/domainEvents.js";
 import { normalizeUploadPath } from "../../../../helpers/file-url.js";
 import { UserNotActiveException } from "../../../users/core/exceptions/UserNotActiveException.js";
 import { UserNotExistException } from "../../../users/core/exceptions/UserNotExistException.js";
@@ -183,6 +184,14 @@ const drawWinnerIfClosed = async (
     },
     actorType: adminId != null ? "admin" : "system",
     actorId: adminId != null ? String(adminId) : null,
+  });
+
+  emitDomainEvent({
+    type: "raffle.drawn",
+    raffleId,
+    winnerUserId,
+    drawNumber,
+    redraw: false,
   });
 
   return updated ?? null;
@@ -571,6 +580,8 @@ export const RaffleActionsProvider = (
       actorId: String(adminId),
     });
 
+    emitDomainEvent({ type: "raffle.published", raffleId: id });
+
     const synced = await syncRaffleDeadlines(raffleRepository, updated!);
     return mapAdminRaffle(raffleRepository, synced);
   },
@@ -702,6 +713,14 @@ export const RaffleActionsProvider = (
       actorId: String(adminId),
     });
 
+    emitDomainEvent({
+      type: "raffle.drawn",
+      raffleId: id,
+      winnerUserId,
+      drawNumber,
+      redraw: true,
+    });
+
     return mapAdminRaffle(raffleRepository, updated!);
   },
 
@@ -824,6 +843,11 @@ export const RaffleActionsProvider = (
       actorType: "admin",
       actorId: String(adminId),
     });
+
+    // Un sorteo publicado oculto que se hace visible se anuncia recién ahora (una sola vez).
+    if (nextVisible) {
+      emitDomainEvent({ type: "raffle.published", raffleId: id });
+    }
 
     return mapAdminRaffle(raffleRepository, updated!);
   },

@@ -3,6 +3,7 @@ import { DependencyManager } from "../dependencyManager.js"
 import getUserRoutes from "../modules/users/infrastructure/routes/UserRoutes.js"
 import getAdminUserRoutes from "../modules/adminUsers/infrastructure/routes/UserRoutes.js"
 import getMerchantRoutes from "../modules/merchants/infrastructure/routes/MerchantRoutes.js"
+import getNotificationRoutes from "../modules/notifications/infrastructure/routes/NotificationRoutes.js"
 import getPushNotificationRoutes from "../modules/pushNotifications/infrastructure/routes/PushNotificationRoutes.js"
 import getSubscriptionPlanRoutes from "../modules/subscriptionPlan/infrastructure/routes/SubscriptionPlanRoutes.js"
 import getPaymentRoutes from "../modules/payment/infrastructure/routes/PaymentRoutes.js"
@@ -26,6 +27,8 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getAdminMemberRoutes(dependencyManager))
     app.use(prefix, getAdminUserRoutes(dependencyManager))
     app.use(prefix, getMerchantRoutes(dependencyManager))
+    // Antes que pushNotifications: GET /notifications con token del panel cae al listado viejo.
+    app.use(prefix, getNotificationRoutes(dependencyManager))
     app.use(prefix, getPushNotificationRoutes(dependencyManager))
     app.use(prefix, getSubscriptionPlanRoutes(dependencyManager))
     app.use(prefix, getPaymentRoutes(dependencyManager))
