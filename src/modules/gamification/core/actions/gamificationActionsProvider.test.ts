@@ -88,7 +88,12 @@ const makeRepo = (
     async findActiveUsersByIds(ids) {
       return users
         .filter((u) => u.status && ids.includes(u.id))
-        .map((u) => ({ id: u.id, username: u.username, avatar: u.avatar }));
+        .map((u) => ({ id: u.id, username: u.username, email: u.email, avatar: u.avatar }));
+    },
+    async findUsersByForumIdentity(names, emails) {
+      return users
+        .filter((u) => u.status && (names.map((n) => n.toLowerCase()).includes(u.username.toLowerCase()) || emails.map((e) => e.toLowerCase()).includes(u.email.toLowerCase())))
+        .map((u) => ({ id: u.id, username: u.username, email: u.email }));
     },
     async latestForumLevels(ids) {
       const map = new Map<number, number>();
@@ -157,9 +162,10 @@ test("getMyBadges usa el foro solo si el token es del mismo usuario", async () =
   assert.deepEqual(ownResult.newlyAwarded.sort(), ["forum_10_replies", "forum_first_post"]);
   assert.equal(ownResult.forumDataAvailable, true);
 
-  // Con las del foro ya otorgadas no vuelve a consultar el foro.
+  // Mientras quede alguna del foro sin otorgar (100 y 1.000 mensajes) se sigue
+  // consultando para mostrar el progreso.
   await getGamificationActions(repo, own.gateway, () => NOW).getMyBadges(1, "token");
-  assert.equal(own.calls.length, 1);
+  assert.equal(own.calls.length, 2);
 });
 
 test("getMyBadges rechaza usuarios inactivos", async () => {
@@ -213,6 +219,8 @@ test("getLeaderboard: top 50, posición propia y sin datos privados", async () =
     "avatarUrl",
     "isSelf",
     "level",
+    "levelKey",
+    "levelName",
     "points",
     "position",
     "username",
@@ -241,4 +249,39 @@ test("getPublicBadges devuelve solo insignias otorgadas", async () => {
     ["raffle_winner"],
   );
   assert.deepEqual(Object.keys(list[0]).sort(), ["awardedAt", "description", "icon", "id", "name"]);
+});
+
+
+test("foro: suma en el ranking (con prioridad) y en el nivel; si el foro falla, sigue sin él", async () => {
+  const users = [makeUser(1), makeUser(2)];
+  const { repo } = makeRepo(users, {}, { raffleEntries: new Map([[1, 3]]) });
+  const forumDb = {
+    isAvailable: () => true,
+    async monthlyActivity() {
+      return [{ memberId: 77, memberName: users[1].username.toUpperCase(), email: "otro@x", days: [{ day: "2026-12-02", topics: 1, messages: 2 }] }];
+    },
+    async lifetimeFor(list: { id: number }[]) {
+      return new Map(list.filter((u) => u.id === 2).map((u) => [u.id, { posts: 20, topics: 5 }]));
+    },
+  };
+  const actions = getGamificationActions(repo, makeForum(null).gateway, () => NOW, forumDb);
+  const board = await actions.getLeaderboard("2026-12", 2);
+  assert.equal(board.entries[0].username, users[1].username);
+  assert.equal(board.entries[0].points, 40 + 30);
+  assert.equal(board.me?.breakdown.forum, 70);
+  const level = await actions.getMyLevel(2);
+  assert.equal(level.breakdown.forum, 5 * 40 + 15 * 30);
+  assert.equal(level.forumDataAvailable, true);
+  assert.ok(level.level >= 3);
+
+  const broken = getGamificationActions(repo, makeForum(null).gateway, () => NOW, {
+    isAvailable: () => true,
+    monthlyActivity: async () => { throw new Error("túnel caído"); },
+    lifetimeFor: async () => { throw new Error("túnel caído"); },
+  });
+  const fallback = await broken.getLeaderboard("2026-12", 1);
+  assert.equal(fallback.entries[0].points, 3 * LEADERBOARD_POINTS.raffleEntry);
+  const noForum = await broken.getMyLevel(2);
+  assert.equal(noForum.forumDataAvailable, false);
+  assert.equal(noForum.breakdown.forum, 0);
 });

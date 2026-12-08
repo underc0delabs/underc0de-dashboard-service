@@ -105,11 +105,17 @@ test("foro: sin datos no otorga ni muestra progreso", () => {
   const forum = evaluateBadges(emptyMetrics()).filter(
     (item) => item.badge.category === "forum",
   );
-  assert.equal(forum.length, 2);
+  assert.equal(forum.length, 4);
   for (const item of forum) {
     assert.equal(item.earned, false);
     assert.equal(item.current, null);
   }
+});
+
+test("foro: 100 y 1.000 mensajes dan las insignias por niveles", () => {
+  assert.ok(earnedIds({ ...emptyMetrics(), forumPosts: 100 }).includes("forum_100_posts"));
+  assert.ok(!earnedIds({ ...emptyMetrics(), forumPosts: 999 }).includes("forum_1000_posts"));
+  assert.ok(earnedIds({ ...emptyMetrics(), forumPosts: 1000 }).includes("forum_1000_posts"));
 });
 
 test("foro: 1 mensaje da primer post; 10 da conversador", () => {
