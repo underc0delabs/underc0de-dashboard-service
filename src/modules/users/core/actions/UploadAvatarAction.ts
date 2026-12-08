@@ -1,5 +1,6 @@
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { UserNotExistException } from "../exceptions/UserNotExistException.js";
+import { isLocalUploadPath } from "../../../../helpers/externalAvatar.js";
 import { IFileStorageService } from "../../../merchants/infrastructure/services/FileStorageService.js";
 
 export interface IUploadAvatarAction {
@@ -25,7 +26,8 @@ export const UploadAvatarAction = (
           const oldAvatar = (user as { avatar?: string | null }).avatar ?? null;
           const avatarPath = await FileStorageService.saveFile(file, "avatars");
 
-          if (oldAvatar) {
+          // El avatar precargado del foro/Google es una URL externa: no hay archivo que borrar.
+          if (oldAvatar && isLocalUploadPath(oldAvatar)) {
             await FileStorageService.deleteFile(oldAvatar);
           }
 

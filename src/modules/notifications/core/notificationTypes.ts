@@ -1,0 +1,106 @@
+import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
+
+export const NOTIFICATION_TYPES = [
+  "raffle_new",
+  "raffle_closing",
+  "raffle_result",
+  "benefit_new",
+  "event_reminder",
+  "forum_reply",
+  "generic",
+] as const;
+
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+export const isNotificationType = (value: unknown): value is NotificationType =>
+  typeof value === "string" &&
+  (NOTIFICATION_TYPES as readonly string[]).includes(value);
+
+/** Categorías que el usuario puede apagar desde la app. */
+export const PREFERENCE_KEYS = ["raffles", "benefits", "events", "forum"] as const;
+export type PreferenceKey = (typeof PREFERENCE_KEYS)[number];
+export type NotificationPreferences = Record<PreferenceKey, boolean>;
+
+export const DEFAULT_PREFERENCES: NotificationPreferences = {
+  raffles: true,
+  benefits: true,
+  events: true,
+  forum: true,
+};
+
+/** generic no pertenece a ninguna categoría: siempre se entrega. */
+export const preferenceKeyForType = (
+  type: NotificationType,
+): PreferenceKey | null => {
+  switch (type) {
+    case "raffle_new":
+    case "raffle_closing":
+    case "raffle_result":
+      return "raffles";
+    case "benefit_new":
+      return "benefits";
+    case "event_reminder":
+      return "events";
+    case "forum_reply":
+      return "forum";
+    default:
+      return null;
+  }
+};
+
+/** Completa las preferencias guardadas (o ausentes) con los valores por defecto. */
+export const resolvePreferences = (
+  stored?: Partial<NotificationPreferences> | null,
+): NotificationPreferences => {
+  const result = { ...DEFAULT_PREFERENCES };
+  if (!stored) return result;
+  for (const key of PREFERENCE_KEYS) {
+    if (typeof stored[key] === "boolean") result[key] = stored[key] as boolean;
+  }
+  return result;
+};
+
+export const isAllowedByPreferences = (
+  type: NotificationType,
+  stored?: Partial<NotificationPreferences> | null,
+): boolean => {
+  const key = preferenceKeyForType(type);
+  if (!key) return true;
+  return resolvePreferences(stored)[key];
+};
+
+/**
+ * Valida el body de PUT /users/me/notification-preferences. Acepta un subconjunto de
+ * claves (las que faltan conservan el valor actual); rechaza claves desconocidas o no booleanas.
+ */
+export const parsePreferencesInput = (
+  body: unknown,
+): Partial<NotificationPreferences> => {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new CodedError(
+      ERROR_CODES.NTF_INVALID_PREFERENCES,
+      "Las preferencias deben ser un objeto { raffles, benefits, events, forum }.",
+      400,
+    );
+  }
+  const input = body as Record<string, unknown>;
+  const result: Partial<NotificationPreferences> = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!(PREFERENCE_KEYS as readonly string[]).includes(key)) {
+      throw new CodedError(
+        ERROR_CODES.NTF_INVALID_PREFERENCES,
+        `Preferencia desconocida: ${key}.`,
+        400,
+      );
+    }
+    if (typeof value !== "boolean") {
+      throw new CodedError(
+        ERROR_CODES.NTF_INVALID_PREFERENCES,
+        `La preferencia ${key} debe ser true o false.`,
+        400,
+      );
+    }
+    result[key as PreferenceKey] = value;
+  }
+  return result;
+};

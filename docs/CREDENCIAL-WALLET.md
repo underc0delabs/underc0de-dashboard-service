@@ -35,7 +35,7 @@ Con `APPLE_WALLET_UPDATES_ENABLED=true` y `PUBLIC_BASE_URL` en HTTPS:
 
 Si el flag está apagado, el pase se genera sin `webServiceURL` y las rutas de PassKit responden 404 (`UC-WAL-005`). Igual se puede volver a agregar desde la app para tener los datos al día.
 
-Requiere la migración `20261208120000-create-wallet-passes.cjs` (`npm run migrate:up`). Se necesita también para Google, porque ahí se guarda qué usuarios tienen el objeto emitido.
+Requiere la migración `20261208120500-create-wallet-passes.cjs` (`npm run migrate:up`). Se necesita también para Google, porque ahí se guarda qué usuarios tienen el objeto emitido.
 
 ## Variables de entorno
 

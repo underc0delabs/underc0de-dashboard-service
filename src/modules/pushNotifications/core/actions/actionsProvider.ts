@@ -1,4 +1,4 @@
-import { IFirebaseService } from "../../../../services/pushNotificationService/core/iFirebaseService.js";
+import type { INotificationDispatcher } from "../../../notifications/core/NotificationDispatcher.js";
 import { IPushNotificationRepository } from "../repository/IPushNotificationRepository.js";
 import { EditPushNotificationAction, IEditPushNotificationAction } from "./EditPushNotificationAction.js";
 import { GetAllPushNotificationsAction, IGetAllPushNotificationsAction } from "./GetAllPushNotificationsAction.js";
@@ -6,7 +6,6 @@ import { GetOnePushNotificationAction, IGetOnePushNotificationAction } from "./G
 import { GetPushNotificationByIdAction, IGetPushNotificationByIdAction } from "./GetPushNotificationByIdAction.js";
 import { IRemovePushNotificationAction, RemovePushNotificationAction } from "./RemovePushNotificationAction.js";
 import { ISavePushNotificationAction, SavePushNotificationAction } from "./SavePushNotificationAction.js";
-import { IUserRepository } from "../../../users/core/repository/IMongoUserRepository.js";
 
 export interface IPushNotificationActions {
   save: ISavePushNotificationAction;
@@ -18,11 +17,10 @@ export interface IPushNotificationActions {
 }
 export const getPushNotificationActions = (
   PushNotificationRepository: IPushNotificationRepository,
-  firebaseNotificationService: IFirebaseService,
-  userRepository: IUserRepository
+  dispatcher: INotificationDispatcher
 ) => {
   const PushNotificationActions: IPushNotificationActions = {
-    save: SavePushNotificationAction(PushNotificationRepository, firebaseNotificationService, userRepository),
+    save: SavePushNotificationAction(PushNotificationRepository, dispatcher),
     edit: EditPushNotificationAction(PushNotificationRepository),
     remove: RemovePushNotificationAction(PushNotificationRepository),
     getAll: GetAllPushNotificationsAction(PushNotificationRepository),

@@ -10,6 +10,11 @@ import RaffleDraw from "../models/RaffleDrawModel.js";
 import RaffleEvent, {
   RAFFLE_EVENT_TYPE,
 } from "../models/RaffleEventModel.js";
+import RaffleBonusEntry from "../models/RaffleBonusEntryModel.js";
+import {
+  pickWeightedUserId,
+  type WeightedParticipant,
+} from "../../core/raffleEntries.js";
 
 export type RaffleRow = {
   id: string;
@@ -187,6 +192,21 @@ export const RaffleRepository = () => ({
     return toRaffleRow(row);
   },
 
+  /**
+   * Pasa el sorteo de "closed" a "drawn" solo si sigue cerrado (UPDATE condicional).
+   * Devuelve false si otro proceso ya lo sorteó.
+   */
+  async markDrawnIfClosed(id: string, winnerUserId: number): Promise<boolean> {
+    if (!isUuid(id)) {
+      return false;
+    }
+    const [affected] = await Raffle.update(
+      { status: RAFFLE_STATUS.DRAWN, winnerUserId },
+      { where: { id, status: RAFFLE_STATUS.CLOSED, ...notDeletedWhere } },
+    );
+    return affected > 0;
+  },
+
   async softDelete(id: string): Promise<boolean> {
     if (!isUuid(id)) {
       return false;
@@ -340,6 +360,70 @@ export const RaffleRepository = () => ({
     }
     const index = randomInt(0, userIds.length);
     return userIds[index]!;
+  },
+
+  /** Ganador ponderado por entradas (crypto.randomInt). */
+  pickWeightedParticipant(pool: WeightedParticipant[]): number {
+    return pickWeightedUserId(pool, randomInt);
+  },
+
+  /** Entradas extra guardadas (referidos, etc.) sumadas por usuario para un sorteo. */
+  async sumBonusEntriesByUser(raffleId: string): Promise<Map<number, number>> {
+    const result = new Map<number, number>();
+    if (!isUuid(raffleId)) {
+      return result;
+    }
+    const rows = await RaffleBonusEntry.findAll({
+      where: { raffleId },
+      attributes: ["userId", "entries"],
+    });
+    for (const row of rows as Array<{ toJSON: () => { userId: number; entries: number } }>) {
+      const { userId, entries } = row.toJSON();
+      result.set(userId, (result.get(userId) ?? 0) + Number(entries || 0));
+    }
+    return result;
+  },
+
+  async sumUserBonusEntries(raffleId: string, userId: number): Promise<number> {
+    if (!isUuid(raffleId)) {
+      return 0;
+    }
+    const total = await RaffleBonusEntry.sum("entries", {
+      where: { raffleId, userId },
+    });
+    return typeof total === "number" && Number.isFinite(total) ? total : 0;
+  },
+
+  /** Acredita entradas extra; las repetidas (mismo sorteo/usuario/motivo/referido) se ignoran. */
+  async grantBonusEntries(
+    rows: Array<{
+      raffleId: string;
+      userId: number;
+      reason: string;
+      entries: number;
+      referralId?: string | null;
+    }>,
+  ): Promise<void> {
+    const valid = rows.filter(r => isUuid(r.raffleId) && r.entries > 0);
+    if (valid.length === 0) {
+      return;
+    }
+    await RaffleBonusEntry.bulkCreate(
+      valid.map(r => ({ ...r, referralId: r.referralId ?? null })),
+      { ignoreDuplicates: true },
+    );
+  },
+
+  /** Ids de sorteos (no borrados) en los estados pedidos. */
+  async listIdsByStatuses(statuses: string[]): Promise<string[]> {
+    if (statuses.length === 0) {
+      return [];
+    }
+    const rows = await Raffle.findAll({
+      where: { ...notDeletedWhere, status: { [Op.in]: statuses } },
+      attributes: ["id"],
+    });
+    return rows.map((r: { get: (key: string) => unknown }) => String(r.get("id")));
   },
 });
 

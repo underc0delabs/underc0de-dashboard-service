@@ -1,3 +1,4 @@
+import { emitDomainEvent } from "../../../../helpers/domainEvents.js";
 import IMerchant from "../entities/IMerchant.js";
 import { IMerchantRepository } from "../repository/IMerchantRepository.js";
 import { IFileStorageService } from "../../infrastructure/services/FileStorageService.js";
@@ -60,6 +61,12 @@ export const EditMerchantAction = (
 
           await MerchantRepository.edit(merchantData as unknown as IMerchant, id);
           const result = await MerchantRepository.getById(id);
+          // Un comercio que se activa por primera vez también es "nuevo" para la app
+          // (benefit_new se envía una sola vez por comercio: dedupeKey).
+          const edited = (result?.toJSON ? result.toJSON() : result) as { status?: boolean } | null;
+          if (edited && edited.status !== false) {
+            emitDomainEvent({ type: "merchant.activated", merchantId: id });
+          }
           resolve(result);
         } catch (error) {
           reject(error);
