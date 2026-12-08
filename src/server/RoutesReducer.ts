@@ -18,10 +18,13 @@ import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
+import getWalletRoutes from "../modules/wallet/infrastructure/routes/WalletRoutes.js"
 
 const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
     app.use(ConnectRedirectRoute())
+    // Antes que users: /users/me/wallet* no debe caer en otras rutas de /users.
+    app.use(prefix, getWalletRoutes(dependencyManager))
     app.use(prefix, getUserRoutes(dependencyManager))
     app.use(prefix, getAdminMemberRoutes(dependencyManager))
     app.use(prefix, getAdminUserRoutes(dependencyManager))

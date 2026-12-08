@@ -12,6 +12,7 @@ import {
 } from "../../../../helpers/userLookupNormalize.js";
 import { isInternalPreapprovalId } from "../../../subscriptionPlan/core/domain/subscriptionPlanHelpers.js";
 import { resolveUserVip, buildPendingSubscriptionView } from "../../core/domain/userVipPolicy.js";
+import { notifyWalletPassMaybeChanged } from "../../../../services/wallet/walletPassChangeHook.js";
 
 const flattenInternalMember = (userJson: Record<string, unknown>) => {
   const im = userJson.internalMember as Record<string, unknown> | null | undefined;
@@ -297,7 +298,10 @@ export const MongoUserRepository = (): IUserRepository => ({
       }
     });
     if (Object.keys(sanitized).length === 0) return [0];
-    return await UserModel.update(sanitized as any, { where: { id } });
+    const result = await UserModel.update(sanitized as any, { where: { id } });
+    // Nombre, usuario o is_pro pueden cambiar la credencial en Wallet.
+    notifyWalletPassMaybeChanged(id);
+    return result;
   },
   async remove(id) {
     return await UserModel.destroy({ where: { id } });
