@@ -11,6 +11,8 @@ import Raffle from "./raffles/infrastructure/models/RaffleModel.js";
 import RaffleParticipant from "./raffles/infrastructure/models/RaffleParticipantModel.js";
 import RaffleDraw from "./raffles/infrastructure/models/RaffleDrawModel.js";
 import RaffleEvent from "./raffles/infrastructure/models/RaffleEventModel.js";
+import RaffleBonusEntry from "./raffles/infrastructure/models/RaffleBonusEntryModel.js";
+import UserReferral from "./referrals/infrastructure/models/UserReferralModel.js";
 import "./partnerL2/infrastructure/models/L2PartnerForumLinkModel.js";
 import BingoEvent from "./bingo/infrastructure/models/BingoEventModel.js";
 import BingoStand from "./bingo/infrastructure/models/BingoStandModel.js";
@@ -63,6 +65,14 @@ RaffleDraw.belongsTo(User, { foreignKey: "winnerUserId", as: "winner" });
 Raffle.hasMany(RaffleEvent, { foreignKey: "raffleId", as: "events" });
 RaffleEvent.belongsTo(Raffle, { foreignKey: "raffleId", as: "raffle" });
 Raffle.belongsTo(User, { foreignKey: "winnerUserId", as: "winner" });
+
+Raffle.hasMany(RaffleBonusEntry, { foreignKey: "raffleId", as: "bonusEntries" });
+RaffleBonusEntry.belongsTo(Raffle, { foreignKey: "raffleId", as: "raffle" });
+RaffleBonusEntry.belongsTo(User, { foreignKey: "userId", as: "user" });
+
+UserReferral.belongsTo(User, { foreignKey: "inviterId", as: "inviter" });
+UserReferral.belongsTo(User, { foreignKey: "inviteeId", as: "invitee" });
+User.hasMany(UserReferral, { foreignKey: "inviterId", as: "referrals" });
 
 BingoEvent.hasMany(BingoStand, { foreignKey: "bingoEventId", as: "stands" });
 BingoStand.belongsTo(BingoEvent, { foreignKey: "bingoEventId", as: "event" });

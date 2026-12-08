@@ -1,4 +1,5 @@
 import { ERROR_CODES } from "../../../helpers/errorCodes.js";
+import { normalizeExternalAvatar } from "../../../helpers/externalAvatar.js";
 import axios from "axios";
 import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
@@ -308,6 +309,8 @@ const getJwtValidator = (
             email,
             memberName: username,
             forumId: String(forumId),
+            // Para precargar la cuenta de la app en el alta (POST /users).
+            forumAvatar: normalizeExternalAvatar(payload?.avatar),
           };
           return accept();
         }

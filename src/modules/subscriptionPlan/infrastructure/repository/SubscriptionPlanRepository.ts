@@ -2,17 +2,32 @@ import { ISubscriptionPlanRepository } from "../../core/repository/ISubscription
 import SubscriptionPlanModel from "../models/SubscriptionPlanModel.js";
 import configs from "../../../../configs.js";
 import ISubscriptionPlan from "../../core/entities/ISubscriptionPlan.js";
+import { notifyWalletPassMaybeChanged } from "../../../../services/wallet/walletPassChangeHook.js";
+
+/** FREE/PRO depende de los planes: avisar a Wallet cuando cambian. */
+const notifyWalletForPlan = async (id: unknown) => {
+  try {
+    const plan = await SubscriptionPlanModel.findByPk(id as any, { attributes: ["userId"] });
+    notifyWalletPassMaybeChanged((plan?.toJSON() as any)?.userId);
+  } catch {
+    // El aviso a Wallet nunca debe romper la operación principal.
+  }
+};
 
 export const SubscriptionPlanRepository = (): ISubscriptionPlanRepository => ({
   async save(subscriptionPlan) {
     const { id, ...data } = subscriptionPlan as any;
     const newSubscriptionPlan = await SubscriptionPlanModel.create(data);
+    notifyWalletPassMaybeChanged((newSubscriptionPlan.toJSON() as any).userId);
     return newSubscriptionPlan.toJSON() as ISubscriptionPlan;
   },
   async edit(subscriptionPlan, id) {
-    return await SubscriptionPlanModel.update(subscriptionPlan as any, { where: { id } });
+    const result = await SubscriptionPlanModel.update(subscriptionPlan as any, { where: { id } });
+    void notifyWalletForPlan(id);
+    return result;
   },
   async remove(id) {
+    await notifyWalletForPlan(id);
     return await SubscriptionPlanModel.destroy({ where: { id } });
   },
   async get(query) {

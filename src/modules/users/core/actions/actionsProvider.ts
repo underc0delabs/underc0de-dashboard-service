@@ -10,7 +10,7 @@ import { GetOneUserAction, IGetOneUserAction } from "./GetOneUserAction.js";
 import { GetUserByIdAction, IGetUserByIdAction } from "./GetUserByIdAction.js";
 import { ILoginUserAction, LoginUserAction } from "./LoginUserAction.js";
 import { IRemoveUserAction, RemoveUserAction } from "./RemoveUserAction.js";
-import { ISaveUserAction, SaveUserAction } from "./SaveUserAction.js";
+import { ISaveUserAction, OnUserCreated, SaveUserAction } from "./SaveUserAction.js";
 import { ISaveFcmTokenAction, SaveFcmTokenAction } from "./SaveFcmTokenAction.js";
 import { IGetMetricsAction, GetMetricsAction } from "./GetMetricsAction.js";
 import { IMerchantRepository } from "../../../merchants/core/repository/IMerchantRepository.js";
@@ -81,10 +81,11 @@ export const getUserActions = (
   mercadoPagoSyncService: MercadoPagoSyncService,
   internalMemberRepository: IInternalMemberRepository,
   fileStorageService: IFileStorageService,
-  mercadoPagoGateway: MercadoPagoGateway
+  mercadoPagoGateway: MercadoPagoGateway,
+  onUserCreated?: OnUserCreated
 ) => {
   const UserActions: IUserActions = {
-    save: SaveUserAction(UserRepository, hashService),
+    save: SaveUserAction(UserRepository, hashService, onUserCreated),
     edit: EditUserAction(UserRepository, hashService, subscriptionPlanRepository),
     remove: RemoveUserAction(UserRepository),
     getAll: GetAllUsersAction(UserRepository),

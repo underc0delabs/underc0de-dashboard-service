@@ -1,3 +1,4 @@
+import { profileCompletenessSummary } from "../domain/profileCompleteness.js";
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { UserNotExistException } from "../exceptions/UserNotExistException.js";
 import { ISubscriptionPlanRepository } from "../../../subscriptionPlan/core/repository/ISubscriptionPlanRepository.js";
@@ -85,6 +86,7 @@ export const GetUserByUsernameAction = (
             updatedAt: full.updatedAt,
             avatar: (full as any).avatar,
             payments: payments,
+            ...profileCompletenessSummary(full),
           });
         } catch (error) {
           reject(error);

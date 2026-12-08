@@ -11,9 +11,11 @@ import { InternalMemberModuleInitializer } from "./internalMembers/internalMembe
 import { CategoryModuleInitializer } from "./categories/categoryModule.js"
 import { ConnectionModuleInitializer } from "./connections/connectionModule.js"
 import { RaffleModuleInitializer } from "./raffles/raffleModule.js"
+import { ReferralModuleInitializer } from "./referrals/referralModule.js"
 import { BingoModuleInitializer } from "./bingo/bingoModule.js"
 import { EventModuleInitializer } from "./events/eventModule.js"
 import { GamificationModuleInitializer } from "./gamification/gamificationModule.js"
+import { WalletModuleInitializer } from "./wallet/walletModule.js"
 
 const ModulesInitializer = (dependencyManager:DependencyManager) => {
     UserModuleInitializer(dependencyManager)
@@ -21,7 +23,9 @@ const ModulesInitializer = (dependencyManager:DependencyManager) => {
     MerchantModuleInitializer(dependencyManager)
     CategoryModuleInitializer(dependencyManager)
     ConnectionModuleInitializer(dependencyManager)
+    WalletModuleInitializer(dependencyManager)
     RaffleModuleInitializer(dependencyManager)
+    ReferralModuleInitializer(dependencyManager)
     BingoModuleInitializer(dependencyManager)
     EventModuleInitializer(dependencyManager)
     GamificationModuleInitializer(dependencyManager)
