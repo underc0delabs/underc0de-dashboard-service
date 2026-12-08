@@ -46,6 +46,12 @@ export const ERROR_CODES = {
   MP_API_ERROR: "UC-MP-003", // Mercado Pago rechazó o falló la creación
   MP_PRICE_NOT_CONFIGURED: "UC-MP-004", // falta MERCADO_PAGO_PRICE
   MP_NO_EMAIL: "UC-MP-005", // el usuario no tiene ningún email para pagar
+  // Credencial en Wallet
+  WAL_APPLE_NOT_CONFIGURED: "UC-WAL-001", // faltan variables de entorno de Apple Wallet
+  WAL_GOOGLE_NOT_CONFIGURED: "UC-WAL-002", // faltan variables de entorno de Google Wallet
+  WAL_SIGNING_FAILED: "UC-WAL-003", // certificado/clave ilegible o la firma del pase falló
+  WAL_DOWNLOAD_LINK_INVALID: "UC-WAL-004", // link de descarga del pase vencido o ya usado
+  WAL_UPDATES_DISABLED: "UC-WAL-005", // web service de actualizaciones de PassKit apagado
   // Interno
   SRV_INTERNAL: "UC-SRV-500",
 } as const;

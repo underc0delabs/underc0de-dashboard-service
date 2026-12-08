@@ -37,6 +37,11 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-MP-003 | Mercado Pago rechazó o falló al crear la suscripción (el mensaje trae el detalle de MP) |
 | UC-MP-004 | Falta configurar `MERCADO_PAGO_PRICE` |
 | UC-MP-005 | El usuario no tiene ningún email para pagar |
+| UC-WAL-001 | Apple Wallet no está configurado: faltan variables `APPLE_WALLET_*` o `PUBLIC_BASE_URL` (el log del servidor lista cuáles faltan) |
+| UC-WAL-002 | Google Wallet no está configurado: faltan `GOOGLE_WALLET_ISSUER_ID`, `GOOGLE_WALLET_SERVICE_ACCOUNT_PATH` o `PUBLIC_BASE_URL` |
+| UC-WAL-003 | No se pudo firmar el pase: el certificado, la clave o la service account no se pueden leer o no corresponden |
+| UC-WAL-004 | El link de descarga del pase de Apple venció o ya se usó (pedir uno nuevo desde la app) |
+| UC-WAL-005 | El web service de actualizaciones de PassKit está apagado (`APPLE_WALLET_UPDATES_ENABLED`) |
 | UC-SRV-500 | Error interno: buscar la ref en el log para ver el stack |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)
