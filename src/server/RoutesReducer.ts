@@ -3,6 +3,7 @@ import { DependencyManager } from "../dependencyManager.js"
 import getUserRoutes from "../modules/users/infrastructure/routes/UserRoutes.js"
 import getAdminUserRoutes from "../modules/adminUsers/infrastructure/routes/UserRoutes.js"
 import getMerchantRoutes from "../modules/merchants/infrastructure/routes/MerchantRoutes.js"
+import getNotificationRoutes from "../modules/notifications/infrastructure/routes/NotificationRoutes.js"
 import getPushNotificationRoutes from "../modules/pushNotifications/infrastructure/routes/PushNotificationRoutes.js"
 import getSubscriptionPlanRoutes from "../modules/subscriptionPlan/infrastructure/routes/SubscriptionPlanRoutes.js"
 import getPaymentRoutes from "../modules/payment/infrastructure/routes/PaymentRoutes.js"
@@ -14,6 +15,7 @@ import getCategoryRoutes from "../modules/categories/infrastructure/routes/Categ
 import getConnectionRoutes from "../modules/connections/infrastructure/routes/ConnectionRoutes.js"
 import getRaffleRoutes from "../modules/raffles/infrastructure/routes/RaffleRoutes.js"
 import getBingoRoutes from "../modules/bingo/infrastructure/routes/BingoRoutes.js"
+import getSocialAuthRoutes from "../modules/socialAuth/infrastructure/routes/SocialAuthRoutes.js"
 import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.js"
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
@@ -26,9 +28,12 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(ConnectRedirectRoute())
     app.use(PublicShareRoutes(dependencyManager))
     app.use(prefix, getUserRoutes(dependencyManager))
+    app.use(prefix, getSocialAuthRoutes(dependencyManager))
     app.use(prefix, getAdminMemberRoutes(dependencyManager))
     app.use(prefix, getAdminUserRoutes(dependencyManager))
     app.use(prefix, getMerchantRoutes(dependencyManager))
+    // Antes que pushNotifications: GET /notifications con token del panel cae al listado viejo.
+    app.use(prefix, getNotificationRoutes(dependencyManager))
     app.use(prefix, getPushNotificationRoutes(dependencyManager))
     app.use(prefix, getSubscriptionPlanRoutes(dependencyManager))
     app.use(prefix, getPaymentRoutes(dependencyManager))

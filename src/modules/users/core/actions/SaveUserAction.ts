@@ -1,6 +1,9 @@
 import crypto from "crypto";
 import IUser from "../entities/IUser.js";
 import { parseBirthday } from "../../../../helpers/parseBirthday.js";
+import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
+import { normalizeExternalAvatar } from "../../../../helpers/externalAvatar.js";
+import { missingSignupFields } from "../domain/profileCompleteness.js";
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { IHashService } from "../services/IHashService.js";
 
@@ -10,6 +13,11 @@ export interface ISaveUserAction {
 
 /** Se llama después de crear una cuenta nueva desde la app (p. ej. registrar referido). */
 export type OnUserCreated = (user: any, body: any) => Promise<unknown>;
+const trimOrNull = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+};
 
 export const SaveUserAction = (
   UserRepository: IUserRepository,
@@ -49,17 +57,32 @@ export const SaveUserAction = (
             resolve(updated);
             return;
           }
+          // Alta en 30 segundos: solo nombre y apellido son obligatorios. Teléfono,
+          // nacimiento, país y provincia se completan después desde Perfil.
+          const missing = missingSignupFields(body);
+          if (missing.length > 0) {
+            throw new CodedError(
+              ERROR_CODES.USR_SIGNUP_MISSING_FIELDS,
+              `Faltan datos para crear la cuenta: ${missing.join(", ")}`,
+              400,
+            );
+          }
+          // Sin fecha queda en null: antes se guardaba la fecha del alta y el
+          // perfil parecía completo con un cumpleaños inventado.
           const birthday =
             body.birthday instanceof Date
               ? body.birthday
-              : typeof body.birthday === "string"
+              : typeof body.birthday === "string" && (body.birthday as string).trim()
                 ? parseBirthday(body.birthday)
-                : new Date();
+                : null;
+          // Avatar del foro (lo trae el validador al leer userData con el token
+          // del foro); nunca del body, para que nadie ponga una URL arbitraria.
+          const forumAvatar = normalizeExternalAvatar(auth.forumAvatar);
           const user: any = {
             username: body.username,
-            name: body.name,
-            lastname: body.lastname ?? "",
-            phone: body.phone ?? "",
+            name: String(body.name).trim(),
+            lastname: String(body.lastname ?? "").trim(),
+            phone: trimOrNull(body.phone) ?? "",
             // Alta desde la app con token del foro: el email es el de esa cuenta,
             // no el del formulario (si no, cualquiera podía registrar el email de otro).
             email: !isDashboard && auth.isNewUser && auth.email ? auth.email : body.email,
@@ -69,8 +92,9 @@ export const SaveUserAction = (
             userType: 0,
             status: isDashboard && typeof body.status === "boolean" ? body.status : true,
             birthday,
-            country: (body as any).country ?? null,
-            province: (body as any).province ?? null,
+            country: trimOrNull((body as any).country),
+            province: trimOrNull((body as any).province),
+            avatar: forumAvatar,
             is_pro: false,
             mercadopago_email:
               (body as any).mercadopago_email ??

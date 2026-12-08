@@ -139,3 +139,33 @@ test("el token del foro deja su identidad en req.auth", async () => {
   assert.equal(r.auth.id, "10");
   assert.equal(r.auth.forumMemberName, "victima");
 });
+
+test("avisa la actividad diaria solo para usuarios de la app (no del panel ni con 401)", async () => {
+  const seen: string[] = [];
+  const tracked = getJwtValidator(adminUserRepository, userRepository, (id: string) => {
+    seen.push(id);
+  });
+  const call = async (headers: Record<string, string>) => {
+    const req: any = { header: (n: string) => headers[n.toLowerCase()], method: "GET", path: "/t" };
+    const res: any = { status: () => res, json: () => res };
+    await tracked(req, res, () => {});
+  };
+  await call({ authorization: `Bearer ${appToken(20)}` });
+  await call({ authorization: `Bearer ${forumToken("victima@x.com", "victima")}` });
+  await call({ authorization: `Bearer ${jwt.sign({ id: "1", typ: "admin" }, "test-dashboard-secret")}` });
+  await call({ authorization: "Bearer basura" });
+  assert.deepEqual(seen, ["20", "10"]);
+});
+
+test("si el registro de actividad falla, la autenticación sigue", async () => {
+  const tracked = getJwtValidator(adminUserRepository, userRepository, () => {
+    throw new Error("boom");
+  });
+  let ok = false;
+  const req: any = { header: (n: string) => ({ authorization: `Bearer ${appToken(20)}` } as any)[n.toLowerCase()], method: "GET", path: "/t" };
+  const res: any = { status: () => res, json: () => res };
+  await tracked(req, res, () => {
+    ok = true;
+  });
+  assert.equal(ok, true);
+});

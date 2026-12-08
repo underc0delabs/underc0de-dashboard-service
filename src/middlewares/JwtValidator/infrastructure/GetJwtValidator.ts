@@ -1,4 +1,5 @@
 import { ERROR_CODES } from "../../../helpers/errorCodes.js";
+import { normalizeExternalAvatar } from "../../../helpers/externalAvatar.js";
 import axios from "axios";
 import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
@@ -46,10 +47,24 @@ const getAdminRecordStatus = (adminUser: unknown): unknown => {
   return record.status;
 };
 
+/**
+ * `onAppUserAuthenticated` se llama (sin esperar) cuando el request queda autenticado como
+ * usuario de la app (no del panel). Se usa para registrar la actividad diaria.
+ */
 const getJwtValidator = (
   adminUserRepository: IAdminUserRepository,
-  userRepository: IUserRepository
+  userRepository: IUserRepository,
+  onAppUserAuthenticated?: (userId: string) => unknown
 ): IJwtValidator => {
+  const notifyAppUser = (auth: { id?: unknown; isDashboardUser?: boolean } | undefined) => {
+    if (!onAppUserAuthenticated || !auth || auth.isDashboardUser || auth.id == null) return;
+    try {
+      void Promise.resolve(onAppUserAuthenticated(String(auth.id))).catch(() => {});
+    } catch {
+      // Medir actividad nunca debe romper la autenticación.
+    }
+  };
+
   const jwtValidator = async (req: Request, res: Response, nextMiddleware: NextFunction) => {
     const bearerHeader = req.header("authorization");
     if (!bearerHeader) {
@@ -152,6 +167,7 @@ const getJwtValidator = (
           } as AuthPayload;
         }
       }
+      notifyAppUser((req as any).auth);
       nextMiddleware();
       return true;
     };
@@ -178,6 +194,7 @@ const getJwtValidator = (
         const user: any = await userRepository.getById(claimedUserId);
         if (!user || user.status === false) return false;
         (req as any).auth = { id: claimedUserId, isAdmin: false } as AuthPayload;
+        notifyAppUser((req as any).auth);
         nextMiddleware();
         return true;
       } catch {
@@ -292,6 +309,8 @@ const getJwtValidator = (
             email,
             memberName: username,
             forumId: String(forumId),
+            // Para precargar la cuenta de la app en el alta (POST /users).
+            forumAvatar: normalizeExternalAvatar(payload?.avatar),
           };
           return accept();
         }

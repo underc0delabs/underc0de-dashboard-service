@@ -50,7 +50,7 @@ En Android se usa `intent://...;package=org.underc0de;S.browser_fallback_url=<Pl
 está instalada va directo a la tienda). Los sorteos en borrador u ocultos devuelven una página genérica 404.
 
 ## Configuración pendiente (externa)
-1. **Migración**: `npm run migrate:up` (`20261208120000-create-referrals-and-raffle-bonus-entries.cjs`).
+1. **Migración**: `npm run migrate:up` (`20261208120400-create-referrals-and-raffle-bonus-entries.cjs`).
 2. **nginx**: `/raffle/` y `/invite/` tienen que llegar al Node igual que `/connect/` (hoy el server los
    atiende en la raíz, fuera de `/api/v1`).
 3. **Variables** (todas opcionales, ver `.env.example`): `RAFFLE_BONUS_*`, `REFERRAL_BONUS_*`,

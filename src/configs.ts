@@ -11,6 +11,15 @@ if (result.error) {
     dotenv.config({ override: true });
 }
 
+const isTrue = (value: string | undefined): boolean =>
+    ['1', 'true', 'yes', 'on'].includes(String(value ?? '').trim().toLowerCase());
+
+const csv = (value: string | undefined): string[] =>
+    String(value ?? '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+
 const configs = {
     api: {
         port: process.env.PORT,
@@ -28,6 +37,20 @@ const configs = {
     },
     secret_key: process.env.SECRETPRIVATEKEY,
     google_client_id: process.env.GOOGLE_CLIENT_ID?.trim() || null,
+    /**
+     * Login con Google / Apple en la app (apagado por defecto). Cada proveedor
+     * se habilita solo si además tiene sus audiencias configuradas.
+     */
+    sso: {
+        google_enabled: isTrue(process.env.SSO_GOOGLE_ENABLED),
+        /** Client IDs de OAuth aceptados como audiencia (web, iOS, Android), separados por coma. */
+        google_client_ids: csv(process.env.GOOGLE_SIGNIN_CLIENT_IDS),
+        apple_enabled: isTrue(process.env.SSO_APPLE_ENABLED),
+        /** Bundle ID de la app iOS (y Service ID si se usa web), separados por coma. */
+        apple_audiences: csv(process.env.APPLE_SIGNIN_AUDIENCES),
+        /** Vida del token del foro que se emite al entrar con Google/Apple. */
+        forum_token_ttl_days: Number(process.env.SSO_FORUM_TOKEN_TTL_DAYS) || 180,
+    },
     app_auth_secret: process.env.APP_AUTH_SECRET?.trim() || null,
     forum_jwt_secret: process.env.FORUM_JWT_SECRET || process.env.SMF_JWT_SECRET,
     forum_api_url: process.env.FORUM_API_URL || 'https://underc0de.org/foro/extern/api.php',

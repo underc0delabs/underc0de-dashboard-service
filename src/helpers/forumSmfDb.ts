@@ -129,3 +129,85 @@ export const fetchMessagePosterTimes = async (
 
   return result;
 };
+
+export type ForumMemberRow = {
+  idMember: number;
+  memberName: string;
+  realName: string;
+  email: string;
+  isActivated: number;
+  avatar: string | null;
+};
+
+/** true si la base del foro está configurada (FORUM_DB_*). */
+export const isForumDbConfigured = (): boolean => getForumDbConfig() != null;
+
+/**
+ * Miembro del foro por email (para el login con Google/Apple). Devuelve null si
+ * no hay ninguno; lanza si la base no está configurada o no responde.
+ */
+export const findForumMemberByEmail = async (
+  email: string,
+): Promise<ForumMemberRow | null> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) {
+    throw new Error("Base del foro no configurada (FORUM_DB_*)");
+  }
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT id_member, member_name, real_name, email_address, is_activated, avatar
+       FROM ${table(config, "members")}
+      WHERE LOWER(email_address) = ?
+      ORDER BY id_member ASC
+      LIMIT 2`,
+    [normalized],
+  );
+  if (rows.length === 0) return null;
+  if (rows.length > 1) {
+    // SMF no deja repetir email; si pasa, no adivinamos a cuál entrar.
+    console.warn("[forumSmfDb] Más de un miembro con el mismo email; se usa el más antiguo");
+  }
+  const row = rows[0];
+  return {
+    idMember: Number(row.id_member),
+    memberName: String(row.member_name ?? ""),
+    realName: String(row.real_name ?? ""),
+    email: String(row.email_address ?? ""),
+    isActivated: Number(row.is_activated ?? 0),
+    avatar: row.avatar != null ? String(row.avatar) : null,
+  };
+};
+
+/**
+ * Misma regla que checkBan() de api-foro (doLogin): baneado por nombre en
+ * ban_groups, por id en ban_items, o con 35% o más de advertencias.
+ */
+export const isForumMemberBanned = async (member: ForumMemberRow): Promise<boolean> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) {
+    throw new Error("Base del foro no configurada (FORUM_DB_*)");
+  }
+  const [groups] = await db.query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS count FROM ${table(config, "ban_groups")}
+      WHERE name = ? AND (expire_time != 0 OR expire_time > UNIX_TIMESTAMP())`,
+    [member.realName],
+  );
+  if (Number(groups[0]?.count ?? 0) > 0) return true;
+
+  const [items] = await db.query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS count FROM ${table(config, "ban_items")} WHERE id_member = ?`,
+    [member.idMember],
+  );
+  if (Number(items[0]?.count ?? 0) > 0) return true;
+
+  const [warnings] = await db.query<RowDataPacket[]>(
+    `SELECT warning FROM ${table(config, "members")} WHERE id_member = ? LIMIT 1`,
+    [member.idMember],
+  );
+  if (warnings.length === 0) return true;
+  return Number(warnings[0]?.warning ?? 0) >= 35;
+};
