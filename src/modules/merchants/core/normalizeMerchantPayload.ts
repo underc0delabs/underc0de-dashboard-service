@@ -14,5 +14,11 @@ export const normalizeMerchantPayload = (
   ) {
     payload.category = null;
   }
+  // El panel manda "" cuando el email queda vacío; el validador isEmail de Sequelize
+  // rechaza "" (daba 500 al crear comercios sin email). Vacío => null.
+  if (typeof payload.email === "string") {
+    const email = payload.email.trim();
+    payload.email = email === "" || email === "null" || email === "undefined" ? null : email;
+  }
   return payload;
 };
