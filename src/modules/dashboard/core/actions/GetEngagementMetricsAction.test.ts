@@ -96,3 +96,44 @@ test("sin actividad registrada no consulta cohortes ni inventa retención", asyn
   assert.equal(m.retention.d7, null);
   assert.equal(m.pro.activeConversionPct, null);
 });
+
+test("sin repositorio de adopción devuelve adoption = null", async () => {
+  const m: any = await GetEngagementMetricsAction(repository, userRepository).execute({ now });
+  assert.equal(m.adoption, null);
+});
+
+test("agrega porcentajes, nombres de insignias y meses vacíos al bloque de adopción", async () => {
+  const empty = { users: 0, raffles: 0, benefits: 0, events: 0, forum: 0 };
+  const adoptionRepository: any = {
+    adoption: spy("adoption", {
+      referrals: { total: 3, last30: 2, inviters: 2, byMonth: [{ month: "2026-12", count: 3 }], topInviters: [] },
+      notifications: {
+        campaigns: [],
+        inboxByType: [
+          { type: "raffle", delivered: 8, read: 2 },
+          { type: "manual", delivered: 2, read: 2 },
+        ],
+        optOut: empty,
+        invalidTokensRemoved: 0,
+      },
+      badges: { usersWithBadges: 5, awarded: 7, awardedLast30: 7, byBadge: [{ badgeId: "first_raffle", users: 4 }] },
+      forum: { savedPosts: 0, usersSaving: 0, followedTopics: 0, usersFollowing: 0 },
+      professionalProfile: { withAny: 1, withHeadline: 1, withSkills: 0, withGithub: 0, withLinkedin: 0, withCertifications: 0 },
+      wallet: { applePasses: 0, googlePasses: 0 },
+      raffleBonus: [],
+      streaks: { active7Plus: 0 },
+    }),
+  };
+  const m: any = await GetEngagementMetricsAction(repository, userRepository, adoptionRepository).execute({ now });
+
+  assert.deepEqual(calls.adoption, ["2026-07-01", "2026-12-14"]);
+  assert.equal(m.adoption.referrals.byMonth.length, 6);
+  assert.deepEqual(m.adoption.referrals.byMonth[5], { month: "2026-12", count: 3 });
+  assert.equal(m.adoption.referrals.byMonth[0].count, 0);
+  assert.equal(m.adoption.notifications.inbox.delivered, 10);
+  assert.equal(m.adoption.notifications.inbox.read, 4);
+  assert.equal(m.adoption.notifications.inbox.readPct, 40);
+  assert.equal(m.adoption.badges.byBadge[0].name, "Primer sorteo");
+  assert.equal(m.adoption.badges.usersWithBadgesPct, 50);
+  assert.equal(m.adoption.professionalProfile.withAnyPct, 10);
+});
