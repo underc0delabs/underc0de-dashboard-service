@@ -12,6 +12,7 @@ import { ConnectionModuleInitializer } from "./connections/connectionModule.js"
 import { RaffleModuleInitializer } from "./raffles/raffleModule.js"
 import { BingoModuleInitializer } from "./bingo/bingoModule.js"
 import { EventModuleInitializer } from "./events/eventModule.js"
+import { GamificationModuleInitializer } from "./gamification/gamificationModule.js"
 
 const ModulesInitializer = (dependencyManager:DependencyManager) => {
     UserModuleInitializer(dependencyManager)
@@ -22,6 +23,7 @@ const ModulesInitializer = (dependencyManager:DependencyManager) => {
     RaffleModuleInitializer(dependencyManager)
     BingoModuleInitializer(dependencyManager)
     EventModuleInitializer(dependencyManager)
+    GamificationModuleInitializer(dependencyManager)
     PushNotificationModuleInitializer(dependencyManager)
     SubscriptionPlanModuleInitializer(dependencyManager)
     PaymentModuleInitializer(dependencyManager)

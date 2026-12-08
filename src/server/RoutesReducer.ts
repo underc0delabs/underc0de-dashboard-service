@@ -17,6 +17,7 @@ import getBingoRoutes from "../modules/bingo/infrastructure/routes/BingoRoutes.j
 import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.js"
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
+import getGamificationRoutes from "../modules/gamification/infrastructure/routes/GamificationRoutes.js"
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
 
 const prefix = '/api/v1'
@@ -35,6 +36,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getRaffleRoutes(dependencyManager))
     app.use(prefix, getBingoRoutes(dependencyManager))
     app.use(prefix, getEventRoutes(dependencyManager))
+    app.use(prefix, getGamificationRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))
     app.use(prefix, getForumRoutes())
     app.use(prefix, getDashboardRoutes(dependencyManager))

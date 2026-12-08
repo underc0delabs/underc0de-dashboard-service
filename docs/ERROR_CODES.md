@@ -33,6 +33,8 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-MP-003 | Mercado Pago rechazó o falló al crear la suscripción (el mensaje trae el detalle de MP) |
 | UC-MP-004 | Falta configurar `MERCADO_PAGO_PRICE` |
 | UC-MP-005 | El usuario no tiene ningún email para pagar |
+| UC-GAM-001 | `?month=` del ranking no es `YYYY-MM` válido o es un mes futuro |
+| UC-GAM-002 | El id de `/users/:id/badges` no es numérico |
 | UC-SRV-500 | Error interno: buscar la ref en el log para ver el stack |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)
