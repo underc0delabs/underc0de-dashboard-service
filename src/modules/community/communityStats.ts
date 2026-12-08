@@ -3,9 +3,13 @@
  * mismos que muestra el pie del foro). Lógica pura + caché en memoria.
  */
 
+/**
+ * Fecha de fundación de Underc0de (dato del dueño). No se toma del foro: el registro más
+ * antiguo de smf_members (2010-02-03) es anterior a la fundación real.
+ */
+export const COMMUNITY_FOUNDED_AT = "2011-01-05";
+
 export interface ForumCommunityRaw {
-  /** Unix (segundos) del primer registro del foro. */
-  firstRegisteredAt: number;
   totalMembers: number;
   totalMessages: number;
   totalTopics: number;
@@ -39,12 +43,12 @@ export const fullYearsBetween = (from: Date, now: Date): number => {
 };
 
 export const buildCommunityStats = (raw: ForumCommunityRaw, now: Date): CommunityStats => {
-  const founded = new Date(nonNegativeInt(raw.firstRegisteredAt) * 1000);
+  const founded = new Date(`${COMMUNITY_FOUNDED_AT}T00:00:00Z`);
   const members = nonNegativeInt(raw.onlineMembers);
   const guests = nonNegativeInt(raw.onlineGuests);
   return {
-    foundedAt: founded.toISOString().slice(0, 10),
-    years: raw.firstRegisteredAt > 0 ? fullYearsBetween(founded, now) : 0,
+    foundedAt: COMMUNITY_FOUNDED_AT,
+    years: fullYearsBetween(founded, now),
     members: nonNegativeInt(raw.totalMembers),
     posts: nonNegativeInt(raw.totalMessages),
     topics: nonNegativeInt(raw.totalTopics),
