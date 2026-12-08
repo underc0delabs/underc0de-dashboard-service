@@ -45,10 +45,33 @@ const parseMemberQuery = (member: string): string => {
   return trimmed;
 };
 
-const assertActiveUser = async (
+/**
+ * Ids de Users válidos para Postgres (integer). Sin este filtro, un id NaN
+ * (token del foro sin cuenta de la app → req.auth sin id) o 1.5 llegaba a
+ * findByPk y Postgres respondía "invalid input syntax for integer": 500.
+ */
+export const isValidUserId = (userId: unknown): userId is number =>
+  typeof userId === "number" &&
+  Number.isSafeInteger(userId) &&
+  userId > 0 &&
+  userId <= 2147483647;
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Un id de conexión que no es UUID no existe (y Postgres daría 500 al castearlo). */
+const findConnectionById = (repo: IConnectionRepository, connectionId: unknown) =>
+  typeof connectionId === "string" && UUID_RE.test(connectionId)
+    ? repo.findConnectionById(connectionId)
+    : Promise.resolve(null);
+
+export const assertActiveUser = async (
   repo: IConnectionRepository,
   userId: number,
 ) => {
+  if (!isValidUserId(userId)) {
+    throw new UserNotExistException();
+  }
   const user = await repo.findUserById(userId);
   if (!user) {
     throw new UserNotExistException();
@@ -265,7 +288,7 @@ export const getConnectionActions = (
     async acceptFriendRequest(actorId, connectionId) {
       await assertActiveUser(connectionRepository, actorId);
 
-      const connection = await connectionRepository.findConnectionById(connectionId);
+      const connection = await findConnectionById(connectionRepository, connectionId);
       if (!connection) {
         throw new ConnectionNotFoundException();
       }
@@ -294,7 +317,7 @@ export const getConnectionActions = (
     async rejectFriendRequest(actorId, connectionId) {
       await assertActiveUser(connectionRepository, actorId);
 
-      const connection = await connectionRepository.findConnectionById(connectionId);
+      const connection = await findConnectionById(connectionRepository, connectionId);
       if (!connection) {
         throw new ConnectionNotFoundException();
       }
@@ -317,7 +340,7 @@ export const getConnectionActions = (
     async cancelFriendRequest(actorId, connectionId) {
       await assertActiveUser(connectionRepository, actorId);
 
-      const connection = await connectionRepository.findConnectionById(connectionId);
+      const connection = await findConnectionById(connectionRepository, connectionId);
       if (!connection) {
         throw new ConnectionNotFoundException();
       }
