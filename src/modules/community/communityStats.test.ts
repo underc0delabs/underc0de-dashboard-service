@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { buildCommunityStats, createCommunityStatsCache, fullYearsBetween, type ForumCommunityRaw } from "./communityStats.js";
 
 const raw: ForumCommunityRaw = {
-  firstRegisteredAt: Date.UTC(2010, 1, 3, 20, 31) / 1000,
   totalMembers: 117081,
   totalMessages: 107909,
   totalTopics: 31959,
@@ -20,8 +19,9 @@ test("años cumplidos: cuenta el aniversario exacto", () => {
 
 test("arma los números y suma conectados sin bots", () => {
   const s = buildCommunityStats(raw, new Date(Date.UTC(2026, 11, 8)));
-  assert.equal(s.foundedAt, "2010-02-03");
-  assert.equal(s.years, 16);
+  assert.equal(s.foundedAt, "2011-01-05");
+  assert.equal(s.years, 15);
+  assert.equal(buildCommunityStats(raw, new Date(Date.UTC(2027, 0, 5))).years, 16);
   assert.equal(s.members, 117081);
   assert.equal(s.posts, 107909);
   assert.deepEqual(s.online, { total: 13094, members: 43, guests: 13051 });
@@ -29,10 +29,9 @@ test("arma los números y suma conectados sin bots", () => {
 
 test("valores basura quedan en 0", () => {
   const s = buildCommunityStats(
-    { firstRegisteredAt: 0, totalMembers: -3, totalMessages: NaN as any, totalTopics: "x" as any, onlineMembers: null as any, onlineGuests: undefined as any },
+    { totalMembers: -3, totalMessages: NaN as any, totalTopics: "x" as any, onlineMembers: null as any, onlineGuests: undefined as any },
     new Date(),
   );
-  assert.equal(s.years, 0);
   assert.equal(s.members, 0);
   assert.equal(s.posts, 0);
   assert.equal(s.online.total, 0);
