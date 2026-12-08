@@ -1,3 +1,4 @@
+import { randomBytes } from "crypto";
 import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
 
 export type SocialProvider = "google" | "apple";
@@ -44,12 +45,19 @@ export class SocialAuthError extends CodedError {
   }
 }
 
+/**
+ * Sin cuenta del foro. La app la crea con api-foro?action=register desde el
+ * teléfono (el foro limita los registros por IP: desde el servidor serían 3 por
+ * hora para todos) y vuelve a llamar con el mismo ID token. La contraseña sale
+ * de acá porque la app no tiene un generador aleatorio seguro; no se guarda en
+ * ningún lado y el usuario puede cambiarla con "Olvidé mi contraseña" del foro.
+ */
 export const signupRequired = (hint: SocialProfileHint) =>
   new SocialAuthError(
     ERROR_CODES.SSO_NO_FORUM_ACCOUNT,
     "No hay una cuenta de la comunidad con ese email. Creala para seguir.",
     404,
-    hint,
+    { ...hint, forumPassword: randomBytes(16).toString("hex") },
   );
 
 const cleanName = (value: unknown, max = 25): string | null => {

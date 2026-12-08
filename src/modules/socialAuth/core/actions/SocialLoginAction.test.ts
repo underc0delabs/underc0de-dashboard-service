@@ -118,7 +118,9 @@ describe("SocialLoginAction", () => {
     await assert.rejects(run(action), (error: any) => {
       assert.equal(error.code, "UC-SSO-004");
       assert.equal(error.status, 404);
-      assert.deepEqual(error.result, {
+      const { forumPassword, ...hint } = error.result;
+      assert.match(forumPassword, /^[0-9a-f]{32}$/);
+      assert.deepEqual(hint, {
         email: "ana@gmail.com",
         suggestedUsername: "ana",
         name: "Ana",
