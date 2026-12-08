@@ -14,6 +14,22 @@ const coercePositiveInt = (raw: unknown): number | null => {
   return Math.floor(n);
 };
 
+/**
+ * Las fechas vienen de la base del foro (por túnel SSH). Si no responde, el listado
+ * sale igual sin el dato extra: nunca rompe el foro de la app.
+ */
+const safeTimes = async (
+  fetcher: (ids: number[]) => Promise<Map<number, number>>,
+  ids: number[],
+): Promise<Map<number, number>> => {
+  try {
+    return await fetcher(ids);
+  } catch (error) {
+    console.warn("[forum-db] sin fechas del foro:", (error as Error)?.message ?? error);
+    return new Map();
+  }
+};
+
 export const mergePosterTime = (
   item: Record<string, unknown>,
   fallbackSeconds: number | null,
@@ -47,7 +63,7 @@ export const enrichForumListItems = async (
     .map((item) => coercePositiveInt(item.id_topic))
     .filter((id): id is number => id != null);
 
-  const timestamps = await fetchTopicPosterTimes(topicIds);
+  const timestamps = await safeTimes(fetchTopicPosterTimes, topicIds);
 
   return items.map((item) => {
     const topicId = coercePositiveInt(item.id_topic);
@@ -67,7 +83,7 @@ export const enrichForumReplyItems = async (
     .map((item) => coercePositiveInt(item.id_msg))
     .filter((id): id is number => id != null);
 
-  const timestamps = await fetchMessagePosterTimes(messageIds);
+  const timestamps = await safeTimes(fetchMessagePosterTimes, messageIds);
 
   return items.map((item) => {
     const messageId = coercePositiveInt(item.id_msg);

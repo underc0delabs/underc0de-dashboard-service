@@ -45,6 +45,8 @@ const getPool = (): Pool | null => {
       database: config.database,
       waitForConnections: true,
       connectionLimit: 4,
+      // Va por túnel SSH: si está caído, fallar rápido en vez de colgar el request.
+      connectTimeout: 3000,
       enableKeepAlive: true,
     });
   }
