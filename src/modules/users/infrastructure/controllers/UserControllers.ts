@@ -1,3 +1,4 @@
+import { ownAccountIdForForumLookup } from "../../../../helpers/ownAccountLookup.js";
 import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import { Request, Response } from "express";
 import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
@@ -236,7 +237,26 @@ export const UserControllers = ({
             canSeePrivateProfile(auth, user) ? user : toPublicProfile(user),
           );
         })
-        .catch((error: any) => {
+        .catch(async (error: any) => {
+          // La cuenta propia puede tener otro username que el nombre del foro
+          // (mismo email): sin esto la app quedaba trabada en el alta.
+          const ownId =
+            error?.name === UserNotExistException.name
+              ? ownAccountIdForForumLookup((req as any).auth, req.params.username)
+              : null;
+          if (ownId) {
+            try {
+              const own = await getCurrentUser.execute(ownId);
+              if (own) {
+                console.warn(
+                  `[GetUserByUsername] '${req.params.username}' no existe; se devuelve la cuenta propia id=${ownId} (mismo email del foro)`,
+                );
+                return SuccessResponse(res, 200, message, own);
+              }
+            } catch {
+              // sigue con el 404 original
+            }
+          }
           const known = [UserNotExistException.name, UserNotActiveException.name, WrongCredentialsException.name, InvalidIdException.name];
           if (!known.includes(error?.name)) {
             console.error("[GetUserByUsername]", error?.message ?? error, error?.stack);
