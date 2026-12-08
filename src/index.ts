@@ -11,6 +11,8 @@ import ServicesInitializer from "./services/ServicesInitalizer.js";
 import { startMercadoPagoSyncCron } from "./jobs/mercadoPagoSync.cron.js";
 import { startRafflesSyncCron } from "./jobs/rafflesSync.cron.js";
 import { startGamificationBadgesCron } from "./jobs/gamificationBadges.cron.js";
+import { startForumProGroupCron } from "./jobs/forumProGroup.cron.js";
+import type { IUserRepository } from "./modules/users/core/repository/IMongoUserRepository.js";
 import { startNotificationsCron } from "./jobs/notifications.cron.js";
 import "./modules/modelsRelations.js";
 import { initializeFirebaseAdmin } from "./services/pushNotificationService/service/firebaseAdmin.js";
@@ -38,6 +40,7 @@ try {
     startMercadoPagoSyncCron(dependencyManager)
     startRafflesSyncCron(dependencyManager)
     startGamificationBadgesCron(dependencyManager)
+    startForumProGroupCron(dependencyManager.resolve("userRepository") as IUserRepository)
     startNotificationsCron(dependencyManager)
 
     app.get("/health", (_req, res) => res.status(200).send("ok"))
