@@ -3,7 +3,10 @@ import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
 import { createHashMap } from "../../../../helpers/utils.js";
 import { UserNotActiveException } from "../../../users/core/exceptions/UserNotActiveException.js";
 import { UserNotExistException } from "../../../users/core/exceptions/UserNotExistException.js";
-import { IConnectionActions } from "../../core/actions/connectionActionsProvider.js";
+import {
+  IConnectionActions,
+  isValidUserId,
+} from "../../core/actions/connectionActionsProvider.js";
 import {
   ConnectionConflictException,
   ConnectionNotFoundException,
@@ -11,17 +14,22 @@ import {
   UserBlockedException,
 } from "../../core/exceptions/ConnectionExceptions.js";
 
-const getActorId = (req: Request): number => {
-  const auth = (req as { auth?: { id?: string } }).auth;
-  return Number(auth?.id);
+/**
+ * Id de Users de quien llama. NaN (→ 404 en assertActiveUser, sin tocar la DB) si:
+ * - el token es del foro y todavía no hay cuenta de la app (req.auth sin id), o
+ * - el token es del panel: sus ids son de AdminUsers y no deben actuar sobre Users.
+ */
+export const getActorId = (req: Request): number => {
+  const auth = (req as { auth?: { id?: string | number; isDashboardUser?: boolean } }).auth;
+  if (!auth || auth.isDashboardUser || auth.id == null || String(auth.id).trim() === "") {
+    return NaN;
+  }
+  return Number(auth.id);
 };
 
 const getOptionalViewerId = (req: Request): number | null => {
-  const auth = (req as { auth?: { id?: string } }).auth;
-  if (auth?.id) {
-    const id = Number(auth.id);
-    return Number.isFinite(id) ? id : null;
-  }
+  const id = getActorId(req);
+  if (isValidUserId(id)) return id;
 
   // Sin token válido no hay viewer: X-User-Id solo no identifica a nadie.
   return null;
