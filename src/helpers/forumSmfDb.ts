@@ -77,11 +77,13 @@ export const fetchTopicPosterTimes = async (
   const topicsTable = table(config, "topics");
   const messagesTable = table(config, "messages");
 
+  // SMF 2.x no tiene smf_topics.last_post_time: la última actividad sale de id_last_msg.
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT t.id_topic,
-            COALESCE(NULLIF(t.last_post_time, 0), m.poster_time, 0) AS poster_time
+            COALESCE(NULLIF(ml.poster_time, 0), mf.poster_time, 0) AS poster_time
        FROM ${topicsTable} t
-       LEFT JOIN ${messagesTable} m ON m.id_msg = t.id_first_msg
+       LEFT JOIN ${messagesTable} ml ON ml.id_msg = t.id_last_msg
+       LEFT JOIN ${messagesTable} mf ON mf.id_msg = t.id_first_msg
       WHERE t.id_topic IN (${placeholders})`,
     uniqueIds,
   );
