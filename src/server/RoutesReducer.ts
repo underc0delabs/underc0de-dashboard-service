@@ -27,6 +27,7 @@ import getReferralRoutes from "../modules/referrals/infrastructure/routes/Referr
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
 import getWalletRoutes from "../modules/wallet/infrastructure/routes/WalletRoutes.js"
 import { CommunityStatsRoute } from "../routes/CommunityStatsRoute.js"
+import { ProSummaryRoute } from "../routes/ProSummaryRoute.js"
 
 const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
@@ -55,6 +56,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getGamificationRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))
     app.use(prefix, CommunityStatsRoute())
+    app.use(prefix, ProSummaryRoute())
     app.use(prefix, getForumRoutes())
     app.use(prefix, getForumLibraryRoutes(dependencyManager))
     app.use(prefix, getDashboardRoutes(dependencyManager))
