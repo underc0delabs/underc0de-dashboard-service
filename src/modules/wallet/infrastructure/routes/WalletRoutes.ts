@@ -5,6 +5,7 @@ import { jwtOrAppKeyAuth } from "../../../../middlewares/JwtOrAppKeyAuth.js";
 import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApiRateLimiter.js";
 import { IWalletActions } from "../../core/actions/walletActionsProvider.js";
 import { WalletControllers } from "../controllers/WalletControllers.js";
+import { clientIp } from "../../../../middlewares/clientIp.js";
 
 const getWalletRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = dependencyManager.resolve("jwtValidator") as IJwtValidator;
@@ -16,13 +17,13 @@ const getWalletRoutes = (dependencyManager: DependencyManager) => {
     createSimpleWindowRateLimiter({
       windowMs: 60_000,
       max,
-      key: (req) => `wallet-${name}:${(req as any).auth?.id ?? req.ip}`,
+      key: (req) => `wallet-${name}:${(req as any).auth?.id ?? clientIp(req)}`,
     });
   const perIp = (name: string, max: number) =>
     createSimpleWindowRateLimiter({
       windowMs: 60_000,
       max,
-      key: (req) => `wallet-${name}:${req.ip ?? "unknown"}`,
+      key: (req) => `wallet-${name}:${clientIp(req)}`,
     });
 
   const router = Router();

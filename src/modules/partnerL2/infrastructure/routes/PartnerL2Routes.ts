@@ -7,6 +7,7 @@ import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApi
 import type { IUserRepository } from "../../../users/core/repository/IMongoUserRepository.js";
 
 import { PartnerL2Controllers } from "../controllers/PartnerL2Controllers.js";
+import { clientIp } from "../../../../middlewares/clientIp.js";
 
 const getPartnerL2Routes = (dependencyManager: DependencyManager) => {
   if (!configs.l2_partner_integration_enabled) {
@@ -21,13 +22,13 @@ const getPartnerL2Routes = (dependencyManager: DependencyManager) => {
   const lookupLimiter = createSimpleWindowRateLimiter({
     windowMs: 60_000,
     max: 120,
-    key: (req) => `${req.ip ?? "unknown"}`,
+    key: (req) => `${clientIp(req)}`,
   });
 
   const finalizeLimiter = createSimpleWindowRateLimiter({
     windowMs: 60_000,
     max: 30,
-    key: (req) => `${req.ip ?? "unknown"}|finalize`,
+    key: (req) => `${clientIp(req)}|finalize`,
   });
 
   const r = Router();

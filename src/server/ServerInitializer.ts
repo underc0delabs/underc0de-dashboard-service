@@ -4,6 +4,9 @@ const InitializeServer = () => {
     const app = express()
     const port = configs.api.port ? parseInt(configs.api.port.toString()) : 8080
     app.set('port', port)
+    // Detrás de nginx en el mismo host: confiar solo en el salto de loopback. nginx pone en
+    // X-Forwarded-For la IP real (CF-Connecting-IP, aceptada solo desde rangos de Cloudflare).
+    app.set('trust proxy', 'loopback')
     return app
 }
 

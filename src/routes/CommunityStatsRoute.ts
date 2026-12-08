@@ -6,8 +6,7 @@ import { createCommunityStatsCache } from "../modules/community/communityStats.j
  * GET /api/v1/community/stats — público (son los números del pie del foro).
  * Seguridad: sin parámetros de entrada, consultas fijas de solo lectura y caché de 60 s
  * con una sola consulta en vuelo: por más pedidos que lleguen, la base del foro recibe
- * como mucho una consulta por minuto. Sin límite por IP a propósito: detrás de nginx sin
- * `trust proxy` todos los clientes comparten IP y un límite bloquearía a todos.
+ * como mucho una consulta por minuto, así que no hace falta límite por IP.
  * Ante un error no se exponen detalles.
  */
 const getStats = createCommunityStatsCache(fetchCommunityRaw, { ttlMs: 60_000, staleMs: 15 * 60_000 });
