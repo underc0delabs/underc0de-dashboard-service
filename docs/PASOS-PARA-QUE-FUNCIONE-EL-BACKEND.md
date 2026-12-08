@@ -185,7 +185,7 @@ Si me decís en qué paso estás (DNS, Nginx, Certbot, frontend, etc.), te digo 
 
 ## Actividad diaria y métricas de uso (DAU/WAU/MAU)
 
-- Migración `20261208120000-create-user-daily-activity.cjs`: tabla `UserDailyActivity` (PK `userId` + `date`, día en hora argentina). Correr `npm run migrate:up` antes de desplegar el código.
+- Migración `20261208120300-create-user-daily-activity.cjs`: tabla `UserDailyActivity` (PK `userId` + `date`, día en hora argentina). Correr `npm run migrate:up` antes de desplegar el código.
 - El `jwtValidator` llama a `recordDailyActivity(userId)` (en `src/modules/userActivity/recordDailyActivity.ts`) en cada request autenticado de un usuario de la app (no del panel). Tiene caché en memoria: como mucho un `INSERT ... WHERE NOT EXISTS` por usuario por día y por proceso. Nunca rechaza ni corta el request.
 - Reutilizable desde otros módulos (p. ej. rachas): `import { recordDailyActivity } from "../userActivity/recordDailyActivity.js"; await recordDailyActivity(userId);`.
 - `GET /admin/dashboard/metrics` (admin, caché 5 min, `?fresh=1`): DAU/WAU/MAU, retención D7 (días 7–13 desde el alta) y D30 (días 30–36) por cohorte semanal, % perfil completo, % con push, conversión a PRO y participación en sorteos (únicos del mes / MAU del mes).
