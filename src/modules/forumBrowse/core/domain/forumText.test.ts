@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { bbcodeToPlainText, buildSnippet, decodeEntities, plainInline } from "./forumText.js";
+import { bbcodeToPlainText, buildSnippet, decodeEntities, plainInline, sanitizeBbc } from "./forumText.js";
 
 describe("forumBrowse - BBCode a texto plano", () => {
   it("quita formato y respeta saltos de línea", () => {
@@ -86,6 +86,32 @@ describe("forumBrowse - fragmentos", () => {
 
   it("deja afuera las citas y no devuelve marcado", () => {
     assert.equal(buildSnippet("[quote]viejo[/quote]&lt;b&gt;nuevo&lt;/b&gt;", []), "<b>nuevo</b>");
+  });
+
+  it("sin [imagen]/[adjunto]/[video] ni URLs largas, espacios colapsados", () => {
+    assert.equal(
+      buildSnippet("[img]https://i.imgur.com/abc.png[/img]<br /><br />La empresa [attach id=3]x[/attach] lanzó", []),
+      "La empresa lanzó",
+    );
+    assert.equal(buildSnippet("Mirá [youtube]abc[/youtube]   esto", []), "Mirá esto");
+    assert.equal(
+      buildSnippet("Fuente: https://www.ejemplo.com/noticias/2024/una-nota-muy-larga?utm=1 y https://x.org/a", []),
+      "Fuente: ejemplo.com y https://x.org/a",
+    );
+    assert.equal(
+      buildSnippet("[url=https://underc0de.org/foro/seguridad-informatica/un-tema-largo/]leé[/url] esto", []),
+      "leé (underc0de.org) esto",
+    );
+    // El cuerpo completo (no fragmento) mantiene los marcadores.
+    assert.equal(bbcodeToPlainText("[img]https://x/y.png[/img]"), "[imagen]");
+  });
+
+  it("sanitizeBbc deja el BBCode y los <br /> pero neutraliza otro HTML", () => {
+    assert.equal(sanitizeBbc("[b]a[/b]<br />b<BR>c<br/>"), "[b]a[/b]<br />b<BR>c<br/>");
+    assert.equal(sanitizeBbc('<a href="javascript:x">y</a><brx>'), '&lt;a href="javascript:x">y&lt;/a>&lt;brx>');
+    assert.equal(sanitizeBbc("a\r\nb\u2066c\uFEFFd\uE001"), "a\nbcd");
+    assert.equal(sanitizeBbc(`${"x".repeat(9)}\uD83D\uDE00`, 10), "x".repeat(9));
+    assert.equal(sanitizeBbc(undefined), "");
   });
 });
 

@@ -324,10 +324,14 @@ export const foldForMatch = (text: string): string => {
  * términos (sin las líneas citadas). Sin coincidencia: el comienzo del texto.
  */
 export const buildSnippet = (rawBody: unknown, terms: string[], size = 200): string => {
-  const flat = bbcodeToPlainText(rawBody, 20_000)
-    .split("\n")
-    .filter((line) => !line.startsWith(">"))
-    .join(" ")
+  const raw = typeof rawBody === "string" ? dropMedia(rawBody.slice(0, 40_000)) : "";
+  const flat = shortenUrls(
+    bbcodeToPlainText(raw, 20_000)
+      .split("\n")
+      .filter((line) => !line.startsWith(">"))
+      .join(" "),
+  )
+    .replace(/\(\s*\)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (!flat) return "";
@@ -351,4 +355,53 @@ export const buildSnippet = (rawBody: unknown, terms: string[], size = 200): str
     if (space > start + size / 2) end = space;
   }
   return `${start > 0 ? "…" : ""}${flat.slice(start, end).trim()}${end < flat.length ? "…" : ""}`;
+};
+
+/** Tope del BBCode crudo que se manda a la app. */
+export const BBC_MAX_LENGTH = 60_000;
+
+/** Quita controles, marcas bidi/ancho cero y caracteres de uso privado (sin tocar entidades). */
+export const stripUnsafeChars = (raw: unknown): string =>
+  raw == null ? "" : String(raw).replace(UNSAFE_CHARS, "").replace(PRIVATE_MARKERS, "");
+
+/**
+ * Cuerpo SMF tal como lo guarda el foro (BBCode con htmlspecialchars y <br />), para
+ * el renderer de la app. Defensa extra: sin controles ni bidi, con tope de largo, y
+ * cualquier "<" que no sea un <br> pasa a &lt; (el foro nunca guarda otro HTML; si
+ * aparece, llega como texto y no como marcado).
+ */
+export const sanitizeBbc = (raw: unknown, maxLength = BBC_MAX_LENGTH): string => {
+  if (typeof raw !== "string" || raw === "") return "";
+  let s = raw.slice(0, maxLength);
+  // No cortar un par sustituto a la mitad.
+  const last = s.charCodeAt(s.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) s = s.slice(0, -1);
+  return stripUnsafeChars(s)
+    .replace(/\r\n?/g, "\n")
+    .replace(/<(?!br\s{0,20}\/?>)/gi, "&lt;");
+};
+
+/** Dirección larga → solo el dominio (en fragmentos). */
+const MAX_SNIPPET_URL = 40;
+const shortenUrls = (text: string): string =>
+  text.replace(/\bhttps?:\/\/[^\s<>"'()[\]]{1,2000}/gi, (url) => {
+    if (url.length <= MAX_SNIPPET_URL) return url;
+    const host = /^https?:\/\/(?:[^@/?#\s]*@)?([^/?#:\s]{1,253})/i.exec(url)?.[1] ?? "";
+    return host.replace(/^www\./i, "");
+  });
+
+/**
+ * Para fragmentos: sin imágenes, adjuntos ni videos embebidos (ni sus marcadores
+ * "[imagen]"/"[adjunto]"/"[video]"). Trabaja sobre el BBCode crudo.
+ */
+const dropMedia = (raw: string): string => {
+  let s = replacePairs(raw, /\[img(?:[= ][^\]\n]{0,500})?\]/gi, () => "img", () => " ");
+  s = replacePairs(s, /\[attach(?:[= ][^\]\n]{0,500})?\]/gi, () => "attach", () => " ");
+  s = replacePairs(
+    s,
+    /\[(youtube|video|media|flash)(?:[= ][^\]\n]{0,500})?\]/gi,
+    (m) => m[1],
+    () => " ",
+  );
+  return s;
 };

@@ -24,6 +24,16 @@ export interface RawBoard {
   redirect: string;
   numTopics: number;
   numPosts: number;
+  /** Perfil de permisos de la sección (smf_boards.id_profile). */
+  profileId: number;
+}
+
+/** Fila de smf_board_permissions para el grupo 0 (miembros comunes). */
+export interface RawBoardPermission {
+  profileId: number;
+  permission: string;
+  /** 1 = concedido, 0 = denegado. */
+  addDeny: number;
 }
 
 export interface BoardNode {
@@ -32,6 +42,10 @@ export interface BoardNode {
   description: string;
   topics: number;
   posts: number;
+  /** Pista para la app: un miembro común puede abrir temas acá (el foro valida de verdad). */
+  canPost: boolean;
+  /** Pista para la app: un miembro común puede responder temas de otros. */
+  canReply: boolean;
   children: BoardNode[];
 }
 
@@ -45,6 +59,13 @@ export interface ForumStructure {
   categories: RawCategory[];
   boards: RawBoard[];
   recycleBoardId: number;
+  /** Permisos post_new / post_reply_any del grupo 0. */
+  postPermissions: RawBoardPermission[];
+}
+
+export interface PostingHints {
+  canPost: boolean;
+  canReply: boolean;
 }
 
 export interface VisibleForum {
@@ -54,9 +75,12 @@ export interface VisibleForum {
   boardsById: Map<number, RawBoard>;
   /** Hijos visibles de cada sección visible. */
   childrenOf: Map<number, number[]>;
+  /** Pistas de publicación por sección visible. */
+  postingById: Map<number, PostingHints>;
 }
 
 const GUEST_GROUP = "-1";
+const MEMBER_GROUP = "0";
 const MAX_DEPTH = 16;
 
 const groupList = (value: string): string[] =>
@@ -72,6 +96,42 @@ export const isGuestBoard = (board: RawBoard, recycleBoardId: number): boolean =
   groupList(board.memberGroups).includes(GUEST_GROUP) &&
   !groupList(board.denyMemberGroups).includes(GUEST_GROUP) &&
   String(board.redirect ?? "").trim() === "";
+
+const NO_POSTING: PostingHints = { canPost: false, canReply: false };
+
+/**
+ * Qué puede hacer un miembro común (grupo 0) en cada perfil de permisos: concedido
+ * (add_deny = 1) y sin denegación explícita (add_deny = 0).
+ */
+export const memberPostingByProfile = (rows: RawBoardPermission[]): Map<number, PostingHints> => {
+  const granted = new Map<number, Set<string>>();
+  const denied = new Map<number, Set<string>>();
+  for (const r of rows ?? []) {
+    const target = Number(r.addDeny) === 1 ? granted : denied;
+    const set = target.get(r.profileId) ?? new Set<string>();
+    set.add(String(r.permission));
+    target.set(r.profileId, set);
+  }
+  const out = new Map<number, PostingHints>();
+  for (const [profileId, perms] of granted) {
+    const deny = denied.get(profileId) ?? new Set<string>();
+    const has = (p: string) => perms.has(p) && !deny.has(p);
+    out.set(profileId, { canPost: has("post_new"), canReply: has("post_reply_any") });
+  }
+  return out;
+};
+
+/** Pista de publicación de una sección: el perfil lo concede, y la sección admite miembros comunes. */
+export const postingHintsFor = (
+  board: RawBoard,
+  byProfile: Map<number, PostingHints>,
+  recycleBoardId: number,
+): PostingHints => {
+  if (board.id === recycleBoardId || String(board.redirect ?? "").trim() !== "") return NO_POSTING;
+  if (!groupList(board.memberGroups).includes(MEMBER_GROUP)) return NO_POSTING;
+  if (groupList(board.denyMemberGroups).includes(MEMBER_GROUP)) return NO_POSTING;
+  return byProfile.get(board.profileId) ?? NO_POSTING;
+};
 
 /**
  * Secciones públicas: la sección y TODOS sus padres tienen que ser visibles para
@@ -123,12 +183,19 @@ export const buildVisibleForum = (structure: ForumStructure): VisibleForum => {
     }
   }
 
+  const byProfile = memberPostingByProfile(structure.postPermissions);
+  const postingById = new Map(
+    visibleBoards.map((b) => [b.id, postingHintsFor(b, byProfile, structure.recycleBoardId)]),
+  );
+
   const toNode = (b: RawBoard, depth: number): BoardNode => ({
     id: b.id,
     name: plainInline(b.name, 200),
     description: plainInline(b.description, 500),
     topics: Math.max(0, Number(b.numTopics) || 0),
     posts: Math.max(0, Number(b.numPosts) || 0),
+    canPost: postingById.get(b.id)?.canPost ?? false,
+    canReply: postingById.get(b.id)?.canReply ?? false,
     children:
       depth >= MAX_DEPTH
         ? []
@@ -146,7 +213,7 @@ export const buildVisibleForum = (structure: ForumStructure): VisibleForum => {
     }))
     .filter((c) => c.boards.length > 0);
 
-  return { tree: { categories }, visibleIds, boardsById, childrenOf };
+  return { tree: { categories }, visibleIds, boardsById, childrenOf, postingById };
 };
 
 /** La sección y todas sus subsecciones visibles. Vacío si la sección no es pública. */

@@ -9,6 +9,8 @@ export const SEARCH_MIN_LENGTH = 3;
 export const SEARCH_MAX_LENGTH = 100;
 export const SEARCH_MAX_PAGE = 10;
 export const LIST_MAX_PAGE = 50;
+/** "Populares" se calcula sobre 30 días y se cachea: como mucho 10 páginas. */
+export const POPULAR_MAX_PAGE = 10;
 export const TOPIC_MAX_PAGE = 1000;
 export const PAGE_SIZE = 20;
 
@@ -19,7 +21,7 @@ export const SUBJECT_MIN_WORD = 2;
 export const MAX_TERMS = 8;
 export const MAX_TERM_LENGTH = 40;
 
-export type TopicSort = "recent" | "unanswered";
+export type TopicSort = "recent" | "unanswered" | "popular";
 
 const bad = (code: string, message: string) => new CodedError(code, message, 400);
 
@@ -70,8 +72,8 @@ export const parseTopicId = (value: unknown): number => {
 export const parseSort = (value: unknown): TopicSort => {
   const raw = single(value, ERROR_CODES.FRM_INVALID_SORT, "Orden inválido");
   if (raw === undefined || raw === "") return "recent";
-  if (raw === "recent" || raw === "unanswered") return raw;
-  throw bad(ERROR_CODES.FRM_INVALID_SORT, "El orden tiene que ser recent o unanswered");
+  if (raw === "recent" || raw === "unanswered" || raw === "popular") return raw;
+  throw bad(ERROR_CODES.FRM_INVALID_SORT, "El orden tiene que ser recent, unanswered o popular");
 };
 
 /** Texto de búsqueda: NFKC, sin controles, espacios colapsados, 3..100 caracteres. */

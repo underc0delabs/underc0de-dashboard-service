@@ -51,10 +51,12 @@ describe("forumBrowse - validación de entrada", () => {
     }
   });
 
-  it("sort: recent | unanswered", () => {
+  it("sort: recent | unanswered | popular", () => {
     assert.equal(parseSort(undefined), "recent");
     assert.equal(parseSort("unanswered"), "unanswered");
-    assert.deepEqual(code(() => parseSort("popular")), { code: "UC-FRM-006", status: 400 });
+    assert.equal(parseSort("popular"), "popular");
+    assert.deepEqual(code(() => parseSort("POPULAR")), { code: "UC-FRM-006", status: 400 });
+    assert.deepEqual(code(() => parseSort("views")), { code: "UC-FRM-006", status: 400 });
     assert.deepEqual(code(() => parseSort(["recent"])), { code: "UC-FRM-006", status: 400 });
   });
 
