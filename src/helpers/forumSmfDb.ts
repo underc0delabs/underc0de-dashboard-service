@@ -146,18 +146,41 @@ export type ForumMemberRow = {
 /** true si la base del foro está configurada (FORUM_DB_*). */
 export const isForumDbConfigured = (): boolean => getForumDbConfig() != null;
 
-/**
- * Miembro del foro por email (para el login con Google/Apple). Devuelve null si
- * no hay ninguno; lanza si la base no está configurada o no responde.
- */
-export const findForumMemberByEmail = async (
-  email: string,
-): Promise<ForumMemberRow | null> => {
+/** Hay más de un miembro con el mismo email: no se adivina a cuál entrar. */
+export class ForumEmailAmbiguousError extends Error {
+  constructor() {
+    super("Más de un miembro del foro con el mismo email");
+    this.name = "ForumEmailAmbiguousError";
+  }
+}
+
+const toForumMemberRow = (row: RowDataPacket): ForumMemberRow => ({
+  idMember: Number(row.id_member),
+  memberName: String(row.member_name ?? ""),
+  realName: String(row.real_name ?? ""),
+  email: String(row.email_address ?? ""),
+  isActivated: Number(row.is_activated ?? 0),
+  avatar: row.avatar != null ? String(row.avatar) : null,
+});
+
+const requireForumDb = () => {
   const config = getForumDbConfig();
   const db = getPool();
   if (!config || !db) {
     throw new Error("Base del foro no configurada (FORUM_DB_*)");
   }
+  return { config, db };
+};
+
+/**
+ * Miembro del foro por email (para el login con Google/Apple). Devuelve null si
+ * no hay ninguno; lanza si la base no está configurada o no responde, y
+ * ForumEmailAmbiguousError si hay más de uno (SMF no lo impide del todo).
+ */
+export const findForumMemberByEmail = async (
+  email: string,
+): Promise<ForumMemberRow | null> => {
+  const { config, db } = requireForumDb();
   const normalized = email.trim().toLowerCase();
   if (!normalized) return null;
 
@@ -171,33 +194,70 @@ export const findForumMemberByEmail = async (
   );
   if (rows.length === 0) return null;
   if (rows.length > 1) {
-    // SMF no deja repetir email; si pasa, no adivinamos a cuál entrar.
-    console.warn("[forumSmfDb] Más de un miembro con el mismo email; se usa el más antiguo");
+    console.warn("[forumSmfDb] Más de un miembro con el mismo email: no se vincula por email");
+    throw new ForumEmailAmbiguousError();
   }
-  const row = rows[0];
+  return toForumMemberRow(rows[0]);
+};
+
+/** Miembro del foro por id (vínculos ya hechos con Google/Apple). */
+export const findForumMemberById = async (
+  idMember: number,
+): Promise<ForumMemberRow | null> => {
+  const { config, db } = requireForumDb();
+  if (!Number.isInteger(idMember) || idMember <= 0) return null;
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT id_member, member_name, real_name, email_address, is_activated, avatar
+       FROM ${table(config, "members")}
+      WHERE id_member = ?
+      LIMIT 1`,
+    [idMember],
+  );
+  return rows.length ? toForumMemberRow(rows[0]) : null;
+};
+
+export type ForumEmailVerificationRow = {
+  email: string;
+  verified: boolean;
+};
+
+/**
+ * Estado del email de un miembro según api-foro (tabla {prefix}api_member_email,
+ * ver api-foro/sql). api-foro anota ahí cada alta hecha por la API: verificada
+ * solo si vino con la prueba firmada del login con Google/Apple. null = el
+ * miembro no se registró por la API (alta del foro con activación por email).
+ * Lanza si la tabla no existe o no se puede leer: el login con Google/Apple no
+ * vincula por email sin saberlo.
+ */
+export const fetchForumEmailVerification = async (
+  idMember: number,
+): Promise<ForumEmailVerificationRow | null> => {
+  const { config, db } = requireForumDb();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT email, verified
+       FROM ${table(config, "api_member_email")}
+      WHERE id_member = ?
+      LIMIT 1`,
+    [idMember],
+  );
+  if (rows.length === 0) return null;
   return {
-    idMember: Number(row.id_member),
-    memberName: String(row.member_name ?? ""),
-    realName: String(row.real_name ?? ""),
-    email: String(row.email_address ?? ""),
-    isActivated: Number(row.is_activated ?? 0),
-    avatar: row.avatar != null ? String(row.avatar) : null,
+    email: String(rows[0].email ?? ""),
+    verified: Number(rows[0].verified ?? 0) === 1,
   };
 };
 
 /**
- * Misma regla que checkBan() de api-foro (doLogin): baneado por nombre en
- * ban_groups, por id en ban_items, o con 35% o más de advertencias.
+ * Baneado para el login con Google/Apple. Más estricto que checkBan() de
+ * api-foro: un ban por nombre cuenta si no venció (expire_time NULL/0 =
+ * permanente), cualquier ban_item con su id cuenta (aunque haya vencido: ante
+ * la duda no se emite sesión) y también 35% o más de advertencias.
  */
 export const isForumMemberBanned = async (member: ForumMemberRow): Promise<boolean> => {
-  const config = getForumDbConfig();
-  const db = getPool();
-  if (!config || !db) {
-    throw new Error("Base del foro no configurada (FORUM_DB_*)");
-  }
+  const { config, db } = requireForumDb();
   const [groups] = await db.query<RowDataPacket[]>(
     `SELECT COUNT(*) AS count FROM ${table(config, "ban_groups")}
-      WHERE name = ? AND (expire_time != 0 OR expire_time > UNIX_TIMESTAMP())`,
+      WHERE name = ? AND (expire_time IS NULL OR expire_time = 0 OR expire_time > UNIX_TIMESTAMP())`,
     [member.realName],
   );
   if (Number(groups[0]?.count ?? 0) > 0) return true;
