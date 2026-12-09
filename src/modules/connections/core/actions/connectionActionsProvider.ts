@@ -103,6 +103,8 @@ export interface FriendBirthday {
   displayName: string;
   birthday: string;
   avatarUrl: string | null;
+  /** El cumpleaños de quien consulta (va primero en la lista). */
+  isSelf?: boolean;
 }
 
 export interface IConnectionActions {
@@ -379,14 +381,28 @@ export const getConnectionActions = (
     },
 
     async listFriendsBirthdays(actorId) {
-      await assertActiveUser(connectionRepository, actorId);
+      const actor = await assertActiveUser(connectionRepository, actorId);
       const rows = await connectionRepository.listFriendsBirthdays(actorId);
-      return rows.map((row) => ({
-        userId: row.id,
-        displayName: toPublicProfile(row).displayName,
-        birthday: row.birthday,
-        avatarUrl: getFileUrl(row.avatar ?? null),
-      }));
+      const friends: FriendBirthday[] = rows
+        .filter((row) => Number(row.id) !== Number(actorId))
+        .map((row) => ({
+          userId: row.id,
+          displayName: toPublicProfile(row).displayName,
+          birthday: row.birthday,
+          avatarUrl: getFileUrl(row.avatar ?? null),
+        }));
+      // El propio cumpleaños también va al calendario (solo lo ve su dueño).
+      if (!actor.birthday) return friends;
+      return [
+        {
+          userId: actor.id,
+          displayName: toPublicProfile(actor as any).displayName,
+          birthday: String(actor.birthday),
+          avatarUrl: getFileUrl(actor.avatar ?? null),
+          isSelf: true,
+        },
+        ...friends,
+      ];
     },
 
     async listIncomingRequests(actorId) {
