@@ -57,6 +57,21 @@ const getPool = (): Pool | null => {
 const table = (config: ForumDbConfig, name: string) =>
   `${config.tablePrefix}${name}`;
 
+/**
+ * Pool y nombres de tabla para otros lectores del foro (forumBrowse). null si la
+ * base no está configurada (FORUM_DB_*). El prefijo viene de la configuración del
+ * servidor, nunca del usuario.
+ */
+export const getForumDbAccess = (): { db: Pool; table: (name: string) => string } | null => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) return null;
+  if (!/^[A-Za-z0-9_]*$/.test(config.tablePrefix)) {
+    throw new Error("FORUM_DB_PREFIX inválido");
+  }
+  return { db, table: (name: string) => table(config, name) };
+};
+
 export const fetchTopicPosterTimes = async (
   topicIds: number[],
 ): Promise<Map<number, number>> => {
