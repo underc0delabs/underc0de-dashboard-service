@@ -28,10 +28,12 @@ import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/Dashb
 import getWalletRoutes from "../modules/wallet/infrastructure/routes/WalletRoutes.js"
 import { CommunityStatsRoute } from "../routes/CommunityStatsRoute.js"
 import { ProSummaryRoute } from "../routes/ProSummaryRoute.js"
+import getEmailCampaignRoutes, { UnsubscribeRoutes } from "../modules/emailCampaigns/infrastructure/EmailCampaignRoutes.js"
 
 const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
     app.use(ConnectRedirectRoute())
+    app.use(UnsubscribeRoutes())
     app.use(PublicProfilePageRoute(dependencyManager))
     // Antes que users: /users/me/wallet* no debe caer en otras rutas de /users.
     app.use(prefix, getWalletRoutes(dependencyManager))
@@ -57,6 +59,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getPartnerL2Routes(dependencyManager))
     app.use(prefix, CommunityStatsRoute())
     app.use(prefix, ProSummaryRoute())
+    app.use(prefix, getEmailCampaignRoutes(dependencyManager))
     app.use(prefix, getForumRoutes())
     app.use(prefix, getForumLibraryRoutes(dependencyManager))
     app.use(prefix, getDashboardRoutes(dependencyManager))

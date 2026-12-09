@@ -15,6 +15,7 @@ import { startForumProGroupCron } from "./jobs/forumProGroup.cron.js";
 import type { IUserRepository } from "./modules/users/core/repository/IMongoUserRepository.js";
 import { startNotificationsCron } from "./jobs/notifications.cron.js";
 import { startForumReplyPushCron } from "./jobs/forumReplies.cron.js";
+import { startEmailCampaignsCron } from "./jobs/emailCampaigns.cron.js";
 import "./modules/modelsRelations.js";
 import { initializeFirebaseAdmin } from "./services/pushNotificationService/service/firebaseAdmin.js";
 
@@ -44,6 +45,7 @@ try {
     startForumProGroupCron(dependencyManager.resolve("userRepository") as IUserRepository)
     startNotificationsCron(dependencyManager)
     startForumReplyPushCron(dependencyManager)
+    startEmailCampaignsCron()
 
     app.get("/health", (_req, res) => res.status(200).send("ok"))
     StartServer(app)
