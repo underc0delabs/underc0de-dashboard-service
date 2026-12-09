@@ -6,12 +6,14 @@ import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApi
 import { IWalletActions } from "../../core/actions/walletActionsProvider.js";
 import { WalletControllers } from "../controllers/WalletControllers.js";
 import { clientIp } from "../../../../middlewares/clientIp.js";
+import { resolveForumLinkedUser } from "../../../../middlewares/ResolveForumLinkedUser.js";
 
 const getWalletRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = dependencyManager.resolve("jwtValidator") as IJwtValidator;
   const actions = dependencyManager.resolve("walletActions") as IWalletActions;
   const c = WalletControllers(actions);
-  const auth = [jwtOrAppKeyAuth(jwtValidator)];
+  // La app no manda X-User-Id acá: se resuelve la cuenta vinculada por el username del foro.
+  const auth = [jwtOrAppKeyAuth(jwtValidator), resolveForumLinkedUser];
 
   const perUser = (name: string, max: number) =>
     createSimpleWindowRateLimiter({
