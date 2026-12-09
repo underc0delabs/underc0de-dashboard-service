@@ -228,7 +228,8 @@ export type ForumEmailVerificationRow = {
  * Estado del email de un miembro según api-foro (tabla {prefix}api_member_email,
  * ver api-foro/sql). api-foro anota ahí cada alta hecha por la API: verificada
  * solo si vino con la prueba firmada del login con Google/Apple. null = el
- * miembro no se registró por la API (alta del foro con activación por email).
+ * miembro no se registró por la API (alta web o cuenta vieja): su email no
+ * está probado, porque el foro registra sin activación por email.
  * Lanza si la tabla no existe o no se puede leer: el login con Google/Apple no
  * vincula por email sin saberlo.
  */

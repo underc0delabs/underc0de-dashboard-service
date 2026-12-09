@@ -36,6 +36,7 @@ type BuildOpts = {
   banned?: boolean;
   appUser?: any;
   enabled?: boolean;
+  trustSince?: number | null;
 };
 
 const build = (opts: BuildOpts = {}) => {
@@ -59,7 +60,10 @@ const build = (opts: BuildOpts = {}) => {
       findById: async (id) => (opts.byId === undefined ? member({ idMember: id }) : opts.byId),
       emailVerification: async () => {
         if (opts.verification instanceof Error) throw opts.verification;
-        return opts.verification ?? null;
+        // Por defecto: cuenta creada desde el login social (email probado).
+        return opts.verification === undefined
+          ? { email: "ana@gmail.com", verified: true }
+          : opts.verification;
       },
       isBanned: async () => opts.banned ?? false,
     },
@@ -81,6 +85,7 @@ const build = (opts: BuildOpts = {}) => {
     },
     issueForumToken: async (m) => `forum-token-${m.idMember}`,
     issueRegistrationProof: ({ email, provider }) => `proof:${provider}:${email}`,
+    trustForumEmailsSince: opts.trustSince ?? null,
     userRepository: {
       getOneByEmailIgnoreCase: async (email: string) => {
         lookups.push(email);
@@ -215,10 +220,10 @@ describe("SocialLoginAction", () => {
 });
 
 describe("SocialLoginAction: reglas de vínculo", () => {
-  it("vínculo por email: email del foro probado (alta del foro, sin registro de api-foro)", async () => {
+  it("vínculo por email: cuenta creada con la prueba del login social", async () => {
     const { action, links } = build();
     const result = await run(action);
-    assert.equal(result.linkedVia, "email");
+    assert.equal(result.linkedVia, "signup");
     assert.deepEqual(links, [
       {
         provider: "google",
@@ -226,9 +231,32 @@ describe("SocialLoginAction: reglas de vínculo", () => {
         forumMemberId: 77,
         forumRegisteredAt: 1_600_000_000,
         email: "ana@gmail.com",
-        linkedVia: "email",
+        linkedVia: "signup",
       },
     ]);
+  });
+
+  it("alta web / cuenta vieja (sin registro de api-foro): 409 UC-SSO-007, se vincula con contraseña", async () => {
+    const { action, links } = build({ verification: null });
+    await assert.rejects(run(action), (e: any) => e.code === "UC-SSO-007" && e.status === 409);
+    assert.equal(links.length, 0);
+    // Con la sesión de un login con contraseña recién hecho, sí.
+    const withSession = build({ verification: null, session: { idMember: 77 } });
+    const result = await run(withSession.action, { forumSession: "forum-jwt" });
+    assert.equal(result.linkedVia, "password");
+  });
+
+  it("SSO_FORUM_EMAIL_VERIFIED_SINCE: altas web desde esa fecha cuentan como probadas; anteriores no", async () => {
+    const after = build({ verification: null, trustSince: 1_599_000_000 });
+    assert.equal((await run(after.action)).linkedVia, "email");
+    const before = build({ verification: null, trustSince: 1_700_000_000 });
+    await assert.rejects(run(before.action), (e: any) => e.code === "UC-SSO-007");
+    // Un registro de api-foro sin verificar gana sobre la fecha.
+    const apiUnverified = build({
+      verification: { email: "ana@gmail.com", verified: false },
+      trustSince: 1_599_000_000,
+    });
+    await assert.rejects(run(apiUnverified.action), (e: any) => e.code === "UC-SSO-007");
   });
 
   it("alta por api-foro SIN verificar: no entra por email (409 UC-SSO-007) ni vincula", async () => {

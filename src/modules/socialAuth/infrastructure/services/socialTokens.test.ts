@@ -222,8 +222,14 @@ describe("createForumSessionVerifier", () => {
 });
 
 describe("isForumEmailVerified", () => {
-  it("sin registro de api-foro: alta del foro (verificada por SMF)", () => {
-    assert.equal(isForumEmailVerified("a@b.com", null), true);
+  it("sin registro de api-foro (alta web, cuenta vieja): NO probado", () => {
+    assert.equal(isForumEmailVerified("a@b.com", null), false);
+    assert.equal(isForumEmailVerified("a@b.com", null, { registeredAt: 1_700_000_000 }), false);
+  });
+  it("sin registro, con trustSince (foro con activación por email desde esa fecha)", () => {
+    assert.equal(isForumEmailVerified("a@b.com", null, { registeredAt: 1_700_000_000, trustSince: 1_600_000_000 }), true);
+    assert.equal(isForumEmailVerified("a@b.com", null, { registeredAt: 1_500_000_000, trustSince: 1_600_000_000 }), false);
+    assert.equal(isForumEmailVerified("a@b.com", null, { registeredAt: 0, trustSince: 1_600_000_000 }), false);
   });
   it("registro de api-foro: solo si está verificado y es el mismo email de hoy", () => {
     assert.equal(isForumEmailVerified("a@b.com", { email: "A@B.com", verified: true }), true);

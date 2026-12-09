@@ -62,6 +62,12 @@ export interface ISocialLoginDeps {
   verifyForumSession: (token: string) => { idMember: number } | null;
   issueForumToken: (member: ForumMemberRow) => Promise<string>;
   issueRegistrationProof: (input: { email: string; provider: SocialProvider }) => string;
+  /**
+   * Segundos (opcional): las altas del foro sin registro de api-foro hechas
+   * desde esta fecha cuentan como email probado. Solo si el foro activa la
+   * activación por email (registration_method = 1). Sin valor: ninguna.
+   */
+  trustForumEmailsSince?: number | null;
   userRepository: Pick<IUserRepository, "getOneByEmailIgnoreCase" | "edit">;
   saveUser: ISaveUserAction;
 }
@@ -105,8 +111,10 @@ const blocked = () =>
  *      de Google/Apple a la vez prueba que es la misma persona.
  *   4. Si no, por email: solo con email verificado por el proveedor, que
  *      coincida con el de un único miembro y que ese email del foro esté probado
- *      (isForumEmailVerified). Si no está probado: 409 UC-SSO-007 (vincular con
- *      contraseña). Así nadie entra a una cuenta del foro registrada con un
+ *      por nosotros (alta con la prueba del login social; ver
+ *      isForumEmailVerified). Las altas web y las cuentas viejas no lo están
+ *      (el foro no pide activación por email): 409 UC-SSO-007 y se vinculan
+ *      una vez con contraseña (paso 3), después entran por el paso 2. Así nadie entra a una cuenta del foro registrada con un
  *      email ajeno, ni la víctima cae en una cuenta preparada por otro.
  *      - No existe: 404 UC-SSO-004 con datos para crearla y la prueba firmada
  *        del email; la app la crea con api-foro?action=register y vuelve a llamar.
@@ -212,10 +220,16 @@ export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction =>
           deps.issueRegistrationProof({ email, provider }),
         );
       }
-      if (!isForumEmailVerified(member.email, verification)) {
+      if (
+        !isForumEmailVerified(member.email, verification, {
+          registeredAt: member.registeredAt,
+          trustSince: deps.trustForumEmailsSince ?? null,
+        })
+      ) {
         throw emailUnverified();
       }
-      // Recién creada desde el login social (prueba de api-foro) o alta del foro.
+      // Creada desde el login social (prueba de api-foro) u, opcionalmente,
+      // alta del foro con activación por email (trustForumEmailsSince).
       linkedVia = verification ? "signup" : "email";
     }
 

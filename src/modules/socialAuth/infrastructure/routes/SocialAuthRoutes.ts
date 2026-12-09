@@ -59,6 +59,7 @@ const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
     verifyForumSession: createForumSessionVerifier(forumSecret),
     issueForumToken: createForumTokenIssuer(forumSecret, configs.sso.forum_token_ttl_days),
     issueRegistrationProof: createRegistrationProofIssuer(forumSecret),
+    trustForumEmailsSince: configs.sso.forum_email_verified_since,
     userRepository,
     saveUser: SaveUserAction(userRepository, hashService),
   });

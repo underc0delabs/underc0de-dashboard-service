@@ -69,18 +69,28 @@ export const signupRequired = (hint: SocialProfileHint, registrationProof: strin
 
 /**
  * ¿Se puede entrar a esta cuenta del foro solo porque Google/Apple prueban su
- * email? Solo si el email del foro está probado:
- *   - Alta por api-foro (hay registro): verificada y para el mismo email que
- *     tiene hoy el miembro (si lo cambió después, ya no cuenta).
- *   - Sin registro: alta del propio foro (SMF, con activación por email) o
- *     anterior a la API. Las altas por API anteriores al arreglo se cargan como
- *     "sin verificar" con el script de api-foro (sql/).
+ * email? Solo si el email del foro lo probamos nosotros:
+ *   - Alta por api-foro con la prueba del login social (registro verificado y
+ *     con el mismo email que tiene hoy el miembro; si lo cambió, ya no cuenta).
+ *   - Cualquier otra cuenta (alta web, cuentas viejas, altas por API sin
+ *     prueba) NO: el foro registra sin activación por email
+ *     (registration_method = 0), así que su email nunca se probó. Se vincula
+ *     una vez entrando con contraseña.
+ *
+ * `trustSince` (segundos, opcional; SSO_FORUM_EMAIL_VERIFIED_SINCE): si algún
+ * día el foro activa la activación por email, las altas sin registro de
+ * api-foro hechas desde esa fecha se toman como probadas. Sin configurar: nunca.
  */
 export const isForumEmailVerified = (
   memberEmail: string,
   record: { email: string; verified: boolean } | null,
+  options: { registeredAt?: number; trustSince?: number | null } = {},
 ): boolean => {
-  if (!record) return true;
+  if (!record) {
+    const since = Number(options.trustSince ?? 0);
+    const registeredAt = Number(options.registeredAt ?? 0);
+    return since > 0 && registeredAt > 0 && registeredAt >= since;
+  }
   return (
     record.verified &&
     record.email.trim().toLowerCase() === String(memberEmail ?? "").trim().toLowerCase()
