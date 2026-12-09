@@ -11,6 +11,7 @@ const member = (over: Partial<ForumMemberRow> = {}): ForumMemberRow => ({
   email: "ana@gmail.com",
   isActivated: 1,
   avatar: "https://underc0de.org/foro/avs/ana.png",
+  registeredAt: 1_600_000_000,
   ...over,
 });
 
@@ -30,7 +31,7 @@ type BuildOpts = {
   forum?: ForumMemberRow | null | Error;
   byId?: ForumMemberRow | null;
   verification?: { email: string; verified: boolean } | null | Error;
-  link?: { forumMemberId: number } | null;
+  link?: { forumMemberId: number; forumRegisteredAt?: number } | null;
   session?: { idMember: number } | null;
   banned?: boolean;
   appUser?: any;
@@ -64,7 +65,9 @@ const build = (opts: BuildOpts = {}) => {
     },
     identities: {
       findBySubject: async (provider, subject) =>
-        opts.link ? { provider, subject, email: null, ...opts.link } : null,
+        opts.link
+          ? { provider, subject, email: null, forumRegisteredAt: 1_600_000_000, ...opts.link }
+          : null,
       link: async (input) => {
         links.push(input);
       },
@@ -217,7 +220,14 @@ describe("SocialLoginAction: reglas de vínculo", () => {
     const result = await run(action);
     assert.equal(result.linkedVia, "email");
     assert.deepEqual(links, [
-      { provider: "google", subject: "g-1", forumMemberId: 77, email: "ana@gmail.com", linkedVia: "email" },
+      {
+        provider: "google",
+        subject: "g-1",
+        forumMemberId: 77,
+        forumRegisteredAt: 1_600_000_000,
+        email: "ana@gmail.com",
+        linkedVia: "email",
+      },
     ]);
   });
 
@@ -267,6 +277,11 @@ describe("SocialLoginAction: reglas de vínculo", () => {
     assert.equal(result.linkedVia, null);
     assert.equal(links.length, 0);
     assert.deepEqual(touches, [{ provider: "google", subject: "g-1" }]);
+  });
+
+  it("vínculo a un id de miembro reusado (otro date_registered): 403, no entra a la cuenta nueva", async () => {
+    const { action } = build({ link: { forumMemberId: 90, forumRegisteredAt: 1_500_000_000 } });
+    await assert.rejects(run(action), (e: any) => e.code === "UC-SSO-005");
   });
 
   it("vínculo existente a un miembro borrado o baneado: 403", async () => {

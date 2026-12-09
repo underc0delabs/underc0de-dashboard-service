@@ -153,8 +153,11 @@ export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction =>
       existing = await deps.identities.findBySubject(provider, identity.subject);
       if (existing) {
         member = await deps.forumMembers.findById(existing.forumMemberId);
-        // El miembro ya no existe (borrado): no se reasigna solo.
-        if (!member) throw blocked();
+        // El miembro ya no existe (borrado) o el id es de otro (reusado): no se reasigna solo.
+        if (!member || Number(member.registeredAt ?? 0) !== Number(existing.forumRegisteredAt)) {
+          console.warn("[SocialLogin] Vínculo a un miembro que ya no es el mismo:", existing.forumMemberId);
+          throw blocked();
+        }
       }
     } catch (error) {
       if (error instanceof SocialAuthError) throw error;
@@ -232,6 +235,7 @@ export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction =>
           provider,
           subject: identity.subject,
           forumMemberId: member.idMember,
+          forumRegisteredAt: Number(member.registeredAt ?? 0),
           email: email || null,
           linkedVia,
         });

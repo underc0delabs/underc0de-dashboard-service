@@ -10,8 +10,12 @@ import type { ISocialIdentityRepository, SocialIdentityLink } from "../../core/d
  */
 export const SocialIdentityRepository = (): ISocialIdentityRepository => ({
   async findBySubject(provider: SocialProvider, subject: string) {
-    const rows = await sequelize.query<{ forumMemberId: number; email: string | null }>(
-      `SELECT "forumMemberId", email FROM "SocialIdentities"
+    const rows = await sequelize.query<{
+      forumMemberId: number;
+      forumRegisteredAt: number | string;
+      email: string | null;
+    }>(
+      `SELECT "forumMemberId", "forumRegisteredAt", email FROM "SocialIdentities"
         WHERE provider = :provider AND subject = :subject
         LIMIT 1`,
       { type: QueryTypes.SELECT, replacements: { provider, subject } },
@@ -21,6 +25,7 @@ export const SocialIdentityRepository = (): ISocialIdentityRepository => ({
       provider,
       subject,
       forumMemberId: Number(rows[0].forumMemberId),
+      forumRegisteredAt: Number(rows[0].forumRegisteredAt),
       email: rows[0].email ?? null,
     };
   },
@@ -28,14 +33,15 @@ export const SocialIdentityRepository = (): ISocialIdentityRepository => ({
   async link(input: SocialIdentityLink) {
     try {
       await sequelize.query(
-        `INSERT INTO "SocialIdentities" (provider, subject, "forumMemberId", email, "linkedVia", "createdAt", "lastLoginAt")
-         VALUES (:provider, :subject, :forumMemberId, :email, :linkedVia, NOW(), NOW())`,
+        `INSERT INTO "SocialIdentities" (provider, subject, "forumMemberId", "forumRegisteredAt", email, "linkedVia", "createdAt", "lastLoginAt")
+         VALUES (:provider, :subject, :forumMemberId, :forumRegisteredAt, :email, :linkedVia, NOW(), NOW())`,
         {
           type: QueryTypes.INSERT,
           replacements: {
             provider: input.provider,
             subject: input.subject,
             forumMemberId: input.forumMemberId,
+            forumRegisteredAt: input.forumRegisteredAt,
             email: input.email,
             linkedVia: input.linkedVia,
           },

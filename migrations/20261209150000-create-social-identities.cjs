@@ -14,6 +14,8 @@ module.exports = {
       provider: { type: Sequelize.STRING(10), allowNull: false },
       subject: { type: Sequelize.STRING(255), allowNull: false },
       forumMemberId: { type: Sequelize.INTEGER, allowNull: false },
+      // date_registered del miembro (segundos): detecta un id reusado tras borrar al miembro.
+      forumRegisteredAt: { type: Sequelize.BIGINT, allowNull: false, defaultValue: 0 },
       email: { type: Sequelize.STRING(254), allowNull: true },
       linkedVia: { type: Sequelize.STRING(10), allowNull: false },
       createdAt: { type: Sequelize.DATE, allowNull: false, defaultValue: Sequelize.fn('NOW') },

@@ -141,6 +141,8 @@ export type ForumMemberRow = {
   email: string;
   isActivated: number;
   avatar: string | null;
+  /** date_registered (segundos): no cambia nunca, identifica al miembro aunque se reuse el id. */
+  registeredAt?: number;
 };
 
 /** true si la base del foro está configurada (FORUM_DB_*). */
@@ -161,6 +163,7 @@ const toForumMemberRow = (row: RowDataPacket): ForumMemberRow => ({
   email: String(row.email_address ?? ""),
   isActivated: Number(row.is_activated ?? 0),
   avatar: row.avatar != null ? String(row.avatar) : null,
+  registeredAt: Number(row.date_registered ?? 0),
 });
 
 const requireForumDb = () => {
@@ -185,7 +188,7 @@ export const findForumMemberByEmail = async (
   if (!normalized) return null;
 
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT id_member, member_name, real_name, email_address, is_activated, avatar
+    `SELECT id_member, member_name, real_name, email_address, is_activated, avatar, date_registered
        FROM ${table(config, "members")}
       WHERE LOWER(email_address) = ?
       ORDER BY id_member ASC
@@ -207,7 +210,7 @@ export const findForumMemberById = async (
   const { config, db } = requireForumDb();
   if (!Number.isInteger(idMember) || idMember <= 0) return null;
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT id_member, member_name, real_name, email_address, is_activated, avatar
+    `SELECT id_member, member_name, real_name, email_address, is_activated, avatar, date_registered
        FROM ${table(config, "members")}
       WHERE id_member = ?
       LIMIT 1`,

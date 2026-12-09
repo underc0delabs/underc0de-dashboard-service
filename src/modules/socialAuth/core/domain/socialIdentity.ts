@@ -15,6 +15,8 @@ export type SocialIdentityLink = {
   provider: SocialProvider;
   subject: string;
   forumMemberId: number;
+  /** date_registered del miembro al vincular: si el id se reusara (miembro borrado), no coincide. */
+  forumRegisteredAt: number;
   email: string | null;
   linkedVia: "email" | "password" | "signup";
 };
@@ -23,7 +25,10 @@ export interface ISocialIdentityRepository {
   findBySubject(
     provider: SocialProvider,
     subject: string,
-  ): Promise<Pick<SocialIdentityLink, "provider" | "subject" | "forumMemberId" | "email"> | null>;
+  ): Promise<Pick<
+    SocialIdentityLink,
+    "provider" | "subject" | "forumMemberId" | "forumRegisteredAt" | "email"
+  > | null>;
   /** Idempotente: si ya existe el vínculo (carrera), no hace nada. */
   link(input: SocialIdentityLink): Promise<void>;
   touch(provider: SocialProvider, subject: string): Promise<void>;
