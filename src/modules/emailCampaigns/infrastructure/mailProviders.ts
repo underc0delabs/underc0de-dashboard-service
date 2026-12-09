@@ -1,8 +1,11 @@
 import { MailConfig } from "../core/mailConfig.js";
 import { signV4, toAmzDate } from "../core/sigv4.js";
+import { buildMimeMessage, MimeError } from "../core/mimeMessage.js";
+import { sendSmtp, SmtpError } from "./smtpClient.js";
 
 /**
- * Envío por la API HTTPS del proveedor (sin SMTP ni dependencias nuevas). Los errores
+ * Envío por la API HTTPS del proveedor (SES/Brevo) o por el relay SMTP propio (smtpClient.ts),
+ * sin dependencias nuevas. Los errores
  * nunca incluyen credenciales; "retryable" = el proveedor pidió frenar (429/5xx/red).
  */
 
@@ -135,10 +138,47 @@ const brevoProvider = (config: MailConfig): MailProvider => {
   };
 };
 
+/**
+ * Relay SMTP propio (el postfix del foro, por túnel SSH). El mensaje MIME se arma acá con
+ * cabeceras fijas; el Message-ID lleva "-u0app" para distinguirlo en el log del relay.
+ */
+const smtpProvider = (config: MailConfig): MailProvider => {
+  const smtp = config.smtp!;
+  return {
+    async send(mail) {
+      let built;
+      try {
+        built = buildMimeMessage({
+          fromEmail: config.fromEmail!,
+          fromName: config.fromName,
+          to: mail.to,
+          replyTo: config.replyTo,
+          subject: mail.subject,
+          html: mail.html,
+          text: mail.text,
+          headers: { ...mail.headers, "Feedback-ID": "app:campana:underc0de:u0" },
+          tag: "app",
+        });
+      } catch (error) {
+        // Dirección o cabecera inválida: no sale nada; se marca fallido ese destinatario.
+        throw new MailProviderError(`MIME: ${error instanceof MimeError ? error.message : "error"}`, "recipient");
+      }
+      try {
+        await sendSmtp(smtp, { from: config.envelopeFrom!, to: mail.to }, built.data);
+      } catch (error) {
+        if (error instanceof SmtpError) throw new MailProviderError(redact(error.message).slice(0, 250), error.kind);
+        throw new MailProviderError("SMTP: error inesperado (resultado desconocido)", "unknown");
+      }
+      return { messageId: built.messageId.slice(0, 200) };
+    },
+  };
+};
+
 /** Devuelve el proveedor solo si el envío está habilitado y configurado; si no, null. */
 export const createMailProvider = (config: MailConfig): MailProvider | null => {
   if (!config.enabled || !config.fromEmail) return null;
   if (config.provider === "ses" && config.ses) return sesProvider(config);
   if (config.provider === "brevo" && config.brevo) return brevoProvider(config);
+  if (config.provider === "smtp" && config.smtp && config.envelopeFrom) return smtpProvider(config);
   return null;
 };

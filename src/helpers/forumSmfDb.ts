@@ -506,3 +506,17 @@ export const fetchMessageMentions = async (messageIds: number[]): Promise<Map<nu
   }
   return out;
 };
+
+/**
+ * Consulta de solo lectura a la base del foro con parámetros (para módulos que necesitan
+ * tablas propias del foro, p. ej. la coordinación de mails). Lanza si no está configurada.
+ * `{p}` en el SQL se reemplaza por el prefijo de tablas (smf_).
+ */
+export const queryForumDb = async (sql: string, params: unknown[] = []): Promise<RowDataPacket[]> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) throw new Error("Base del foro no configurada (FORUM_DB_*)");
+  if (!/^[a-z0-9_]{0,20}$/i.test(config.tablePrefix)) throw new Error("FORUM_DB_PREFIX inválido");
+  const [rows] = await db.query<RowDataPacket[]>(sql.split("{p}").join(config.tablePrefix), params);
+  return rows;
+};
