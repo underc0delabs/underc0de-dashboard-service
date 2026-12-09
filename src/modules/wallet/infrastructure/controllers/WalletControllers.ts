@@ -1,10 +1,36 @@
 import { Request, Response } from "express";
 import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
-import { CodedError } from "../../../../helpers/errorCodes.js";
+import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import { IWalletActions, ApplePassFile } from "../../core/actions/walletActionsProvider.js";
 
-const getActorId = (req: Request): number =>
-  Number((req as { auth?: { id?: string } }).auth?.id);
+/**
+ * Id de Users de quien llama. Sin cuenta de la app (token del foro sin cuenta
+ * vinculada) o con token del panel (ids de AdminUsers) no hay usuario: se
+ * responde 404 sin consultar la base con un id inválido.
+ */
+const getActorId = (req: Request): number => {
+  const auth = (req as { auth?: { id?: string | number; isDashboardUser?: boolean } }).auth;
+  if (!auth || auth.isDashboardUser || auth.id == null) {
+    throw new CodedError(ERROR_CODES.USR_NOT_FOUND, "No encontramos tu cuenta de la app.", 404);
+  }
+  const id = Number(auth.id);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new CodedError(ERROR_CODES.USR_NOT_FOUND, "No encontramos tu cuenta de la app.", 404);
+  }
+  return id;
+};
+
+/** Corre la acción con el id de quien llama; si no hay usuario, responde el error. */
+const withActor = <T>(req: Request, res: Response, run: (id: number) => Promise<T>) => {
+  let id: number;
+  try {
+    id = getActorId(req);
+  } catch (error) {
+    handleError(res, error);
+    return null;
+  }
+  return run(id);
+};
 
 const STATUS_BY_NAME: Record<string, number> = {
   UserNotExistException: 404,
@@ -47,16 +73,14 @@ export const WalletControllers = (actions: IWalletActions) => ({
   },
 
   applePass(req: Request, res: Response) {
-    actions
-      .getApplePass(getActorId(req))
-      .then((file) => sendPkpass(res, file))
+    withActor(req, res, (id) => actions.getApplePass(id))
+      ?.then((file) => sendPkpass(res, file))
       .catch((error) => handleError(res, error));
   },
 
   appleLink(req: Request, res: Response) {
-    actions
-      .createAppleDownloadLink(getActorId(req))
-      .then((link) => SuccessResponse(res, 200, "Link de descarga generado", link))
+    withActor(req, res, (id) => actions.createAppleDownloadLink(id))
+      ?.then((link) => SuccessResponse(res, 200, "Link de descarga generado", link))
       .catch((error) => handleError(res, error));
   },
 
@@ -68,9 +92,8 @@ export const WalletControllers = (actions: IWalletActions) => ({
   },
 
   googleSaveUrl(req: Request, res: Response) {
-    actions
-      .getGoogleSaveUrl(getActorId(req))
-      .then((result) => SuccessResponse(res, 200, "Link de Google Wallet generado", result))
+    withActor(req, res, (id) => actions.getGoogleSaveUrl(id))
+      ?.then((result) => SuccessResponse(res, 200, "Link de Google Wallet generado", result))
       .catch((error) => handleError(res, error));
   },
 
