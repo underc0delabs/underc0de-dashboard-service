@@ -18,7 +18,7 @@ const defaultForumAccountResolver = (userRepository: IUserRepository): IForumAcc
   let built: Promise<IForumAccountResolver> | null = null;
   const get = () =>
     (built ??= (async () => {
-      const [{ ForumAccountResolver }, { ForumLinkRepository }, { findForumMemberById }] = await Promise.all([
+      const [{ ForumAccountResolver }, { ForumLinkRepository }, { findForumMemberById, otherForumMemberMatches }] = await Promise.all([
         import("../../../modules/forumLink/core/forumAccountResolver.js"),
         import("../../../modules/forumLink/infrastructure/forumLinkRepository.js"),
         import("../../../helpers/forumSmfDb.js"),
@@ -29,9 +29,16 @@ const defaultForumAccountResolver = (userRepository: IUserRepository): IForumAcc
         findMember: async (id) => {
           const m = await findForumMemberById(id);
           return m
-            ? { idMember: m.idMember, memberName: m.memberName, email: m.email, registeredAt: Number(m.registeredAt ?? 0) }
+            ? {
+                idMember: m.idMember,
+                memberName: m.memberName,
+                email: m.email,
+                registeredAt: Number(m.registeredAt ?? 0),
+                isActivated: m.isActivated,
+              }
             : null;
         },
+        otherMemberMatches: otherForumMemberMatches,
       });
     })());
   return { resolve: async (identity, claimed) => (await get()).resolve(identity, claimed) };

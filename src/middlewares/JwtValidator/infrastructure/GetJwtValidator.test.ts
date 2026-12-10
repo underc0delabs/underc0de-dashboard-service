@@ -22,6 +22,9 @@ const USERS: Record<string, any> = {
   "30": { id: 30, username: "Carbunco", email: "app@otro.com", status: true, createdAt: new Date(T0 * 1000) },
   // Cuenta creada desde el panel: no tiene cuenta del foro.
   "40": { id: 40, username: "sinforo", email: "sinforo@x.com", status: true, createdAt: new Date(T0 * 1000) },
+  // Nombre de un miembro (61) y email de otro (62): ambigua.
+  "60": { id: 60, username: "amb", email: "amb@x.com", status: true, createdAt: new Date(T0 * 1000) },
+  "70": { id: 70, username: "dormido", email: "dormido@x.com", status: true, createdAt: new Date(T0 * 1000) },
 };
 
 /** Miembros del foro (id_member → datos). Los atacantes se registran después. */
@@ -33,6 +36,12 @@ const MEMBERS: Record<number, any> = {
   // solo su nombre (41) o solo su email (42).
   41: { idMember: 41, memberName: "sinforo", email: "otro41@x.com", registeredAt: T0 + 10 * DAY },
   42: { idMember: 42, memberName: "otro42", email: "sinforo@x.com", registeredAt: T0 + 10 * DAY },
+  // ...o los dos (43): tampoco alcanza, el foro no verifica el email al registrarse.
+  43: { idMember: 43, memberName: "sinforo", email: "sinforo@x.com", registeredAt: T0 + 10 * DAY },
+  61: { idMember: 61, memberName: "amb", email: "otra61@x.com", registeredAt: T0 - 30 * DAY },
+  62: { idMember: 62, memberName: "otro62", email: "amb@x.com", registeredAt: T0 - 30 * DAY },
+  // Cuenta del foro desactivada (por ejemplo, cambió el email y no lo validó).
+  71: { idMember: 71, memberName: "dormido", email: "dormido@x.com", registeredAt: T0 - 30 * DAY, isActivated: 2 },
   // Registró en el foro un email que coincide con la víctima (el foro no lo verifica).
   50: { idMember: 50, memberName: "otro", email: "VICTIMA@x.com", registeredAt: T0 - 60 * DAY },
 };
@@ -59,10 +68,18 @@ const links: any = {
     return true;
   },
 };
+const otherMemberMatches = async (name: string, email: string, exclude: number) =>
+  Object.values(MEMBERS).some(
+    (m) =>
+      m.idMember !== exclude &&
+      ((name && m.memberName.toLowerCase() === name.toLowerCase()) ||
+        (email && m.email.toLowerCase() === email.toLowerCase())),
+  );
 const resolver = ForumAccountResolver({
   users: userRepository,
   links,
   findMember: async (id: number) => MEMBERS[id] ?? null,
+  otherMemberMatches,
   log: () => {},
 });
 const adminUserRepository: any = {
@@ -139,14 +156,29 @@ test("cuenta del foro con otro email pero mismo usuario (miembro anterior a la c
   assert.equal(again.auth.id, "30");
 });
 
-test("miembro del foro registrado DESPUÉS de la cuenta con solo su nombre o solo su email: no entra", async () => {
-  for (const [email, name] of [["otro41@x.com", "sinforo"], ["sinforo@x.com", "otro42"]]) {
+test("miembro del foro registrado DESPUÉS de la cuenta (con su nombre, su email o los dos): no entra", async () => {
+  for (const [email, name] of [["otro41@x.com", "sinforo"], ["sinforo@x.com", "otro42"], ["sinforo@x.com", "sinforo"]]) {
     for (const headers of [{}, appKey("40")]) {
       const r = await run({ authorization: `Bearer ${forumToken(email, name)}`, ...headers });
       assert.equal(r.status, 401, `${name} ${JSON.stringify(headers)}`);
     }
   }
-  assert.equal(LINKS.has(41) || LINKS.has(42), false);
+  assert.equal(LINKS.has(41) || LINKS.has(42) || LINKS.has(43), false);
+});
+
+test("cuenta ambigua (nombre de un miembro, email de otro): no se vincula sola", async () => {
+  for (const id of [61, 62]) {
+    const m = MEMBERS[id];
+    const r = await run({ authorization: `Bearer ${forumToken(m.email, m.memberName)}`, ...appKey("60") });
+    assert.equal(r.status, 401);
+  }
+  assert.equal(LINKS.has(61) || LINKS.has(62), false);
+});
+
+test("miembro del foro desactivado: no entra ni se vincula", async () => {
+  const r = await run({ authorization: `Bearer ${forumToken("dormido@x.com", "dormido")}` });
+  assert.equal(r.status, 401);
+  assert.equal(LINKS.has(71), false);
 });
 
 test("otro miembro con el email de una cuenta ya vinculada: no entra a esa cuenta", async () => {
@@ -163,6 +195,7 @@ test("id_member reusado (fecha de alta distinta a la del vínculo): no entra", a
     users: userRepository,
     links,
     findMember: async (id: number) => MEMBERS[id] ?? null,
+    otherMemberMatches,
     log: () => {},
   }).resolve({ idMember: 11, email: "victima@x.com", memberName: "victima" }, null);
   MEMBERS[11] = saved;

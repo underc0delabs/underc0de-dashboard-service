@@ -185,8 +185,22 @@ export const UserControllers = ({
           errorResponses[error.name](res, error);
         });
     },
-    getByUsername(req: Request, res: Response) {
-      const emailQ = req.query.email;
+    async getByUsername(req: Request, res: Response) {
+      const auth0 = (req as any).auth;
+      // La app busca su propia cuenta por su nombre del foro: si el token ya la
+      // resolvió (vínculo por id_member), se devuelve esa, aunque otra cuenta de la
+      // app tenga ese username.
+      const ownFirst = ownAccountIdForForumLookup(auth0, req.params.username);
+      if (ownFirst) {
+        try {
+          const own = await getCurrentUser.execute(ownFirst);
+          if (own) return SuccessResponse(res, 200, "Usuario obtenido correctamente", own);
+        } catch {
+          // sigue con la búsqueda normal
+        }
+      }
+      // ?email= solo para el panel: para cualquier otro era un oráculo email → cuenta.
+      const emailQ = auth0?.isDashboardUser ? req.query.email : undefined;
       const email =
         typeof emailQ === "string"
           ? emailQ

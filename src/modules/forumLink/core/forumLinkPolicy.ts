@@ -10,14 +10,16 @@
  * Ahora:
  * - Una cuenta vinculada solo la abre SU miembro del foro (id_member + date_registered,
  *   que detecta un id reusado después de borrar al miembro).
- * - Una cuenta sin vínculo se vincula la primera vez con un miembro del foro que:
- *   - se registró ANTES que la cuenta de la app (con margen) y coincide en username o
- *     email; o
- *   - se registró después (cuentas dadas de alta desde el panel, que la persona recién
- *     crea en el foro) y coincide en username Y email.
- *   Así un miembro nuevo con solo el nombre o solo el email de otra cuenta no entra.
- *   Riesgo que queda: alguien que conozca username y email de una cuenta del panel
- *   todavía no usada. Se cierra del todo verificando el email del foro.
+ * - En el login, una cuenta sin vínculo se vincula la primera vez con un miembro del
+ *   foro activo (is_activated = 1) que se registró ANTES que la cuenta de la app (con
+ *   margen), coincide en username o email, y no es ambiguo (ningún OTRO miembro
+ *   coincide con esa cuenta por la otra clave). Un miembro registrado después nunca
+ *   se queda con una cuenta que ya existía, aunque coincida en todo: el foro no
+ *   verifica el email al registrarse. (Cambiar el email en el foro sí se valida por
+ *   mail: mientras tanto la cuenta queda inactiva.)
+ * - El backfill inicial además vincula miembros posteriores que coinciden en username
+ *   Y email (cuentas viejas creadas antes que su cuenta del foro; foto de hoy).
+ *   Las cuentas que queden sin vínculo se vinculan a mano (forumLinkBackfill --link).
  *
  * Lógica pura (sin I/O) para poder testearla.
  */
@@ -31,6 +33,8 @@ export interface ForumMember {
   email: string;
   /** date_registered (segundos). */
   registeredAt: number;
+  /** is_activated de SMF (1 = activa); undefined si no se leyó. */
+  isActivated?: number;
 }
 
 export interface AppUserCandidate {
@@ -60,7 +64,9 @@ export type NoLinkReason =
   | "forum-unavailable"
   | "no-candidate"
   | "candidate-linked-elsewhere"
-  | "member-newer-than-account";
+  | "member-newer-than-account"
+  | "member-inactive"
+  | "ambiguous";
 
 export const sameText = (a: unknown, b: unknown): boolean =>
   typeof a === "string" &&
@@ -99,6 +105,8 @@ export const memberPredatesUser = (member: ForumMember, user: AppUserCandidate):
  * @param candidates   cuentas posibles, en orden de preferencia (la que pide la app con
  *                     X-User-Id, la del email, la del username).
  * @param linkOfUser   vínculo existente de cada candidata (por appUserId).
+ * @param otherMemberMatches  ids de cuentas candidatas con las que OTRO miembro del foro
+ *                     coincide por username o email (ambiguas: no se vinculan solas).
  */
 export const decideForumLink = (input: {
   memberId: number | null;
@@ -106,14 +114,18 @@ export const decideForumLink = (input: {
   memberLink: ForumLink | null;
   candidates: AppUserCandidate[];
   linkOfUser: Map<number, ForumLink>;
+  otherMemberMatches?: Set<number>;
 }): LinkDecision => {
   const { memberId, member, memberLink, candidates, linkOfUser } = input;
+  const ambiguous = input.otherMemberMatches ?? new Set<number>();
+  const inactive = (m: ForumMember) => m.isActivated !== undefined && Number(m.isActivated) !== 1;
   if (memberId === null) return { kind: "none", reason: "bad-member-id" };
 
   if (memberLink) {
     // Si la base del foro no responde se confía en el vínculo (el token ya está
     // firmado por el foro); si responde y la fecha de alta no coincide, el id se reusó.
     if (member === null) return { kind: "none", reason: "member-gone" };
+    if (member && inactive(member)) return { kind: "none", reason: "member-inactive" };
     if (
       member &&
       memberLink.forumRegisteredAt > 0 &&
@@ -127,6 +139,7 @@ export const decideForumLink = (input: {
 
   // Vincular por primera vez exige leer el miembro (nombre, email, fecha de alta).
   if (!member || member.idMember !== memberId) return { kind: "none", reason: "forum-unavailable" };
+  if (inactive(member)) return { kind: "none", reason: "member-inactive" };
 
   let reason: NoLinkReason = "no-candidate";
   const seen = new Set<number>();
@@ -138,8 +151,12 @@ export const decideForumLink = (input: {
       reason = "candidate-linked-elsewhere";
       continue;
     }
-    if (!memberPredatesUser(member, user) && !memberMatchesUserFully(member, user)) {
+    if (!memberPredatesUser(member, user)) {
       reason = "member-newer-than-account";
+      continue;
+    }
+    if (ambiguous.has(user.id)) {
+      reason = "ambiguous";
       continue;
     }
     return { kind: "link", appUserId: user.id };

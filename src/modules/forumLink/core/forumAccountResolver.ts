@@ -33,6 +33,8 @@ type UserLookup = {
 };
 
 export type ForumMemberLookup = (idMember: number) => Promise<ForumMember | null>;
+/** true si algún miembro del foro DISTINTO de `excludeId` tiene ese username o email. */
+export type OtherMemberLookup = (username: string, email: string, excludeId: number) => Promise<boolean>;
 
 const toCandidate = (u: any): AppUserCandidate | null => {
   const id = Number(u?.id);
@@ -61,6 +63,7 @@ export const ForumAccountResolver = (deps: {
   users: UserLookup;
   links: IForumLinkRepository;
   findMember: ForumMemberLookup;
+  otherMemberMatches: OtherMemberLookup;
   now?: () => number;
   log?: (msg: string) => void;
 }): IForumAccountResolver => {
@@ -115,7 +118,25 @@ export const ForumAccountResolver = (deps: {
           .map(toCandidate)
           .filter((c): c is AppUserCandidate => c !== null);
         const linkOfUser = await deps.links.findByUsers(candidates.map((c) => c.id));
-        decision = decideForumLink({ memberId, member: forumMember, memberLink: null, candidates, linkOfUser });
+        // Ambigüedad: otro miembro coincide con la cuenta por la otra clave. Si la base
+        // no responde, se toma como ambigua (no se vincula a ciegas).
+        const otherMemberMatches = new Set<number>();
+        await Promise.all(
+          candidates.map(async (c) => {
+            const other = await deps
+              .otherMemberMatches(c.username ?? "", c.email ?? "", memberId)
+              .catch(() => true);
+            if (other) otherMemberMatches.add(c.id);
+          }),
+        );
+        decision = decideForumLink({
+          memberId,
+          member: forumMember,
+          memberLink: null,
+          candidates,
+          linkOfUser,
+          otherMemberMatches,
+        });
         if (decision.kind === "link") {
           const created = await deps.links.create(
             { appUserId: decision.appUserId, forumMemberId: memberId, forumRegisteredAt: forumMember!.registeredAt },

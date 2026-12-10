@@ -82,15 +82,38 @@ describe("forumLink - política", () => {
       kind: "none",
       reason: "member-newer-than-account",
     });
+    // Ni con los dos: en el login un miembro posterior nunca se vincula.
     assert.deepEqual(decide([user(5, { username: "Ana", email: "ANA@x.com", createdAtMs: older })]), {
-      kind: "link",
-      appUserId: 5,
+      kind: "none",
+      reason: "member-newer-than-account",
     });
     // Si la primera no sirve, prueba la siguiente.
     assert.deepEqual(decide([user(5, { username: "ana" }), user(6, { email: "ana@x.com" })], [5]), {
       kind: "link",
       appUserId: 6,
     });
+  });
+
+  it("ambigua o miembro inactivo: no se vincula; vínculo con miembro inactivo: no entra", () => {
+    const m = member(1, { memberName: "ana", email: "ana@x.com" });
+    const base = { memberId: 1, memberLink: null, linkOfUser: new Map() };
+    assert.deepEqual(
+      decideForumLink({ ...base, member: m, candidates: [user(5, { username: "ana" })], otherMemberMatches: new Set([5]) }),
+      { kind: "none", reason: "ambiguous" },
+    );
+    assert.deepEqual(
+      decideForumLink({ ...base, member: { ...m, isActivated: 3 }, candidates: [user(5, { username: "ana" })] }),
+      { kind: "none", reason: "member-inactive" },
+    );
+    assert.deepEqual(
+      decideForumLink({ ...base, member: { ...m, isActivated: 1 }, candidates: [user(5, { username: "ana" })] }),
+      { kind: "link", appUserId: 5 },
+    );
+    const link = { appUserId: 5, forumMemberId: 1, forumRegisteredAt: m.registeredAt };
+    assert.deepEqual(
+      decideForumLink({ ...base, memberLink: link, member: { ...m, isActivated: 11 }, candidates: [] }),
+      { kind: "none", reason: "member-inactive" },
+    );
   });
 
   it("sin vínculo y sin datos del foro: no se vincula", () => {

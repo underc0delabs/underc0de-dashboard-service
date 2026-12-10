@@ -78,6 +78,10 @@ const main = async () => {
 
   const stats: Record<string, number> = {};
   const inc = (k: string) => (stats[k] = (stats[k] ?? 0) + 1);
+  // Primera pasada: elección por cuenta. Un miembro elegido por más de una cuenta no
+  // se vincula a ninguna (queda para --link).
+  const chosen: Array<{ userId: number; member: ForumMember }> = [];
+  const perMember = new Map<number, number>();
   for (const u of users) {
     inc("cuentas_sin_vinculo");
     const created = new Date(u.createdAt).getTime();
@@ -90,15 +94,22 @@ const main = async () => {
       inc(`sin_vincular_${choice.reason}`);
       continue;
     }
-    if (taken.has(choice.member.idMember)) {
+    chosen.push({ userId: Number(u.id), member: choice.member });
+    perMember.set(choice.member.idMember, (perMember.get(choice.member.idMember) ?? 0) + 1);
+  }
+  for (const { userId, member } of chosen) {
+    if ((perMember.get(member.idMember) ?? 0) > 1) {
+      inc("sin_vincular_miembro_de_varias_cuentas");
+      continue;
+    }
+    if (taken.has(member.idMember)) {
       inc("sin_vincular_miembro_ya_usado");
       continue;
     }
-    taken.add(choice.member.idMember);
     inc("vincular");
     if (apply) {
       const ok = await links.create(
-        { appUserId: Number(u.id), forumMemberId: choice.member.idMember, forumRegisteredAt: choice.member.registeredAt },
+        { appUserId: userId, forumMemberId: member.idMember, forumRegisteredAt: member.registeredAt },
         "backfill",
       );
       inc(ok ? "vinculadas" : "fallo_unico");

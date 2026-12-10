@@ -56,7 +56,9 @@ describe("perfil público (get-by-username a terceros)", () => {
     assert.equal(canSeePrivateProfile({ id: "8" }, fullUser), false);
     assert.equal(canSeePrivateProfile({ id: "7" }, fullUser), true);
     assert.equal(canSeePrivateProfile({ isDashboardUser: true }, fullUser), true);
-    assert.equal(canSeePrivateProfile({ forumMemberName: "NEO" }, fullUser), true);
+    // Nombre o email del foro ya no alcanzan (cualquiera registra un nombre libre).
+    assert.equal(canSeePrivateProfile({ forumMemberName: "NEO", isNewUser: true }, fullUser), false);
+    assert.equal(canSeePrivateProfile({ forumEmail: fullUser.email }, fullUser), false);
     assert.equal(canSeePrivateProfile({ forumEmail: " " }, { ...fullUser, email: " " }), false);
   });
 });
