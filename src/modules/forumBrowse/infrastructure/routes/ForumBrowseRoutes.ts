@@ -6,11 +6,12 @@ import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApi
 import { clientIp } from "../../../../middlewares/clientIp.js";
 import { IForumBrowseService } from "../../core/forumBrowseService.js";
 import { ForumBrowseControllers } from "../ForumBrowseControllers.js";
+import { ForumViewerResolver } from "../forumViewer.js";
 
 /**
- * Secciones, búsqueda y lectura del foro (solo lectura, solo contenido público).
- * Auth opcional: la respuesta es la misma con o sin usuario; el usuario solo cuenta
- * para el límite de pedidos.
+ * Secciones, búsqueda y lectura del foro (solo lectura). Contenido público para
+ * todos; un usuario de la app con PRO activo ve además las secciones del grupo PRO
+ * del foro (forumViewer.ts). Auth opcional: sin usuario válido, vista pública.
  *
  * Límites por minuto: por usuario (o por IP si no hay sesión) y un techo por IP más
  * alto, para no castigar a muchos usuarios detrás de la misma IP (CGNAT).
@@ -36,7 +37,10 @@ const limiters = (name: string, perUser: number, perIp: number) => [
 const getForumBrowseRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = dependencyManager.resolve("jwtValidator") as IJwtValidator;
   const service = dependencyManager.resolve("forumBrowseService") as IForumBrowseService;
-  const c = ForumBrowseControllers(service);
+  const userRepository = dependencyManager.resolve("userRepository") as {
+    getById: (id: string) => Promise<unknown>;
+  };
+  const c = ForumBrowseControllers(service, ForumViewerResolver(userRepository));
   const auth = optionalAuth(jwtValidator);
   const [listIp, listUser] = limiters("browse", 30, 120);
   const [searchIp, searchUser] = limiters("search", 10, 40);
