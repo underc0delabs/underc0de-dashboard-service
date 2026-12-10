@@ -95,3 +95,19 @@ describe("SaveUserAction - alta mínima", () => {
     assert.equal((saved[0].birthday as Date).getFullYear(), 1990);
   });
 });
+
+describe("SaveUserAction - identidad del foro", () => {
+  it("alta con token del foro: el username es el del foro, no el del body", async () => {
+    const { action, saved } = build();
+    await action.execute({ username: "victima", name: "Ana", lastname: "P" } as any, forumReq());
+    assert.equal(saved[0].username, "ana");
+  });
+
+  it("edición de la propia cuenta: no cambia el email", async () => {
+    const edits: any[] = [];
+    const repo: any = { edit: async (p: any) => edits.push(p), getById: async () => ({ id: 5 }) };
+    const action = SaveUserAction(repo, { hash: (v: string) => v, compare: () => true } as any);
+    await action.execute({ name: "Ana", email: "otra@x.com" } as any, { auth: { id: "5" } });
+    assert.equal("email" in edits[0], false);
+  });
+});

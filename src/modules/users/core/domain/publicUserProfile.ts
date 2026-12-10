@@ -1,24 +1,16 @@
 import { toPublicProfessionalProfile } from "./professionalProfile.js";
 
-const sameText = (a: unknown, b: unknown) =>
-  typeof a === "string" &&
-  typeof b === "string" &&
-  a.trim() !== "" &&
-  a.trim().toLowerCase() === b.trim().toLowerCase();
-
 /**
  * get-by-username era público y devolvía email, teléfono, DNI, pagos y el
  * token de push de cualquier usuario. Los datos privados solo van al dueño de
- * la cuenta (por su token de la app o del foro) o al panel.
+ * la cuenta (auth.id, que con el token del foro sale del vínculo por id_member)
+ * o al panel. Nunca por nombre o email del foro: el foro no verifica el email y
+ * cualquiera puede registrar un nombre libre.
  */
 export const canSeePrivateProfile = (auth: any, user: any): boolean => {
   if (!auth || !user) return false;
   if (auth.isDashboardUser) return true;
-  if (auth.id != null && String(auth.id) === String(user.id)) return true;
-  return (
-    sameText(auth.forumMemberName, user.username) ||
-    sameText(auth.forumEmail, user.email)
-  );
+  return auth.id != null && String(auth.id) === String(user.id);
 };
 
 /**

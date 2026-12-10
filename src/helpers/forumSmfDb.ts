@@ -234,6 +234,29 @@ export const findForumMemberById = async (
   return rows.length ? toForumMemberRow(rows[0]) : null;
 };
 
+/**
+ * ¿Hay un miembro del foro, distinto de `excludeId`, con ese member_name o ese email?
+ * (vínculo de cuentas: si lo hay, la cuenta de la app es ambigua). Lanza si la base no
+ * está configurada o no responde.
+ */
+export const otherForumMemberMatches = async (
+  username: string,
+  email: string,
+  excludeId: number,
+): Promise<boolean> => {
+  const { config, db } = requireForumDb();
+  const name = String(username ?? "").trim();
+  const mail = String(email ?? "").trim();
+  if (!name && !mail) return false;
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT id_member FROM ${table(config, "members")}
+      WHERE id_member <> ? AND ((? <> '' AND member_name = ?) OR (? <> '' AND email_address = ?))
+      LIMIT 1`,
+    [excludeId, name, name, mail, mail],
+  );
+  return rows.length > 0;
+};
+
 export type ForumEmailVerificationRow = {
   email: string;
   verified: boolean;

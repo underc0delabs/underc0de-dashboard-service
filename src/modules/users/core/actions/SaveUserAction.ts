@@ -38,7 +38,8 @@ export const SaveUserAction = (
               name: body.name,
               lastname: body.lastname,
               phone: body.phone,
-              email: body.email,
+              // El email no se cambia desde la app: viene del foro y ayudaba a
+              // identificar la cuenta (mismo criterio que EditUserAction).
               idNumber: body.idNumber,
               birthday:
                 body.birthday instanceof Date
@@ -78,8 +79,12 @@ export const SaveUserAction = (
           // Avatar del foro (lo trae el validador al leer userData con el token
           // del foro); nunca del body, para que nadie ponga una URL arbitraria.
           const forumAvatar = normalizeExternalAvatar(auth.forumAvatar);
+          // Alta con token del foro: el username es el del foro (si no, alguien podía
+          // crear una cuenta con el nombre de otro miembro y que se le vinculara).
+          const forumName =
+            !isDashboard && auth.isNewUser && typeof auth.memberName === "string" ? auth.memberName.trim() : "";
           const user: any = {
-            username: body.username,
+            username: forumName || body.username,
             name: String(body.name).trim(),
             lastname: String(body.lastname ?? "").trim(),
             phone: trimOrNull(body.phone) ?? "",
