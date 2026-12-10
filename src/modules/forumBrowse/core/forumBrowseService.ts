@@ -137,11 +137,19 @@ export interface TopicDetail {
   hasMore: boolean;
 }
 
+/**
+ * Quién mira. `pro` lo resuelve el servidor (usuario de la app con PRO activo); sin
+ * viewer, o sin grupo PRO configurado, se ve solo lo público.
+ */
+export interface ForumViewer {
+  pro: boolean;
+}
+
 export interface IForumBrowseService {
-  boards(): Promise<{ categories: CategoryNode[] }>;
-  search(query: Record<string, unknown>): Promise<TopicPage>;
-  topics(query: Record<string, unknown>): Promise<TopicPage>;
-  topic(id: unknown, query: Record<string, unknown>): Promise<TopicDetail>;
+  boards(viewer?: ForumViewer): Promise<{ categories: CategoryNode[] }>;
+  search(query: Record<string, unknown>, viewer?: ForumViewer): Promise<TopicPage>;
+  topics(query: Record<string, unknown>, viewer?: ForumViewer): Promise<TopicPage>;
+  topic(id: unknown, query: Record<string, unknown>, viewer?: ForumViewer): Promise<TopicDetail>;
   /** Temas recientes de TODAS las secciones públicas, con el formato de `?action=list`. */
   recentListItems(limit: number): Promise<Record<string, unknown>[]>;
 }
@@ -216,30 +224,38 @@ export const toListItem = (row: TopicRow, boardNameText: string): Record<string,
 
 export const ForumBrowseService = (
   gateway: ForumBrowseGateway,
-  opts: { now?: () => number; cacheMs?: number } = {},
+  opts: { now?: () => number; cacheMs?: number; proGroupId?: () => number | null } = {},
 ): IForumBrowseService => {
   const now = opts.now ?? Date.now;
   const cacheMs = opts.cacheMs ?? BOARDS_CACHE_MS;
+  const proGroupId = opts.proGroupId ?? (() => null);
   /** Ids de "populares" por alcance (una entrada por sección pedida + la general: acotado). */
   const popularCache = new Map<string, { at: number; ids: number[] }>();
-  let cache: { at: number; forum: VisibleForum } | null = null;
-  let inflight: Promise<VisibleForum> | null = null;
+  /** Dos vistas cacheadas: la pública y la PRO (misma estructura, distinto filtro). */
+  type Tier = "public" | "pro";
+  const cache = new Map<Tier, { at: number; forum: VisibleForum }>();
+  const inflight = new Map<Tier, Promise<VisibleForum>>();
 
-  const visibleForum = async (): Promise<VisibleForum> => {
-    if (cache && now() - cache.at < cacheMs) return cache.forum;
-    if (!inflight) {
-      inflight = gateway
+  const visibleForum = async (viewer?: ForumViewer): Promise<VisibleForum> => {
+    const group = viewer?.pro === true ? proGroupId() : null;
+    const tier: Tier = group ? "pro" : "public";
+    const hit = cache.get(tier);
+    if (hit && now() - hit.at < cacheMs) return hit.forum;
+    let pending = inflight.get(tier);
+    if (!pending) {
+      pending = gateway
         .fetchStructure()
         .then((structure) => {
-          const forum = buildVisibleForum(structure);
-          cache = { at: now(), forum };
+          const forum = buildVisibleForum(structure, group);
+          cache.set(tier, { at: now(), forum });
           return forum;
         })
         .finally(() => {
-          inflight = null;
+          inflight.delete(tier);
         });
+      inflight.set(tier, pending);
     }
-    return inflight;
+    return pending;
   };
 
   /** Secciones a consultar: todas las públicas, o la pedida + subsecciones (404 si no es pública). */
@@ -275,8 +291,8 @@ export const ForumBrowseService = (
     if (hit && now() - hit.at < POPULAR_CACHE_MS) return hit.ids;
     const since = Math.floor(now() / 1000) - POPULAR_WINDOW_DAYS * 86_400;
     const ids = await gateway.popularTopicIds(boardIds, since, POPULAR_MAX_PAGE * PAGE_SIZE + 1);
-    // Tope de entradas: como mucho una por sección pública + la general.
-    if (popularCache.size > forum.visibleIds.size + 1) popularCache.clear();
+    // Tope de entradas: como mucho una por sección visible + la general, por vista.
+    if (popularCache.size > 2 * (forum.visibleIds.size + 1)) popularCache.clear();
     popularCache.set(key, { at: now(), ids });
     return ids;
   };
@@ -286,16 +302,16 @@ export const ForumBrowseService = (
     row.approved && !row.isMovedNotice && forum.visibleIds.has(row.boardId) && allowed.has(row.boardId);
 
   return {
-    async boards() {
-      const forum = await visibleForum();
+    async boards(viewer) {
+      const forum = await visibleForum(viewer);
       return forum.tree;
     },
 
-    async search(query) {
+    async search(query, viewer) {
       const q = parseSearchQuery(query.q);
       const boardId = parseBoardId(query.board);
       const page = parsePage(query.page, SEARCH_MAX_PAGE);
-      const forum = await visibleForum();
+      const forum = await visibleForum(viewer);
       const boardIds = scope(forum, boardId);
       const allowed = new Set(boardIds);
 
@@ -342,11 +358,11 @@ export const ForumBrowseService = (
       return { items, page, hasMore };
     },
 
-    async topics(query) {
+    async topics(query, viewer) {
       const boardId = parseBoardId(query.board);
       const sort = parseSort(query.sort);
       const page = parsePage(query.page, LIST_MAX_PAGE);
-      const forum = await visibleForum();
+      const forum = await visibleForum(viewer);
       const boardIds = scope(forum, boardId);
       if (boardIds.length === 0) return { items: [], page, hasMore: false };
       const allowed = new Set(boardIds);
@@ -384,12 +400,12 @@ export const ForumBrowseService = (
       return { items, page, hasMore };
     },
 
-    async topic(id, query) {
+    async topic(id, query, viewer) {
       const topicId = parseTopicId(id);
       const page = parsePage(query.page, TOPIC_MAX_PAGE);
-      const forum = await visibleForum();
+      const forum = await visibleForum(viewer);
       const row = await gateway.fetchTopic(topicId);
-      // Mismo 404 para inexistente, no aprobado, movido o de una sección privada.
+      // Mismo 404 para inexistente, no aprobado, movido o de una sección que no ve.
       if (!row || row.topicId !== topicId || !isShowable(forum, row, forum.visibleIds)) {
         throw notFound("El tema no existe");
       }

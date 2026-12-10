@@ -116,25 +116,30 @@ const toTopicRow = (r: RowDataPacket): TopicRow => ({
   bestMsgId: num(r.best_msg),
 });
 
-export const ForumBrowseSmfGateway = (): ForumBrowseGateway => ({
+export const ForumBrowseSmfGateway = (
+  opts: { proGroupId?: () => number | null } = {},
+): ForumBrowseGateway => ({
   async fetchStructure() {
     const { table } = access();
+    const proGroup = opts.proGroupId?.() ?? null;
     const [categories, boards, recycle, perms] = await Promise.all([
       run(`SELECT id_cat, name, cat_order FROM ${table("categories")}`),
       // SELECT *: deny_member_groups solo existe en SMF 2.1; si falta, se toma vacío.
       run(`SELECT * FROM ${table("boards")}`),
       // La papelera se excluye aunque recycle_enable esté apagado.
       run(`SELECT value FROM ${table("settings")} WHERE variable = 'recycle_board' LIMIT 1`),
-      // Pistas de publicación para miembros comunes (grupo 0).
+      // Pistas de publicación para miembros comunes (grupo 0) y, si hay, el grupo PRO.
       run(
-        `SELECT id_profile, permission, add_deny FROM ${table("board_permissions")}
-          WHERE id_group = 0 AND permission IN ('post_new', 'post_reply_any')`,
+        `SELECT id_profile, id_group, permission, add_deny FROM ${table("board_permissions")}
+          WHERE id_group IN (0, ?) AND permission IN ('post_new', 'post_reply_any')`,
+        [proGroup ?? 0],
       ),
     ]);
     return {
       recycleBoardId: num(recycle[0]?.value),
       postPermissions: perms.map((r) => ({
         profileId: num(r.id_profile),
+        groupId: num(r.id_group),
         permission: str(r.permission),
         addDeny: num(r.add_deny),
       })),

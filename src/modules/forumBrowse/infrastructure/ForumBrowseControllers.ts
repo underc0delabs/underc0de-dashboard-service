@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
-import { IForumBrowseService } from "../core/forumBrowseService.js";
+import { ForumViewer, IForumBrowseService } from "../core/forumBrowseService.js";
 
 /**
  * Errores propios (validación, 404, foro no configurado) salen con su código; cualquier
@@ -19,31 +19,34 @@ const fail = (res: Response, error: unknown) => {
 
 const query = (req: Request) => (req.query ?? {}) as Record<string, unknown>;
 
-export const ForumBrowseControllers = (service: IForumBrowseService) => ({
-  boards(_req: Request, res: Response) {
-    service
-      .boards()
+export const ForumBrowseControllers = (
+  service: IForumBrowseService,
+  viewerOf: (req: Request) => Promise<ForumViewer> = async () => ({ pro: false }),
+) => ({
+  boards(req: Request, res: Response) {
+    viewerOf(req)
+      .then((viewer) => service.boards(viewer))
       .then((result) => SuccessResponse(res, 200, "Secciones del foro", result))
       .catch((e) => fail(res, e));
   },
 
   search(req: Request, res: Response) {
-    service
-      .search(query(req))
+    viewerOf(req)
+      .then((viewer) => service.search(query(req), viewer))
       .then((result) => SuccessResponse(res, 200, "Resultados de la búsqueda", result))
       .catch((e) => fail(res, e));
   },
 
   topics(req: Request, res: Response) {
-    service
-      .topics(query(req))
+    viewerOf(req)
+      .then((viewer) => service.topics(query(req), viewer))
       .then((result) => SuccessResponse(res, 200, "Temas del foro", result))
       .catch((e) => fail(res, e));
   },
 
   topic(req: Request, res: Response) {
-    service
-      .topic(req.params.topicId, query(req))
+    viewerOf(req)
+      .then((viewer) => service.topic(req.params.topicId, query(req), viewer))
       .then((result) => SuccessResponse(res, 200, "Tema del foro", result))
       .catch((e) => fail(res, e));
   },
