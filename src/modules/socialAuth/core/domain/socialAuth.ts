@@ -48,21 +48,62 @@ export class SocialAuthError extends CodedError {
 /**
  * Sin cuenta del foro. La app la crea con api-foro?action=register desde el
  * teléfono (el foro limita los registros por IP: desde el servidor serían 3 por
- * hora para todos) y vuelve a llamar con el mismo ID token. La contraseña sale
- * de acá porque la app no tiene un generador aleatorio seguro; no se guarda en
- * ningún lado y el usuario puede cambiarla con "Olvidé mi contraseña" del foro.
+ * hora para todos) y vuelve a llamar con el mismo ID token.
+ *
+ * `registrationProof` es una prueba firmada (vence en minutos) de que el email
+ * ya lo verificó Google/Apple: api-foro la exige para marcar el email de la
+ * cuenta nueva como verificado. Sin ella, la cuenta queda "sin verificar" y no
+ * se puede entrar con Google/Apple por email (ver isForumEmailVerified).
+ *
+ * La contraseña sale de acá porque la app no tiene un generador aleatorio
+ * seguro; no se guarda en ningún lado y el usuario puede cambiarla con
+ * "Olvidé mi contraseña" del foro.
  */
-export const signupRequired = (hint: SocialProfileHint) =>
+export const signupRequired = (hint: SocialProfileHint, registrationProof: string) =>
   new SocialAuthError(
     ERROR_CODES.SSO_NO_FORUM_ACCOUNT,
     "No hay una cuenta de la comunidad con ese email. Creala para seguir.",
     404,
-    { ...hint, forumPassword: randomBytes(16).toString("hex") },
+    { ...hint, forumPassword: randomBytes(16).toString("hex"), registrationProof },
   );
+
+/**
+ * ¿Se puede entrar a esta cuenta del foro solo porque Google/Apple prueban su
+ * email? Solo si el email del foro lo probamos nosotros:
+ *   - Alta por api-foro con la prueba del login social (registro verificado y
+ *     con el mismo email que tiene hoy el miembro; si lo cambió, ya no cuenta).
+ *   - Cualquier otra cuenta (alta web, cuentas viejas, altas por API sin
+ *     prueba) NO: el foro registra sin activación por email
+ *     (registration_method = 0), así que su email nunca se probó. Se vincula
+ *     una vez entrando con contraseña.
+ *
+ * `trustSince` (segundos, opcional; SSO_FORUM_EMAIL_VERIFIED_SINCE): si algún
+ * día el foro activa la activación por email, las altas sin registro de
+ * api-foro hechas desde esa fecha se toman como probadas. Sin configurar: nunca.
+ */
+export const isForumEmailVerified = (
+  memberEmail: string,
+  record: { email: string; verified: boolean } | null,
+  options: { registeredAt?: number; trustSince?: number | null } = {},
+): boolean => {
+  if (!record) {
+    const since = Number(options.trustSince ?? 0);
+    const registeredAt = Number(options.registeredAt ?? 0);
+    return since > 0 && registeredAt > 0 && registeredAt >= since;
+  }
+  return (
+    record.verified &&
+    record.email.trim().toLowerCase() === String(memberEmail ?? "").trim().toLowerCase()
+  );
+};
 
 const cleanName = (value: unknown, max = 25): string | null => {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim().replace(/\s+/g, " ");
+  // Sin caracteres de control ni de marcado: vienen del token o (Apple) de la app.
+  const trimmed = value
+    .replace(/[\u0000-\u001f\u007f<>"'`\\]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
   return trimmed ? trimmed.slice(0, max) : null;
 };
 

@@ -1,10 +1,12 @@
 import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import { normalizeExternalAvatar } from "../../../../helpers/externalAvatar.js";
-import type { ForumMemberRow } from "../../../../helpers/forumSmfDb.js";
+import { ForumEmailAmbiguousError, type ForumMemberRow } from "../../../../helpers/forumSmfDb.js";
 import type { IUserRepository } from "../../../users/core/repository/IMongoUserRepository.js";
 import type { ISaveUserAction } from "../../../users/core/actions/SaveUserAction.js";
 import { profileCompletenessSummary } from "../../../users/core/domain/profileCompleteness.js";
+import type { ISocialIdentityRepository, SocialIdentityLink } from "../domain/socialIdentity.js";
 import {
+  isForumEmailVerified,
   ISocialTokenVerifier,
   normalizeNamePart,
   SocialAuthError,
@@ -21,6 +23,12 @@ export type SocialLoginInput = {
   /** Apple solo manda el nombre la primera vez y del lado del cliente. */
   givenName?: string | null;
   familyName?: string | null;
+  /**
+   * Sesión del foro de un login con contraseña recién hecho (Authorization).
+   * Sirve para vincular la cuenta de Google/Apple a esa cuenta del foro cuando
+   * no se puede por email (email del foro sin verificar, otro email, relay de Apple).
+   */
+  forumSession?: string | null;
 };
 
 export type SocialLoginResult = {
@@ -31,6 +39,8 @@ export type SocialLoginResult = {
   email: string;
   memberName: string;
   idMember: number;
+  /** "email" | "password" | "signup" si se vinculó en este pedido; null si ya estaba vinculada. */
+  linkedVia: SocialIdentityLink["linkedVia"] | null;
   appUser: { id: number | string; username: string; profileComplete: boolean } | null;
   appUserCreated: boolean;
   profileHint: { name: string | null; lastname: string | null; avatar: string | null };
@@ -40,14 +50,25 @@ export interface ISocialLoginDeps {
   verifiers: Partial<Record<SocialProvider, ISocialTokenVerifier>>;
   isEnabled: (provider: SocialProvider) => boolean;
   forumMembers: {
+    /** Lanza ForumEmailAmbiguousError si hay más de un miembro con ese email. */
     findByEmail: (email: string) => Promise<ForumMemberRow | null>;
+    findById: (idMember: number) => Promise<ForumMemberRow | null>;
+    /** Estado del email según api-foro; lanza si no se puede leer. */
+    emailVerification: (idMember: number) => Promise<{ email: string; verified: boolean } | null>;
     isBanned: (member: ForumMemberRow) => Promise<boolean>;
   };
+  identities: ISocialIdentityRepository;
+  /** Valida la sesión del foro para vincular (reciente y con el formato de api-foro). */
+  verifyForumSession: (token: string) => { idMember: number } | null;
   issueForumToken: (member: ForumMemberRow) => Promise<string>;
-  userRepository: Pick<
-    IUserRepository,
-    "getOneByEmailIgnoreCase" | "getOneByUsernameIgnoreCase" | "edit"
-  >;
+  issueRegistrationProof: (input: { email: string; provider: SocialProvider }) => string;
+  /**
+   * Segundos (opcional): las altas del foro sin registro de api-foro hechas
+   * desde esta fecha cuentan como email probado. Solo si el foro activa la
+   * activación por email (registration_method = 1). Sin valor: ninguna.
+   */
+  trustForumEmailsSince?: number | null;
+  userRepository: Pick<IUserRepository, "getOneByEmailIgnoreCase" | "edit">;
   saveUser: ISaveUserAction;
 }
 
@@ -55,20 +76,54 @@ export interface ISocialLoginAction {
   execute: (input: SocialLoginInput) => Promise<SocialLoginResult>;
 }
 
+const forumUnavailable = (error: unknown) => {
+  console.error("[SocialLogin] No se pudo consultar el foro:", (error as Error)?.message ?? error);
+  return new SocialAuthError(
+    ERROR_CODES.SSO_FORUM_UNAVAILABLE,
+    "No pudimos verificar tu cuenta del foro. Probá en un rato.",
+    503,
+  );
+};
+
+const emailUnverified = () =>
+  new SocialAuthError(
+    ERROR_CODES.SSO_FORUM_EMAIL_UNVERIFIED,
+    "Ya hay una cuenta del foro con tu email, pero todavía no podemos asociarla. Entrá una vez con tu usuario y contraseña del foro para vincularla.",
+    409,
+  );
+
+const blocked = () =>
+  new SocialAuthError(
+    ERROR_CODES.SSO_FORUM_ACCOUNT_BLOCKED,
+    "Tu cuenta del foro no está habilitada para ingresar.",
+    403,
+  );
+
 /**
  * Login con Google / Apple.
  *
- * Toda cuenta nace en el foro, así que el proveedor solo prueba la identidad
- * (email verificado) y se entra a la cuenta del foro con ese email:
- *   1. Se verifica el ID token (firma, emisor, audiencia, vencimiento).
- *   2. Se busca el miembro del foro por email (base SMF).
- *      - No existe: 404 UC-SSO-004 con datos para crearla; la app la crea con
- *        api-foro?action=register desde el teléfono y vuelve a llamar acá.
- *      - Baneado o sin activar: 403 UC-SSO-005 (misma regla que el login del foro).
- *   3. Se emite un token del foro (mismo formato y secreto que api-foro): la app
- *      queda con la misma sesión que si hubiera entrado con contraseña.
- *   4. Si no hay cuenta de la app y tenemos nombre y apellido, se crea al toque
- *      (alta mínima) con el avatar del foro o del proveedor.
+ * Toda cuenta nace en el foro; el proveedor prueba la identidad y se entra a
+ * la cuenta del foro vinculada:
+ *   1. Se verifica el ID token (firma, emisor, audiencia, vencimiento, nonce).
+ *   2. Vínculo ya hecho (provider + sub, en "SocialIdentities"): se entra a ese miembro.
+ *   3. Si no, y la app manda una sesión del foro recién hecha (login con
+ *      contraseña): se vincula a ese miembro. Tener la contraseña y la cuenta
+ *      de Google/Apple a la vez prueba que es la misma persona.
+ *   4. Si no, por email: solo con email verificado por el proveedor, que
+ *      coincida con el de un único miembro y que ese email del foro esté probado
+ *      por nosotros (alta con la prueba del login social; ver
+ *      isForumEmailVerified). Las altas web y las cuentas viejas no lo están
+ *      (el foro no pide activación por email): 409 UC-SSO-007 y se vinculan
+ *      una vez con contraseña (paso 3), después entran por el paso 2. Así nadie entra a una cuenta del foro registrada con un
+ *      email ajeno, ni la víctima cae en una cuenta preparada por otro.
+ *      - No existe: 404 UC-SSO-004 con datos para crearla y la prueba firmada
+ *        del email; la app la crea con api-foro?action=register y vuelve a llamar.
+ *   5. Baneado o sin activar: 403 UC-SSO-005 (en todos los caminos).
+ *   6. Se emite un token del foro (mismo formato y secreto que api-foro).
+ *   7. Si no hay cuenta de la app y tenemos nombre y apellido, se crea al toque.
+ *
+ * Nunca se usa un email o nombre que mande la app en lugar del token: la app
+ * solo aporta el nombre de Apple (Apple no lo pone en el token).
  */
 export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction => ({
   async execute(input) {
@@ -81,53 +136,132 @@ export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction =>
       );
     }
     const idToken = typeof input.idToken === "string" ? input.idToken.trim() : "";
-    if (!idToken) {
+    if (!idToken || idToken.length > 8192) {
       throw new SocialAuthError(ERROR_CODES.SSO_INVALID_TOKEN, "Falta el token del proveedor.", 400);
     }
 
     const identity = await deps.verifiers[provider]!.verify(idToken, { nonce: input.nonce });
     const email = identity.email?.trim().toLowerCase() ?? "";
-    if (!email || !identity.emailVerified) {
-      throw new SocialAuthError(
-        ERROR_CODES.SSO_EMAIL_NOT_VERIFIED,
-        "Tu cuenta no tiene un email verificado. Entrá con tu usuario del foro.",
-        403,
-      );
-    }
+    const emailVerified = Boolean(email) && identity.emailVerified;
 
-    const name = normalizeNamePart(identity.givenName) ?? normalizeNamePart(input.givenName);
-    const lastname = normalizeNamePart(identity.familyName) ?? normalizeNamePart(input.familyName);
+    // Google trae el nombre en el token; el de la app solo cuenta para Apple.
+    const clientNames = provider === "apple";
+    const name =
+      normalizeNamePart(identity.givenName) ?? (clientNames ? normalizeNamePart(input.givenName) : null);
+    const lastname =
+      normalizeNamePart(identity.familyName) ?? (clientNames ? normalizeNamePart(input.familyName) : null);
     const providerAvatar = normalizeExternalAvatar(identity.picture);
 
-    let member: ForumMemberRow | null;
+    let member: ForumMemberRow | null = null;
+    let linkedVia: SocialIdentityLink["linkedVia"] | null = null;
+
+    // 2. Vínculo existente.
+    let existing: Awaited<ReturnType<ISocialIdentityRepository["findBySubject"]>> = null;
     try {
-      member = await deps.forumMembers.findByEmail(email);
+      existing = await deps.identities.findBySubject(provider, identity.subject);
+      if (existing) {
+        member = await deps.forumMembers.findById(existing.forumMemberId);
+        // El miembro ya no existe (borrado) o el id es de otro (reusado): no se reasigna solo.
+        if (!member || Number(member.registeredAt ?? 0) !== Number(existing.forumRegisteredAt)) {
+          console.warn("[SocialLogin] Vínculo a un miembro que ya no es el mismo:", existing.forumMemberId);
+          throw blocked();
+        }
+      }
     } catch (error) {
-      console.error("[SocialLogin] No se pudo consultar el foro:", (error as Error)?.message ?? error);
+      if (error instanceof SocialAuthError) throw error;
+      throw forumUnavailable(error);
+    }
+
+    // 3. Vincular con la sesión de un login con contraseña recién hecho.
+    if (!member && input.forumSession) {
+      const session = deps.verifyForumSession(input.forumSession);
+      if (!session) {
+        throw new SocialAuthError(
+          ERROR_CODES.SSO_LINK_SESSION_INVALID,
+          "Para vincular, volvé a entrar con tu usuario y contraseña del foro.",
+          401,
+        );
+      }
+      try {
+        member = await deps.forumMembers.findById(session.idMember);
+      } catch (error) {
+        throw forumUnavailable(error);
+      }
+      if (!member) throw blocked();
+      linkedVia = "password";
+    }
+
+    // 4. Por email.
+    if (!member) {
+      if (!emailVerified) {
+        throw new SocialAuthError(
+          ERROR_CODES.SSO_EMAIL_NOT_VERIFIED,
+          "Tu cuenta no tiene un email verificado. Entrá con tu usuario del foro.",
+          403,
+        );
+      }
+      let verification: { email: string; verified: boolean } | null = null;
+      try {
+        member = await deps.forumMembers.findByEmail(email);
+        if (member) verification = await deps.forumMembers.emailVerification(member.idMember);
+      } catch (error) {
+        if (error instanceof ForumEmailAmbiguousError) throw emailUnverified();
+        throw forumUnavailable(error);
+      }
+      if (!member) {
+        throw signupRequired(
+          {
+            email,
+            suggestedUsername: suggestForumUsername(email, name),
+            name,
+            lastname,
+            avatar: providerAvatar,
+          },
+          deps.issueRegistrationProof({ email, provider }),
+        );
+      }
+      if (
+        !isForumEmailVerified(member.email, verification, {
+          registeredAt: member.registeredAt,
+          trustSince: deps.trustForumEmailsSince ?? null,
+        })
+      ) {
+        throw emailUnverified();
+      }
+      // Creada desde el login social (prueba de api-foro) u, opcionalmente,
+      // alta del foro con activación por email (trustForumEmailsSince).
+      linkedVia = verification ? "signup" : "email";
+    }
+
+    // 5. is_activated 1 = activa. Sin activar (0, 2), pendientes (3, 4) o
+    // baneadas (>= 10) no entran, igual que en el login del foro.
+    let banned: boolean;
+    try {
+      banned = member.isActivated !== 1 || (await deps.forumMembers.isBanned(member));
+    } catch (error) {
+      throw forumUnavailable(error);
+    }
+    if (banned) throw blocked();
+
+    try {
+      if (linkedVia) {
+        await deps.identities.link({
+          provider,
+          subject: identity.subject,
+          forumMemberId: member.idMember,
+          forumRegisteredAt: Number(member.registeredAt ?? 0),
+          email: email || null,
+          linkedVia,
+        });
+      } else {
+        await deps.identities.touch(provider, identity.subject);
+      }
+    } catch (error) {
+      console.error("[SocialLogin] No se pudo guardar el vínculo:", (error as Error)?.message ?? error);
       throw new SocialAuthError(
         ERROR_CODES.SSO_FORUM_UNAVAILABLE,
-        "No pudimos verificar tu cuenta del foro. Probá en un rato.",
+        "No pudimos completar el ingreso. Probá en un rato.",
         503,
-      );
-    }
-
-    if (!member) {
-      throw signupRequired({
-        email,
-        suggestedUsername: suggestForumUsername(email, name),
-        name,
-        lastname,
-        avatar: providerAvatar,
-      });
-    }
-
-    // is_activated 1 = activa. Las sin activar (0), pendientes (3) o baneadas
-    // (>= 10) no entran por acá: sin activar el email del foro no está probado.
-    if (member.isActivated !== 1 || (await deps.forumMembers.isBanned(member))) {
-      throw new SocialAuthError(
-        ERROR_CODES.SSO_FORUM_ACCOUNT_BLOCKED,
-        "Tu cuenta del foro no está habilitada para ingresar.",
-        403,
       );
     }
 
@@ -135,27 +269,27 @@ export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction =>
     const forumAvatar = normalizeExternalAvatar(member.avatar);
     const avatar = forumAvatar ?? providerAvatar;
 
-    let appUser: any =
-      (await deps.userRepository.getOneByEmailIgnoreCase(member.email || email)) ??
-      (member.memberName
-        ? await deps.userRepository.getOneByUsernameIgnoreCase(member.memberName)
-        : null);
+    // Misma cuenta de la app que resuelve el validador con este token (por el
+    // email del foro que va adentro), no la del email del proveedor.
+    let appUser: any = member.email
+      ? await deps.userRepository.getOneByEmailIgnoreCase(member.email)
+      : null;
     let appUserCreated = false;
 
-    if (!appUser && name && lastname) {
+    if (!appUser && member.email && name && lastname) {
       try {
         appUser = await deps.saveUser.execute(
           {
             username: member.memberName,
             name,
             lastname,
-            email: member.email || email,
+            email: member.email,
             idNumber: String(member.idMember),
           } as any,
           {
             auth: {
               isNewUser: true,
-              email: member.email || email,
+              email: member.email,
               memberName: member.memberName,
               forumAvatar: avatar,
             },
@@ -181,9 +315,10 @@ export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction =>
       token,
       jwt: token,
       provider,
-      email,
+      email: member.email,
       memberName: member.memberName,
       idMember: member.idMember,
+      linkedVia,
       appUser: appUser
         ? {
             id: appUser.id,

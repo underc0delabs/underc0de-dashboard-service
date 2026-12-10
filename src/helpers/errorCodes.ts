@@ -34,6 +34,9 @@ export const ERROR_CODES = {
   SSO_NO_FORUM_ACCOUNT: "UC-SSO-004", // no hay cuenta del foro con ese email: crearla
   SSO_FORUM_ACCOUNT_BLOCKED: "UC-SSO-005", // la cuenta del foro está baneada o sin activar
   SSO_FORUM_UNAVAILABLE: "UC-SSO-006", // no se pudo consultar la base del foro
+  SSO_FORUM_EMAIL_UNVERIFIED: "UC-SSO-007", // la cuenta del foro con ese email no tiene el email probado: vincular con contraseña
+  SSO_PROVIDER_UNAVAILABLE: "UC-SSO-008", // no se pudieron leer las claves públicas de Google/Apple
+  SSO_LINK_SESSION_INVALID: "UC-SSO-009", // la sesión del foro para vincular no es válida o no es reciente
   // Notificaciones
   NTF_NOT_FOUND: "UC-NTF-001", // la notificación no existe o no es del usuario
   NTF_INVALID_PAYLOAD: "UC-NTF-002", // título/cuerpo/tipo/targetId inválidos
