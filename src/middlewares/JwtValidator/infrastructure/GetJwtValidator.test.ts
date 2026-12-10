@@ -29,8 +29,10 @@ const MEMBERS: Record<number, any> = {
   11: { idMember: 11, memberName: "victima", email: "victima@x.com", registeredAt: T0 - 30 * DAY },
   21: { idMember: 21, memberName: "Atacante", email: "atacante@x.com", registeredAt: T0 - 30 * DAY },
   31: { idMember: 31, memberName: "carbunco", email: "foro@distinto.com", registeredAt: T0 - 30 * DAY },
-  // Registró en el foro el nombre y el email de la cuenta 40 después de que existiera.
-  41: { idMember: 41, memberName: "sinforo", email: "sinforo@x.com", registeredAt: T0 + 10 * DAY },
+  // Registraron en el foro, después de que existiera la cuenta 40 (alta desde el panel),
+  // solo su nombre (41) o solo su email (42).
+  41: { idMember: 41, memberName: "sinforo", email: "otro41@x.com", registeredAt: T0 + 10 * DAY },
+  42: { idMember: 42, memberName: "otro42", email: "sinforo@x.com", registeredAt: T0 + 10 * DAY },
   // Registró en el foro un email que coincide con la víctima (el foro no lo verifica).
   50: { idMember: 50, memberName: "otro", email: "VICTIMA@x.com", registeredAt: T0 - 60 * DAY },
 };
@@ -137,12 +139,14 @@ test("cuenta del foro con otro email pero mismo usuario (miembro anterior a la c
   assert.equal(again.auth.id, "30");
 });
 
-test("miembro del foro registrado DESPUÉS de la cuenta con su mismo nombre y email: no entra", async () => {
-  for (const headers of [{}, appKey("40")]) {
-    const r = await run({ authorization: `Bearer ${forumToken("sinforo@x.com", "sinforo")}`, ...headers });
-    assert.equal(r.status, 401);
+test("miembro del foro registrado DESPUÉS de la cuenta con solo su nombre o solo su email: no entra", async () => {
+  for (const [email, name] of [["otro41@x.com", "sinforo"], ["sinforo@x.com", "otro42"]]) {
+    for (const headers of [{}, appKey("40")]) {
+      const r = await run({ authorization: `Bearer ${forumToken(email, name)}`, ...headers });
+      assert.equal(r.status, 401, `${name} ${JSON.stringify(headers)}`);
+    }
   }
-  assert.equal(LINKS.has(41), false);
+  assert.equal(LINKS.has(41) || LINKS.has(42), false);
 });
 
 test("otro miembro con el email de una cuenta ya vinculada: no entra a esa cuenta", async () => {

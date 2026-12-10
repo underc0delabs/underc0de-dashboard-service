@@ -10,9 +10,14 @@
  * Ahora:
  * - Una cuenta vinculada solo la abre SU miembro del foro (id_member + date_registered,
  *   que detecta un id reusado después de borrar al miembro).
- * - Una cuenta sin vínculo se vincula la primera vez solo si el miembro del foro coincide
- *   (username o email) y se registró ANTES que la cuenta de la app (con un margen).
- *   Un miembro registrado después no puede quedarse con una cuenta que ya existía.
+ * - Una cuenta sin vínculo se vincula la primera vez con un miembro del foro que:
+ *   - se registró ANTES que la cuenta de la app (con margen) y coincide en username o
+ *     email; o
+ *   - se registró después (cuentas dadas de alta desde el panel, que la persona recién
+ *     crea en el foro) y coincide en username Y email.
+ *   Así un miembro nuevo con solo el nombre o solo el email de otra cuenta no entra.
+ *   Riesgo que queda: alguien que conozca username y email de una cuenta del panel
+ *   todavía no usada. Se cierra del todo verificando el email del foro.
  *
  * Lógica pura (sin I/O) para poder testearla.
  */
@@ -72,6 +77,10 @@ export const validMemberId = (value: unknown): number | null => {
 export const memberMatchesUser = (member: ForumMember, user: AppUserCandidate): boolean =>
   sameText(member.memberName, user.username) || sameText(member.email, user.email);
 
+/** Coincide en username Y email (exigido si el miembro es posterior a la cuenta). */
+export const memberMatchesUserFully = (member: ForumMember, user: AppUserCandidate): boolean =>
+  sameText(member.memberName, user.username) && sameText(member.email, user.email);
+
 /** El miembro ya existía cuando se creó la cuenta de la app (con margen). */
 export const memberPredatesUser = (member: ForumMember, user: AppUserCandidate): boolean => {
   const reg = Number(member.registeredAt);
@@ -129,7 +138,7 @@ export const decideForumLink = (input: {
       reason = "candidate-linked-elsewhere";
       continue;
     }
-    if (!memberPredatesUser(member, user)) {
+    if (!memberPredatesUser(member, user) && !memberMatchesUserFully(member, user)) {
       reason = "member-newer-than-account";
       continue;
     }
@@ -139,9 +148,10 @@ export const decideForumLink = (input: {
 };
 
 /**
- * Vinculación inicial (backfill) de una cuenta: los miembros que coinciden por
- * username o email y que ya existían al crear la cuenta. Solo se vincula si hay
- * exactamente uno; si no, queda sin vínculo y se decide en el próximo login.
+ * Vinculación inicial (backfill) de una cuenta, con la misma regla que el login: un
+ * miembro anterior a la cuenta que coincide en username o email, o uno posterior que
+ * coincide en los dos. Solo se vincula si hay exactamente uno; si no, queda sin
+ * vínculo y se decide en el próximo login.
  */
 export const backfillChoice = (
   user: AppUserCandidate,
@@ -151,7 +161,7 @@ export const backfillChoice = (
   const options = [byName, byEmail].filter((m): m is ForumMember => m !== null);
   const distinct = [...new Map(options.map((m) => [m.idMember, m])).values()];
   if (distinct.length === 0) return { member: null, reason: "none" };
-  const older = distinct.filter((m) => memberPredatesUser(m, user));
-  if (older.length === 1) return { member: older[0] };
-  return { member: null, reason: older.length === 0 ? "member-newer" : "ambiguous" };
+  const ok = distinct.filter((m) => memberPredatesUser(m, user) || memberMatchesUserFully(m, user));
+  if (ok.length === 1) return { member: ok[0] };
+  return { member: null, reason: ok.length === 0 ? "member-newer" : "ambiguous" };
 };

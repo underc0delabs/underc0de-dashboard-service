@@ -72,9 +72,19 @@ describe("forumLink - política", () => {
     assert.deepEqual(decide([user(5)]), { kind: "none", reason: "no-candidate" });
     assert.deepEqual(decide([user(5, { username: "ana", status: false })]), { kind: "none", reason: "no-candidate" });
     assert.deepEqual(decide([user(5, { username: "ana" })], [5]), { kind: "none", reason: "candidate-linked-elsewhere" });
-    assert.deepEqual(decide([user(5, { username: "ana", createdAtMs: (T0 - 10 * 86_400) * 1000 })]), {
+    // Miembro posterior a la cuenta: con solo el nombre o solo el email, no; con los dos, sí.
+    const older = (T0 - 10 * 86_400) * 1000;
+    assert.deepEqual(decide([user(5, { username: "ana", createdAtMs: older })]), {
       kind: "none",
       reason: "member-newer-than-account",
+    });
+    assert.deepEqual(decide([user(5, { email: "ana@x.com", createdAtMs: older })]), {
+      kind: "none",
+      reason: "member-newer-than-account",
+    });
+    assert.deepEqual(decide([user(5, { username: "Ana", email: "ANA@x.com", createdAtMs: older })]), {
+      kind: "link",
+      appUserId: 5,
     });
     // Si la primera no sirve, prueba la siguiente.
     assert.deepEqual(decide([user(5, { username: "ana" }), user(6, { email: "ana@x.com" })], [5]), {
@@ -107,6 +117,9 @@ describe("forumLink - política", () => {
     assert.deepEqual(backfillChoice(u, old, fresh), { member: old });
     assert.deepEqual(backfillChoice(u, old, old2), { member: null, reason: "ambiguous" });
     assert.deepEqual(backfillChoice(u, fresh, null), { member: null, reason: "member-newer" });
+    // Posterior pero con username y email de la cuenta (alta desde el panel): sí.
+    const freshFull = member(13, { memberName: "user1", email: "user1@x.com", registeredAt: T0 + 86_400 });
+    assert.deepEqual(backfillChoice(u, freshFull, freshFull), { member: freshFull });
     assert.deepEqual(backfillChoice(u, null, null), { member: null, reason: "none" });
   });
 });
