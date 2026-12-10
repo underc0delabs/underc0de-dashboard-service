@@ -4,7 +4,9 @@ import { DependencyManager } from "../../../../dependencyManager.js";
 import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
 import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import {
+  fetchForumEmailVerification,
   findForumMemberByEmail,
+  findForumMemberById,
   isForumDbConfigured,
   isForumMemberBanned,
 } from "../../../../helpers/forumSmfDb.js";
@@ -17,6 +19,9 @@ import { isSocialProvider, SocialAuthError, SocialProvider } from "../../core/do
 import { AppleTokenVerifier } from "../services/appleTokenVerifier.js";
 import { GoogleTokenVerifier } from "../services/googleTokenVerifier.js";
 import { createForumTokenIssuer } from "../services/forumTokenIssuer.js";
+import { createForumSessionVerifier } from "../services/forumSessionVerifier.js";
+import { createRegistrationProofIssuer } from "../services/ssoRegistrationProof.js";
+import { SocialIdentityRepository } from "../repository/socialIdentityRepository.js";
 import { clientIp } from "../../../../middlewares/clientIp.js";
 
 /**
@@ -36,6 +41,7 @@ export const isSocialProviderEnabled = (provider: SocialProvider): boolean => {
 const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
   const userRepository = dependencyManager.resolve("userRepository") as IUserRepository;
   const hashService = dependencyManager.resolve("hashService") as IHashService;
+  const forumSecret = String(configs.forum_jwt_secret ?? "");
 
   const socialLogin = SocialLoginAction({
     verifiers: {
@@ -45,12 +51,15 @@ const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
     isEnabled: isSocialProviderEnabled,
     forumMembers: {
       findByEmail: findForumMemberByEmail,
+      findById: findForumMemberById,
+      emailVerification: fetchForumEmailVerification,
       isBanned: isForumMemberBanned,
     },
-    issueForumToken: createForumTokenIssuer(
-      String(configs.forum_jwt_secret ?? ""),
-      configs.sso.forum_token_ttl_days,
-    ),
+    identities: SocialIdentityRepository(),
+    verifyForumSession: createForumSessionVerifier(forumSecret),
+    issueForumToken: createForumTokenIssuer(forumSecret, configs.sso.forum_token_ttl_days),
+    issueRegistrationProof: createRegistrationProofIssuer(forumSecret),
+    trustForumEmailsSince: configs.sso.forum_email_verified_since,
     userRepository,
     saveUser: SaveUserAction(userRepository, hashService),
   });
@@ -78,14 +87,28 @@ const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
       );
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const fullName = (body.fullName ?? {}) as Record<string, unknown>;
+    const fullName =
+      body.fullName && typeof body.fullName === "object"
+        ? (body.fullName as Record<string, unknown>)
+        : {};
+    // Opcional: sesión del foro de un login con contraseña recién hecho, para vincular.
+    const authHeader = req.header("authorization") ?? "";
+    const forumSession = /^Bearer\s+\S+$/i.test(authHeader)
+      ? authHeader.replace(/^Bearer\s+/i, "").trim()
+      : null;
     try {
       const result = await socialLogin.execute({
         provider,
-        idToken: String(body.idToken ?? body.identityToken ?? ""),
+        idToken:
+          typeof body.idToken === "string"
+            ? body.idToken
+            : typeof body.identityToken === "string"
+              ? body.identityToken
+              : "",
         nonce: typeof body.nonce === "string" ? body.nonce : null,
         givenName: typeof fullName.givenName === "string" ? fullName.givenName : null,
         familyName: typeof fullName.familyName === "string" ? fullName.familyName : null,
+        forumSession,
       });
       return SuccessResponse(res, 200, "Inicio de sesión exitoso", result);
     } catch (error: any) {

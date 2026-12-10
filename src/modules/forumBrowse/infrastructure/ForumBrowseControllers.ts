@@ -1,0 +1,50 @@
+import { Request, Response } from "express";
+import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
+import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
+import { IForumBrowseService } from "../core/forumBrowseService.js";
+
+/**
+ * Errores propios (validación, 404, foro no configurado) salen con su código; cualquier
+ * otro (SQL, timeout, red) se loguea y el cliente solo ve "foro no disponible".
+ */
+const fail = (res: Response, error: unknown) => {
+  if (error instanceof CodedError) return ErrorResponse(res, error);
+  const detail = (error as any)?.code ?? (error instanceof Error ? error.message : String(error));
+  console.error("[ForumBrowse]", String(detail).slice(0, 300));
+  return ErrorResponse(
+    res,
+    new CodedError(ERROR_CODES.FRM_UNAVAILABLE, "El foro no está disponible en este momento", 503),
+  );
+};
+
+const query = (req: Request) => (req.query ?? {}) as Record<string, unknown>;
+
+export const ForumBrowseControllers = (service: IForumBrowseService) => ({
+  boards(_req: Request, res: Response) {
+    service
+      .boards()
+      .then((result) => SuccessResponse(res, 200, "Secciones del foro", result))
+      .catch((e) => fail(res, e));
+  },
+
+  search(req: Request, res: Response) {
+    service
+      .search(query(req))
+      .then((result) => SuccessResponse(res, 200, "Resultados de la búsqueda", result))
+      .catch((e) => fail(res, e));
+  },
+
+  topics(req: Request, res: Response) {
+    service
+      .topics(query(req))
+      .then((result) => SuccessResponse(res, 200, "Temas del foro", result))
+      .catch((e) => fail(res, e));
+  },
+
+  topic(req: Request, res: Response) {
+    service
+      .topic(req.params.topicId, query(req))
+      .then((result) => SuccessResponse(res, 200, "Tema del foro", result))
+      .catch((e) => fail(res, e));
+  },
+});

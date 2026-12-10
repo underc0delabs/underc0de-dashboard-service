@@ -21,6 +21,7 @@ import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.j
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
 import { PublicProfilePageRoute } from "../routes/PublicProfilePageRoute.js"
 import getForumLibraryRoutes from "../modules/forumLibrary/infrastructure/routes/ForumLibraryRoutes.js"
+import getForumBrowseRoutes from "../modules/forumBrowse/infrastructure/routes/ForumBrowseRoutes.js"
 import getGamificationRoutes from "../modules/gamification/infrastructure/routes/GamificationRoutes.js"
 import { PublicShareRoutes } from "../routes/PublicShareRoutes.js"
 import getReferralRoutes from "../modules/referrals/infrastructure/routes/ReferralRoutes.js"
@@ -62,6 +63,8 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getEmailCampaignRoutes(dependencyManager))
     app.use(prefix, getForumRoutes())
     app.use(prefix, getForumLibraryRoutes(dependencyManager))
+    // Después de forumLibrary: /forum/topics/:id/status queda en su router.
+    app.use(prefix, getForumBrowseRoutes(dependencyManager))
     app.use(prefix, getDashboardRoutes(dependencyManager))
     app.use(prefix + '/cron', CronRoutes(dependencyManager))
 }

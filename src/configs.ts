@@ -50,6 +50,16 @@ const configs = {
         apple_audiences: csv(process.env.APPLE_SIGNIN_AUDIENCES),
         /** Vida del token del foro que se emite al entrar con Google/Apple. */
         forum_token_ttl_days: Number(process.env.SSO_FORUM_TOKEN_TTL_DAYS) || 180,
+        /**
+         * Fecha (ISO) desde la que el foro registra con activación por email
+         * (registration_method = 1). Las altas web desde esa fecha cuentan como
+         * email probado. Vacío (hoy): ninguna; se vinculan con contraseña.
+         */
+        forum_email_verified_since: (() => {
+            const raw = process.env.SSO_FORUM_EMAIL_VERIFIED_SINCE?.trim();
+            const ms = raw ? Date.parse(raw) : NaN;
+            return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : null;
+        })(),
     },
     app_auth_secret: process.env.APP_AUTH_SECRET?.trim() || null,
     forum_jwt_secret: process.env.FORUM_JWT_SECRET || process.env.SMF_JWT_SECRET,

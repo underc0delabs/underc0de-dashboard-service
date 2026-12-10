@@ -3,9 +3,9 @@ import { ForumTopic } from "./forumTopic.js";
 /**
  * Feed "Para vos".
  *
- * La API de listado del foro (`?action=list`) NO filtra por categoría, board ni
- * tags: el board está fijo (121, "Dudas y pedidos generales") y cada tema trae
- * solo id, asunto, autor, último que respondió, contadores y fechas. Por eso el
+ * El listado (temas recientes de todas las secciones públicas, con el formato de
+ * `?action=list`; o, sin base del foro, el listado PHP fijo a la sección 121) trae
+ * solo id, asunto, autor, último que respondió, contadores, fechas y sección. Por eso el
  * feed se arma acá: se trae el listado y se ordena por coincidencias entre el
  * asunto y los intereses del miembro (skills del perfil profesional + palabras
  * de los temas que guardó o sigue).

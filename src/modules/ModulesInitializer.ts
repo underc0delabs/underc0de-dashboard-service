@@ -15,6 +15,7 @@ import { ReferralModuleInitializer } from "./referrals/referralModule.js"
 import { BingoModuleInitializer } from "./bingo/bingoModule.js"
 import { EventModuleInitializer } from "./events/eventModule.js"
 import { ForumLibraryModuleInitializer } from "./forumLibrary/forumLibraryModule.js"
+import { ForumBrowseModuleInitializer } from "./forumBrowse/forumBrowseModule.js"
 import { GamificationModuleInitializer } from "./gamification/gamificationModule.js"
 import { WalletModuleInitializer } from "./wallet/walletModule.js"
 
@@ -30,6 +31,7 @@ const ModulesInitializer = (dependencyManager:DependencyManager) => {
     BingoModuleInitializer(dependencyManager)
     EventModuleInitializer(dependencyManager)
     ForumLibraryModuleInitializer(dependencyManager)
+    ForumBrowseModuleInitializer(dependencyManager)
     GamificationModuleInitializer(dependencyManager)
     PushNotificationModuleInitializer(dependencyManager)
     NotificationModuleInitializer(dependencyManager)
