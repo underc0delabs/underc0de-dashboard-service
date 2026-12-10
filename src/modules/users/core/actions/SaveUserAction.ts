@@ -38,7 +38,8 @@ export const SaveUserAction = (
               name: body.name,
               lastname: body.lastname,
               phone: body.phone,
-              email: body.email,
+              // El email no se cambia desde la app: viene del foro y ayudaba a
+              // identificar la cuenta (mismo criterio que EditUserAction).
               idNumber: body.idNumber,
               birthday:
                 body.birthday instanceof Date

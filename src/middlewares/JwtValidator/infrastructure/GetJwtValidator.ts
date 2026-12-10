@@ -8,6 +8,34 @@ import configs from "../../../configs.js";
 import { IAdminUserRepository } from "../../../modules/adminUsers/core/repository/IAdminUserRepository.js";
 import { IUserRepository } from "../../../modules/users/core/repository/IMongoUserRepository.js";
 import { IJwtValidator } from "../../JwtValidator/core/IJwtValidator.js";
+import type { IForumAccountResolver } from "../../../modules/forumLink/core/forumAccountResolver.js";
+
+/**
+ * Resolver por defecto (vínculo por id_member en "ForumAccountLinks"). Se arma al
+ * primer uso con imports dinámicos: importar el validador no abre conexiones.
+ */
+const defaultForumAccountResolver = (userRepository: IUserRepository): IForumAccountResolver => {
+  let built: Promise<IForumAccountResolver> | null = null;
+  const get = () =>
+    (built ??= (async () => {
+      const [{ ForumAccountResolver }, { ForumLinkRepository }, { findForumMemberById }] = await Promise.all([
+        import("../../../modules/forumLink/core/forumAccountResolver.js"),
+        import("../../../modules/forumLink/infrastructure/forumLinkRepository.js"),
+        import("../../../helpers/forumSmfDb.js"),
+      ]);
+      return ForumAccountResolver({
+        users: userRepository as any,
+        links: ForumLinkRepository(),
+        findMember: async (id) => {
+          const m = await findForumMemberById(id);
+          return m
+            ? { idMember: m.idMember, memberName: m.memberName, email: m.email, registeredAt: Number(m.registeredAt ?? 0) }
+            : null;
+        },
+      });
+    })());
+  return { resolve: async (identity, claimed) => (await get()).resolve(identity, claimed) };
+};
 
 export type AuthPayload = {
   id: string;
@@ -54,7 +82,8 @@ const getAdminRecordStatus = (adminUser: unknown): unknown => {
 const getJwtValidator = (
   adminUserRepository: IAdminUserRepository,
   userRepository: IUserRepository,
-  onAppUserAuthenticated?: (userId: string) => unknown
+  onAppUserAuthenticated?: (userId: string) => unknown,
+  forumAccountResolver: IForumAccountResolver = defaultForumAccountResolver(userRepository)
 ): IJwtValidator => {
   const notifyAppUser = (auth: { id?: unknown; isDashboardUser?: boolean } | undefined) => {
     if (!onAppUserAuthenticated || !auth || auth.isDashboardUser || auth.id == null) return;
@@ -107,8 +136,9 @@ const getJwtValidator = (
     /**
      * X-App-Auth-Key + X-User-Id ya no autentican por sí solos: la clave viaja
      * dentro de la app, así que cualquiera podía extraerla y actuar como otro
-     * usuario. Ahora X-User-Id solo se acepta si coincide con la identidad del
-     * Bearer (o con la cuenta vinculada a ese usuario del foro).
+     * usuario. X-User-Id solo se acepta si coincide con la identidad del Bearer.
+     * Con un token del foro, la cuenta la decide el vínculo por id_member
+     * (forumLink): X-User-Id solo sirve como preferencia la primera vez.
      */
     const appSecret = (configs as any).app_auth_secret as string | null;
     const appKeyHeader = req.header("x-app-auth-key")?.trim?.();
@@ -119,22 +149,12 @@ const getJwtValidator = (
 
     let forumIdentity: { email: string; memberName: string } | null = null;
 
-    const sameText = (a: unknown, b: unknown) =>
-      typeof a === "string" &&
-      typeof b === "string" &&
-      a.trim() !== "" &&
-      a.trim().toLowerCase() === b.trim().toLowerCase();
-
-    /** El usuario del foro del token es dueño de la cuenta de la app claimedUserId. */
-    const isLinkedForumAccount = async (appUserId: string): Promise<boolean> => {
-      if (!forumIdentity) return false;
-      const user: any = await userRepository.getById(appUserId).catch(() => null);
-      if (!user || user.status === false) return false;
-      return (
-        sameText(user.username, forumIdentity.memberName) ||
-        sameText(user.email, forumIdentity.email)
+    /** Cuenta de la app del miembro del foro del token (o null), vía vínculo por id_member. */
+    const resolveForumAccount = (idMember: unknown) =>
+      forumAccountResolver.resolve(
+        { idMember, email: forumIdentity?.email ?? "", memberName: forumIdentity?.memberName ?? "" },
+        claimedUserId,
       );
-    };
 
     const reject401 = (msg = "Token no válido") => {
       res.status(401).json({
@@ -155,16 +175,8 @@ const getJwtValidator = (
       const auth = (req as any).auth as (AuthPayload & { isNewUser?: boolean }) | undefined;
       if (claimedUserId && !auth?.isDashboardUser) {
         if (String(auth?.id ?? "") !== claimedUserId) {
-          if (!(await isLinkedForumAccount(claimedUserId))) {
-            console.warn("[Auth] X-User-Id no coincide con el token", req.method, req.path);
-            return reject401();
-          }
-          (req as any).auth = {
-            id: claimedUserId,
-            isAdmin: false,
-            forumEmail: forumIdentity?.email,
-            forumMemberName: forumIdentity?.memberName,
-          } as AuthPayload;
+          console.warn("[Auth] X-User-Id no coincide con el token", req.method, req.path);
+          return reject401();
         }
       }
       notifyAppUser((req as any).auth);
@@ -253,15 +265,10 @@ const getJwtValidator = (
           email,
           memberName: String(decoded.data?.member_name ?? "").trim(),
         };
-        const user = await userRepository.getOneByEmailIgnoreCase(email);
-        if (!user && claimedUserId) {
-          // Email del foro distinto al de la app: accept() verifica que
-          // X-User-Id sea la cuenta vinculada a este usuario del foro.
-          (req as any).auth = { isNewUser: true, email, memberName: forumIdentity.memberName };
-          return accept();
-        }
-        if (!user || (user as any).status === false) return false;
-        (req as any).auth = { id: String((user as any).id), isAdmin: false } as AuthPayload;
+        const resolved = await resolveForumAccount(decoded.data?.id_member);
+        // Sin cuenta vinculable: sigue tryForumTokenViaApi (alta nueva) o 401.
+        if (!resolved.userId) return false;
+        (req as any).auth = { id: resolved.userId, isAdmin: false } as AuthPayload;
         return accept();
       } catch (err: any) {
         if (err?.name === "TokenExpiredError" || !lastError) lastError = err;
@@ -299,8 +306,13 @@ const getJwtValidator = (
           email,
           memberName: String(payload?.member_name ?? payload?.memberName ?? "").trim(),
         };
-        let user = await userRepository.getOneByEmailIgnoreCase(email);
-        if (!user) {
+        const resolved = await resolveForumAccount(payload?.id_member);
+        if (resolved.userId === null && resolved.emailTaken) {
+          // Ya hay una cuenta de la app con ese email, pero este miembro no puede
+          // abrirla (vinculada a otro miembro o creada antes que él).
+          return false;
+        }
+        if (resolved.userId === null) {
           const memberName = (payload?.member_name ?? payload?.memberName ?? email.split("@")[0])?.trim?.() || "Usuario";
           const forumId = payload?.id_member ?? "";
           const username = memberName || `forum_${forumId || email.replace(/[^a-zA-Z0-9]/g, "_")}`;
@@ -314,8 +326,7 @@ const getJwtValidator = (
           };
           return accept();
         }
-        if ((user as any).status === false) return false;
-        (req as any).auth = { id: String((user as any).id), isAdmin: false } as AuthPayload;
+        (req as any).auth = { id: resolved.userId, isAdmin: false } as AuthPayload;
         return accept();
       } catch (err: any) {
         return false;
