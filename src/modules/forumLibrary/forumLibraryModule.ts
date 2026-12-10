@@ -1,9 +1,12 @@
 import { DependencyManager } from "../../dependencyManager.js";
 import { proxyForumList } from "../../helpers/forumApiProxy.js";
+import { getForumDbConfig } from "../../helpers/forumSmfDb.js";
+import type { IForumBrowseService } from "../forumBrowse/core/forumBrowseService.js";
 import { ForumLibraryService } from "./core/forumLibraryService.js";
+import { makeForumListFetcher } from "./core/forumListFetcher.js";
 import { ForumLibraryRepository } from "./infrastructure/repository/ForumLibraryRepository.js";
 
-/** Mismo board que usa la app (el foro lo fuerza a 121 igual). */
+/** Listado viejo: el foro PHP lo fuerza a la sección 121. Solo como respaldo. */
 const FORUM_BOARD = 121;
 
 export const fetchForumListItems = async (limit: number) => {
@@ -19,13 +22,18 @@ export const fetchForumListItems = async (limit: number) => {
 /**
  * Registra:
  *  - forumLibraryRepository
- *  - forumLibraryService (incluye el hook de push collectFollowedTopicReplyEvents)
+ *  - forumLibraryService (incluye el hook de push collectFollowedTopicReplyEvents).
+ *    "Para vos" y el hook leen los temas recientes de todas las secciones públicas.
  */
 export const ForumLibraryModuleInitializer = (dependencyManager: DependencyManager) => {
   const repository = ForumLibraryRepository();
   dependencyManager.register("forumLibraryRepository", repository);
-  dependencyManager.register(
-    "forumLibraryService",
-    ForumLibraryService(repository, fetchForumListItems),
-  );
+  const fetchList = makeForumListFetcher({
+    isForumDbConfigured: () => getForumDbConfig() !== null,
+    // forumBrowse se registra después: se resuelve recién al usarlo.
+    allBoards: (limit) =>
+      (dependencyManager.resolve("forumBrowseService") as IForumBrowseService).recentListItems(limit),
+    legacy: fetchForumListItems,
+  });
+  dependencyManager.register("forumLibraryService", ForumLibraryService(repository, fetchList));
 };

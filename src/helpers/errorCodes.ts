@@ -54,6 +54,13 @@ export const ERROR_CODES = {
   // Foro: guardados, seguidos y feed
   FRM_INVALID_TOPIC: "UC-FRM-001", // topicId inválido o datos del tema mal formados
   FRM_LIMIT_REACHED: "UC-FRM-002", // se llegó al máximo de temas guardados/seguidos
+  // Foro: secciones, búsqueda y lectura (forumBrowse)
+  FRM_INVALID_QUERY: "UC-FRM-003", // ?q= falta, no es texto o no tiene entre 3 y 100 caracteres
+  FRM_INVALID_BOARD: "UC-FRM-004", // ?board= no es un id numérico
+  FRM_INVALID_PAGE: "UC-FRM-005", // ?page= fuera de rango
+  FRM_INVALID_SORT: "UC-FRM-006", // ?sort= no es recent ni unanswered
+  FRM_NOT_FOUND: "UC-FRM-007", // sección o tema inexistente, no aprobado o no público
+  FRM_UNAVAILABLE: "UC-FRM-503", // la base del foro no está configurada o no respondió
   // Gamificación
   GAM_INVALID_MONTH: "UC-GAM-001", // ?month= no es YYYY-MM válido o es futuro
   GAM_INVALID_USER_ID: "UC-GAM-002", // :id de /users/:id/badges no es numérico
