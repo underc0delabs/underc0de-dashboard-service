@@ -7,9 +7,14 @@ import { RAFFLE_BONUS_REASON } from "../../../raffles/infrastructure/models/Raff
 import type { IReferralRepository } from "../../infrastructure/repository/ReferralRepository.js";
 import {
   evaluateReferral,
+  getMaxReferralsPerInviterPerDay,
+  isWithinInviteeWindow,
+  normalizeReferralChannel,
   normalizeReferralCode,
   type ReferralRejection,
 } from "../referralPolicy.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Lo que usa este módulo del repositorio de sorteos. */
 export type ReferralRaffleBonusTarget = {
@@ -51,21 +56,28 @@ export const ReferralActions = (
     | "hasInviter"
     | "createReferral"
     | "countInvitees"
+    | "countInviteesSince"
     | "listInvitees"
   >,
   raffleTarget: ReferralRaffleBonusTarget,
   config: RaffleBonusConfig = getRaffleBonusConfig(),
+  maxReferralsPerDay: number = getMaxReferralsPerInviterPerDay(),
 ) => ({
   /** Código personal, contador e invitados del usuario. */
   async getMine(userId: number) {
     const code = await referralRepository.ensureReferralCode(userId);
-    const [inviteCount, invitees] = await Promise.all([
+    const [inviteCount, invitees, me, alreadyReferred] = await Promise.all([
       referralRepository.countInvitees(userId),
       referralRepository.listInvitees(userId),
+      referralRepository.findUserById(userId),
+      referralRepository.hasInviter(userId),
     ]);
     return {
       code,
       inviteCount,
+      // La app muestra "¿Te invitó alguien?" solo mientras la cuenta es nueva
+      // (mismo criterio que registerReferral) y todavía no tiene invitador.
+      canClaim: !alreadyReferred && isWithinInviteeWindow(me?.createdAt ?? null),
       invitees: invitees.map(row => ({
         id: row.referralId,
         userId: row.user?.id ?? null,
@@ -89,8 +101,10 @@ export const ReferralActions = (
   async registerReferral(
     inviteeId: number,
     rawCode: unknown,
+    rawChannel?: unknown,
   ): Promise<RegisterReferralResult> {
     const code = normalizeReferralCode(rawCode);
+    const channel = normalizeReferralChannel(rawChannel);
     const [inviter, invitee, alreadyReferred] = await Promise.all([
       code ? referralRepository.findUserByReferralCode(code) : Promise.resolve(null),
       referralRepository.findUserById(inviteeId),
@@ -100,11 +114,20 @@ export const ReferralActions = (
       return { ok: false, reason: "invitee_not_new" };
     }
 
+    const inviterReferralsLastDay =
+      inviter && inviter.id !== inviteeId
+        ? await referralRepository.countInviteesSince(
+            inviter.id,
+            new Date(Date.now() - DAY_MS),
+          )
+        : 0;
     const verdict = evaluateReferral({
       code,
       inviter,
       invitee,
       inviteeAlreadyReferred: alreadyReferred,
+      inviterReferralsLastDay,
+      maxReferralsPerDay,
     });
     if (!verdict.ok) {
       return verdict;
@@ -114,6 +137,7 @@ export const ReferralActions = (
       inviterId: inviter!.id,
       inviteeId,
       code: code!,
+      channel,
     });
     if (!referral) {
       return { ok: false, reason: "already_referred" };

@@ -26,13 +26,54 @@ export const normalizeReferralCode = (raw: unknown): string | null => {
   return /^[A-Z0-9]{6,32}$/.test(code) ? code : null;
 };
 
+/**
+ * Canal por el que llegó la invitación (qué tarjeta o link se compartió). Lista
+ * cerrada: lo manda el cliente y se guarda/muestra, así que nunca texto libre.
+ */
+export const REFERRAL_CHANNELS = [
+  "credential",
+  "badge",
+  "level",
+  "profile",
+  "invite",
+  "raffle",
+] as const;
+export type ReferralChannel = (typeof REFERRAL_CHANNELS)[number];
+
+export const normalizeReferralChannel = (raw: unknown): ReferralChannel | null => {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const value = raw.trim().toLowerCase();
+  return (REFERRAL_CHANNELS as readonly string[]).includes(value)
+    ? (value as ReferralChannel)
+    : null;
+};
+
 export type ReferralRejection =
   | "invalid_code"
   | "unknown_code"
   | "self_referral"
   | "already_referred"
   | "inviter_inactive"
-  | "invitee_not_new";
+  | "invitee_not_new"
+  | "inviter_daily_limit";
+
+/**
+ * Tope de invitados por invitador en 24 h. El foro no verifica el email al
+ * registrar, así que crear cuentas falsas es barato: el tope corta la inflación
+ * masiva del contador (las chances extra ya tienen su propio tope por sorteo).
+ */
+export const DEFAULT_MAX_REFERRALS_PER_INVITER_PER_DAY = 10;
+
+export const getMaxReferralsPerInviterPerDay = (
+  env: Record<string, string | undefined> = process.env,
+): number => {
+  const parsed = Number.parseInt(String(env.REFERRAL_MAX_PER_INVITER_PER_DAY ?? ""), 10);
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= 1000
+    ? parsed
+    : DEFAULT_MAX_REFERRALS_PER_INVITER_PER_DAY;
+};
 
 /** Una cuenta solo puede registrar invitador si se creó hace poco (alta nueva). */
 export const MAX_INVITEE_ACCOUNT_AGE_MS = 24 * 60 * 60 * 1000;
@@ -42,12 +83,29 @@ export type ReferralCandidate = {
   inviter: { id: number; status: boolean } | null;
   invitee: { id: number; createdAt: Date | string | null };
   inviteeAlreadyReferred: boolean;
+  /** Invitados que ya sumó el invitador en las últimas 24 h. */
+  inviterReferralsLastDay?: number;
+  maxReferralsPerDay?: number;
   nowMs?: number;
 };
 
+/** true si la cuenta todavía puede cargar un código (se creó hace menos de 24 h). */
+export const isWithinInviteeWindow = (
+  createdAt: Date | string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean => {
+  const createdMs = createdAt == null ? Number.NaN : new Date(createdAt).getTime();
+  return (
+    Number.isFinite(createdMs) &&
+    nowMs - createdMs <= MAX_INVITEE_ACCOUNT_AGE_MS &&
+    // Una fecha en el futuro no es una cuenta "nueva": es un dato roto.
+    createdMs <= nowMs + 5 * 60 * 1000
+  );
+};
+
 /**
- * Anti-abuso básico: código válido y existente, invitador activo, no
- * auto-referirse, un solo invitador por cuenta y solo cuentas nuevas.
+ * Anti-abuso: código válido y existente, invitador activo, no auto-referirse,
+ * un solo invitador por cuenta, solo cuentas nuevas y tope diario por invitador.
  */
 export const evaluateReferral = (
   candidate: ReferralCandidate,
@@ -67,13 +125,13 @@ export const evaluateReferral = (
   if (candidate.inviteeAlreadyReferred) {
     return { ok: false, reason: "already_referred" };
   }
-  const createdMs =
-    candidate.invitee.createdAt == null
-      ? Number.NaN
-      : new Date(candidate.invitee.createdAt).getTime();
   const nowMs = candidate.nowMs ?? Date.now();
-  if (!Number.isFinite(createdMs) || nowMs - createdMs > MAX_INVITEE_ACCOUNT_AGE_MS) {
+  if (!isWithinInviteeWindow(candidate.invitee.createdAt, nowMs)) {
     return { ok: false, reason: "invitee_not_new" };
+  }
+  const maxPerDay = candidate.maxReferralsPerDay ?? DEFAULT_MAX_REFERRALS_PER_INVITER_PER_DAY;
+  if ((candidate.inviterReferralsLastDay ?? 0) >= maxPerDay) {
+    return { ok: false, reason: "inviter_daily_limit" };
   }
   return { ok: true };
 };

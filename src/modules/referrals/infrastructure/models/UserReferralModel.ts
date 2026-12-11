@@ -24,6 +24,11 @@ const UserReferral = sequelize.define(
       type: DataTypes.STRING(32),
       allowNull: false,
     },
+    /** Canal de la invitación (ver REFERRAL_CHANNELS); null = sin dato. */
+    channel: {
+      type: DataTypes.STRING(16),
+      allowNull: true,
+    },
   },
   {
     tableName: "UserReferrals",
