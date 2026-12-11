@@ -1,10 +1,15 @@
 import { IUserRepository } from '../../../users/core/repository/IMongoUserRepository.js';
 import { ISubscriptionPlanRepository } from '../repository/ISubscriptionPlanRepository.js';
 import {
+  AppleIapError,
   getExpectedAppleBundleId,
   getExpectedAppleProductId,
+  normalizeAppleEnvironment,
   verifyAppleSignedTransaction,
+  VerifyAppleJwsOptions,
 } from '../../../../services/appleIap/verifyAppleJws.js';
+import { AppleRowState, resolveAppleRowState } from '../domain/appleSubscriptionState.js';
+import { recalculateUserIsPro } from '../domain/recalculateUserIsPro.js';
 
 export interface AppleSubscriptionVerifyInput {
   userId: string;
@@ -22,20 +27,50 @@ export interface AppleSubscriptionVerifyResult {
   message?: string;
 }
 
-const applePreapprovalId = (originalTransactionId: string): string =>
+export const applePreapprovalId = (originalTransactionId: string): string =>
   `apple-${originalTransactionId}`;
 
-const resolveStatus = (
-  expiresDateMs?: number,
-  revocationDateMs?: number,
-): 'ACTIVE' | 'EXPIRED' | 'CANCELLED' => {
-  if (revocationDateMs != null && revocationDateMs > 0) {
-    return 'CANCELLED';
+const rowField = (row: any, key: string): any => row?.[key] ?? row?.dataValues?.[key];
+
+/**
+ * Estado a guardar cuando el usuario manda una transacción firmada. Dos protecciones ante
+ * reenvíos de un JWS viejo (sigue firmado por Apple aunque la compra cambió después):
+ * - una fila revocada (REFUND/REVOKE) no vuelve a ACTIVE con la MISMA transacción;
+ * - una fila ACTIVE con vencimiento futuro (p. ej. en período de gracia, informado por una
+ *   notificación) no se baja con una transacción ya vencida.
+ */
+export const resolveVerifyState = (
+  fromTransaction: AppleRowState,
+  transactionId: string,
+  existing: any | null,
+  now: number,
+): AppleRowState => {
+  if (!existing) return fromTransaction;
+  const existingStatus = rowField(existing, 'status');
+  const existingTx = rowField(existing, 'transactionId');
+  const existingExp = rowField(existing, 'expirationDate');
+  const existingExpMs = existingExp ? new Date(existingExp).getTime() : null;
+
+  if (
+    existingStatus === 'CANCELLED' &&
+    fromTransaction.status === 'ACTIVE' &&
+    existingTx != null &&
+    String(existingTx) === transactionId
+  ) {
+    return {
+      status: 'CANCELLED',
+      expirationDate: existingExpMs != null ? new Date(existingExpMs) : fromTransaction.expirationDate,
+    };
   }
-  if (expiresDateMs != null && expiresDateMs > 0) {
-    return expiresDateMs > Date.now() ? 'ACTIVE' : 'EXPIRED';
+  if (
+    fromTransaction.status === 'EXPIRED' &&
+    existingStatus === 'ACTIVE' &&
+    existingExpMs != null &&
+    existingExpMs > now
+  ) {
+    return { status: 'ACTIVE', expirationDate: new Date(existingExpMs) };
   }
-  return 'ACTIVE';
+  return fromTransaction;
 };
 
 export interface IVerifyAppleSubscriptionAction {
@@ -47,6 +82,7 @@ export interface IVerifyAppleSubscriptionAction {
 export const VerifyAppleSubscriptionAction = (
   subscriptionPlanRepository: ISubscriptionPlanRepository,
   userRepository: IUserRepository,
+  options: { verifyOptions?: VerifyAppleJwsOptions; now?: () => number } = {},
 ): IVerifyAppleSubscriptionAction => ({
   execute: async (input) => {
     const user = await userRepository.getById(input.userId);
@@ -56,100 +92,89 @@ export const VerifyAppleSubscriptionAction = (
 
     const payload = await verifyAppleSignedTransaction(
       input.signedTransactionInfo,
+      options.verifyOptions,
     );
+    // Solo el environment firmado por Apple; el que manda la app es informativo.
+    const environment = normalizeAppleEnvironment(payload.environment);
 
-    const expectedBundleId = getExpectedAppleBundleId();
-    const expectedProductId = getExpectedAppleProductId();
-
-    if (payload.bundleId && payload.bundleId !== expectedBundleId) {
-      throw new Error('La transacción no corresponde a esta app');
+    if (payload.bundleId !== getExpectedAppleBundleId()) {
+      throw new AppleIapError('bundle_mismatch', 'La transacción no corresponde a esta app', environment);
     }
-    if (payload.productId && payload.productId !== expectedProductId) {
-      throw new Error('Producto de suscripción inválido');
+    if (payload.productId !== getExpectedAppleProductId()) {
+      throw new AppleIapError('product_mismatch', 'Producto de suscripción inválido', environment);
     }
 
-    const originalTransactionId =
-      payload.originalTransactionId?.trim() ||
-      input.originalTransactionId?.trim();
-    const transactionId =
-      payload.transactionId?.trim() || input.transactionId?.trim();
-    const productId = payload.productId?.trim() || input.productId?.trim();
+    // Los ids salen del JWS verificado: los del body no se usan para decidir nada.
+    const originalTransactionId = payload.originalTransactionId?.trim();
+    const transactionId = payload.transactionId?.trim();
+    const productId = payload.productId.trim();
 
-    if (!originalTransactionId || !transactionId || !productId) {
-      throw new Error('Datos de transacción incompletos');
+    if (!originalTransactionId || !transactionId || !environment) {
+      throw new AppleIapError('incomplete', 'Datos de transacción incompletos', environment);
     }
 
     const existingByOriginal = await subscriptionPlanRepository.getOne({
       originalTransactionId,
     });
     if (existingByOriginal) {
-      const existingUserId =
-        (existingByOriginal as any).userId ??
-        (existingByOriginal as any).dataValues?.userId;
+      const existingUserId = rowField(existingByOriginal, 'userId');
       if (
         existingUserId != null &&
         String(existingUserId) !== String(input.userId)
       ) {
-        throw new Error('Esta suscripción ya está asociada a otra cuenta');
+        throw new AppleIapError(
+          'other_account',
+          'Esta suscripción ya está asociada a otra cuenta',
+          environment,
+        );
       }
     }
 
-    const status = resolveStatus(payload.expiresDate, payload.revocationDate);
-    const isPro = status === 'ACTIVE';
+    const nowMs = (options.now ?? Date.now)();
+    const { status, expirationDate } = resolveVerifyState(
+      resolveAppleRowState(payload, null, nowMs),
+      transactionId,
+      existingByOriginal,
+      nowMs,
+    );
     const mpPreapprovalId = applePreapprovalId(originalTransactionId);
-    const now = new Date();
-    const expirationDate =
-      payload.expiresDate != null && payload.expiresDate > 0
-        ? new Date(payload.expiresDate)
-        : null;
+    const now = new Date(nowMs);
+    const fields = {
+      userId: (user as any).id,
+      status,
+      provider: 'apple',
+      productId,
+      transactionId,
+      originalTransactionId,
+      mpPreapprovalId,
+      nextPaymentDate: expirationDate,
+      expirationDate,
+      environment,
+      lastValidatedAt: now,
+    };
 
-    if (existingByOriginal?.id != null) {
+    if (rowField(existingByOriginal, 'id') != null) {
       await subscriptionPlanRepository.edit(
-        {
-          userId: (user as any).id,
-          status,
-          provider: 'apple',
-          productId,
-          transactionId,
-          originalTransactionId,
-          mpPreapprovalId,
-          nextPaymentDate: expirationDate,
-          expirationDate,
-          environment:
-            input.environment?.trim() ||
-            payload.environment?.trim() ||
-            null,
-          lastValidatedAt: now,
-        } as any,
-        String(existingByOriginal.id),
+        fields as any,
+        String(rowField(existingByOriginal, 'id')),
       );
     } else {
-      await subscriptionPlanRepository.save({
-        userId: (user as any).id,
-        status,
-        startedAt: now,
-        provider: 'apple',
-        productId,
-        transactionId,
-        originalTransactionId,
-        mpPreapprovalId,
-        nextPaymentDate: expirationDate,
-        expirationDate,
-        environment:
-          input.environment?.trim() ||
-          payload.environment?.trim() ||
-          null,
-        lastValidatedAt: now,
-      } as any);
+      await subscriptionPlanRepository.save({ ...fields, startedAt: now } as any);
     }
 
-    await userRepository.edit({ is_pro: isPro } as any, input.userId);
+    // is_pro sobre todas las suscripciones: una Apple vencida no baja un Mercado Pago activo.
+    const isPro = await recalculateUserIsPro(
+      userRepository,
+      input.userId,
+      status === 'ACTIVE',
+      mpPreapprovalId,
+    );
 
     return {
       success: true,
       user_is_pro: isPro,
       subscription_status: status,
-      message: isPro ? 'Suscripción activada' : 'Suscripción no activa',
+      message: status === 'ACTIVE' ? 'Suscripción activada' : 'Suscripción no activa',
     };
   },
 });

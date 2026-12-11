@@ -1,5 +1,6 @@
 import { ISubscriptionPlanRepository } from "../../core/repository/ISubscriptionPlanRepository.js";
 import SubscriptionPlanModel from "../models/SubscriptionPlanModel.js";
+import { Op } from "sequelize";
 import configs from "../../../../configs.js";
 import ISubscriptionPlan from "../../core/entities/ISubscriptionPlan.js";
 import { notifyWalletPassMaybeChanged } from "../../../../services/wallet/walletPassChangeHook.js";
@@ -59,6 +60,33 @@ export const SubscriptionPlanRepository = (): ISubscriptionPlanRepository => ({
   },
   async getOne(query) {
     return await SubscriptionPlanModel.findOne({ where: query });
+  },
+  async listAppleActiveExpiredBefore(cutoff, limit) {
+    const rows = await SubscriptionPlanModel.findAll({
+      where: {
+        provider: "apple",
+        status: "ACTIVE",
+        expirationDate: { [Op.lt]: cutoff },
+      },
+      order: [["id", "ASC"]],
+      limit,
+    });
+    return rows.map((r) => r.toJSON());
+  },
+  async markAppleExpired(id, cutoff) {
+    const [affected] = await SubscriptionPlanModel.update(
+      { status: "EXPIRED" } as any,
+      {
+        where: {
+          id,
+          provider: "apple",
+          status: "ACTIVE",
+          expirationDate: { [Op.lt]: cutoff },
+        },
+      },
+    );
+    if (affected > 0) void notifyWalletForPlan(id);
+    return affected;
   },
 });
 

@@ -4,14 +4,24 @@ import { IJwtValidator } from '../../../../middlewares/JwtValidator/core/IJwtVal
 import { requireAdmin } from '../../../../middlewares/RequireAdmin.js'
 import { validateMercadoPagoWebhook } from '../../../../middlewares/MercadoPagoWebhookValidator/validateMercadoPagoWebhook.js'
 import { getSubscriptionPlanControllers } from '../controllers/controllersProvider.js'
+import { createSimpleWindowRateLimiter } from '../../../../middlewares/simpleApiRateLimiter.js'
+import { clientIp } from '../../../../middlewares/clientIp.js'
 
 const getSubscriptionPlanRoutes = (dependencyManager: DependencyManager) => {
     const jwtValidator = getJwtValidator(dependencyManager)
-    const {createSubscription, get, syncMercadoPago, confirmSubscription, subscriptionSuccess, handleWebhook, refreshSubscriptionStatus, cancelUserSubscription, verifyAppleSubscription, restoreAppleSubscription} = getSubscriptionPlanControllers(dependencyManager)
+    const {createSubscription, get, syncMercadoPago, confirmSubscription, subscriptionSuccess, handleWebhook, refreshSubscriptionStatus, cancelUserSubscription, verifyAppleSubscription, restoreAppleSubscription, appleNotifications} = getSubscriptionPlanControllers(dependencyManager)
     const subscriptionPlanRouter = Router()
     const path = 'subscription-plans'
 
+    // Público: lo llama Apple. Solo actúa con payloads firmados por Apple (ver HandleAppleNotificationAction).
+    const appleNotificationsLimiter = createSimpleWindowRateLimiter({
+        windowMs: 60_000,
+        max: 120,
+        key: (req) => `${clientIp(req)}|apple-notifications`,
+    })
+
     subscriptionPlanRouter.get(`/subscriptions/success`, subscriptionSuccess)
+    subscriptionPlanRouter.post(`/subscriptions/apple/notifications`, [appleNotificationsLimiter], appleNotifications)
     subscriptionPlanRouter.post(`/subscriptions/apple/verify`, [jwtValidator], verifyAppleSubscription)
     subscriptionPlanRouter.post(`/subscriptions/apple/restore`, [jwtValidator], restoreAppleSubscription)
     subscriptionPlanRouter.post(`/subscriptions/create`, [jwtValidator], createSubscription)
