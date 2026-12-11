@@ -273,11 +273,17 @@ Rutas bajo el prefijo configurado (p. ej. `/api/v1`). Requieren JWT de **admin**
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| POST | `/admin/members/provision` | Crea usuario de app + fila en `InternalMembers`. |
+| POST | `/admin/members/provision` | Crea usuario de app + fila en `InternalMembers`. Si el username o el email ya existen en el foro (o no se pudo consultar), responde 409 `UC-ADM-001` con `result.forumCheck.matches` (id_member, nombre, alta, email enmascarado) y hay que reenviar con `confirmForumDuplicate: true`. Nunca vincula por coincidencia. |
 | GET | `/admin/members/by-app-user/:appUserId` | Usuario app + miembro interno (crea miembro si faltaba). |
 | PATCH | `/admin/members/by-app-user/:appUserId/forum` | Vincula `forumUserId` / `forumEmail` (manual). |
 | PATCH | `/admin/members/by-app-user/:appUserId/mercadopago` | Persiste email MP e IDs; sincroniza `mercadopago_email` en `Users` si hay email. |
 | POST | `/admin/members/by-app-user/:appUserId/link-subscription` | Body `{ mpPreapprovalId }`; reutiliza lógica de `link-subscription`. |
+| GET | `/admin/members/forum-members/:idMember` | **Rol Admin.** Datos de un miembro del foro para confirmar (email enmascarado) y a qué cuenta está vinculado. |
+| GET | `/admin/members/by-app-user/:appUserId/forum-link` | **Rol Admin.** Vínculo de la cuenta en `ForumAccountLinks` (el que usa el login con el foro). |
+| POST | `/admin/members/by-app-user/:appUserId/forum-link` | **Rol Admin.** Body `{ forumMemberId }`. Vínculo manual por id_member (misma validación que `forumLinkBackfill --link`): cuenta y miembro existen, miembro activado, ninguno vinculado. `linkedVia = "admin"`, auditado en `AdminMemberAudits` (`forum_account_link`). |
+| DELETE | `/admin/members/by-app-user/:appUserId/forum-link` | **Rol Admin.** Body `{ forumMemberId }` (el vínculo que se está viendo; si cambió, 409). Auditado (`forum_account_unlink`). |
+
+Vincular o desvincular olvida al instante el cache del resolver de ese id_member (un solo proceso PM2). Con más procesos, los demás tardarían hasta 60 s (cuenta resuelta) / 5 min (datos del miembro).
 
 Migración: `20260404120000-create-internal-members.cjs`.
 

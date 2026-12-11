@@ -5,6 +5,8 @@
  *   node build/jobs/forumLinkBackfill.cli.js --link=APP_ID:ID_MEMBER --apply
  *        → vínculo manual de una cuenta (por ejemplo, creada desde el panel antes de
  *          que la persona tuviera cuenta del foro). Verificá antes que sea la misma persona.
+ *          Mismas validaciones que el panel (manualForumLink.checkManualLink); desde el
+ *          panel queda auditado: preferí Usuarios → Vincular con el foro.
  *
  * Regla automática (forumLinkPolicy.backfillChoice): solo si exactamente un miembro que
  * coincide por username o email ya existía al crear la cuenta. Solo imprime totales.
@@ -15,6 +17,7 @@ import { QueryTypes } from "sequelize";
 import { sequelize } from "../server/DbConnection.js";
 import { getForumDbAccess, findForumMemberById } from "../helpers/forumSmfDb.js";
 import { backfillChoice, ForumMember } from "../modules/forumLink/core/forumLinkPolicy.js";
+import { checkManualLink, ForumLinkError } from "../modules/forumLink/core/manualForumLink.js";
 import { ForumLinkRepository } from "../modules/forumLink/infrastructure/forumLinkRepository.js";
 
 const apply = process.argv.includes("--apply");
@@ -27,17 +30,42 @@ const main = async () => {
   if (manual) {
     const m = /^--link=(\d+):(\d+)$/.exec(manual);
     if (!m) throw new Error("Formato: --link=APP_USER_ID:ID_MEMBER");
-    const appUserId = Number(m[1]);
-    const member = await findForumMemberById(Number(m[2]));
-    if (!member) throw new Error("No existe ese miembro del foro");
-    const [byUser, byMember] = await Promise.all([links.findByUsers([appUserId]), links.findByMember(member.idMember)]);
-    if (byUser.size || byMember) throw new Error("La cuenta o el miembro ya tienen vínculo");
-    console.log(`Vincular cuenta ${appUserId} ↔ miembro ${member.idMember}`);
-    if (apply) {
-      const ok = await links.create(
-        { appUserId, forumMemberId: member.idMember, forumRegisteredAt: Number(member.registeredAt ?? 0) },
-        "panel",
+    let checked;
+    try {
+      checked = await checkManualLink(
+        {
+          findUser: async (id) => {
+            const rows = await sequelize.query<any>(`SELECT id, username, status FROM "Users" WHERE id = :id`, {
+              replacements: { id },
+              type: QueryTypes.SELECT,
+            });
+            return rows.length ? { id: Number(rows[0].id), username: rows[0].username, status: rows[0].status } : null;
+          },
+          findMember: async (id) => {
+            const row = await findForumMemberById(id);
+            return row
+              ? {
+                  idMember: row.idMember,
+                  memberName: row.memberName,
+                  email: row.email,
+                  registeredAt: Number(row.registeredAt ?? 0),
+                  isActivated: row.isActivated,
+                }
+              : null;
+          },
+          links,
+        },
+        m[1],
+        m[2],
       );
+    } catch (e) {
+      if (e instanceof ForumLinkError) throw new Error(`${e.message} (${e.reason})`);
+      throw e;
+    }
+    const { link } = checked;
+    console.log(`Vincular cuenta ${link.appUserId} ↔ miembro ${link.forumMemberId}`);
+    if (apply) {
+      const ok = await links.create(link, "cli");
       console.log(ok ? "Vinculado" : "No se pudo (ya existía un vínculo)");
     }
     return;

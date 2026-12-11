@@ -235,6 +235,33 @@ export const findForumMemberById = async (
 };
 
 /**
+ * Miembros del foro cuyo member_name o email coinciden (sin distinguir mayúsculas) con
+ * los dados. Solo para AVISAR en el alta desde el panel: nunca para vincular ni para
+ * identificar a nadie (el foro no verifica el email al registrarse). Lanza si la base
+ * no está configurada o no responde.
+ */
+export const findForumMembersByNameOrEmail = async (
+  username: string,
+  email: string,
+  limit = 10,
+): Promise<ForumMemberRow[]> => {
+  const { config, db } = requireForumDb();
+  const name = String(username ?? "").trim().toLowerCase();
+  const mail = String(email ?? "").trim().toLowerCase();
+  if (!name && !mail) return [];
+  const max = Math.min(Math.max(Math.trunc(Number(limit)) || 1, 1), 50);
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT id_member, member_name, real_name, email_address, is_activated, avatar, date_registered
+       FROM ${table(config, "members")}
+      WHERE (? <> '' AND LOWER(member_name) = ?) OR (? <> '' AND LOWER(email_address) = ?)
+      ORDER BY id_member ASC
+      LIMIT ${max}`,
+    [name, name, mail, mail],
+  );
+  return rows.map(toForumMemberRow);
+};
+
+/**
  * ¿Hay un miembro del foro, distinto de `excludeId`, con ese member_name o ese email?
  * (vínculo de cuentas: si lo hay, la cuenta de la app es ambigua). Lanza si la base no
  * está configurada o no responde.

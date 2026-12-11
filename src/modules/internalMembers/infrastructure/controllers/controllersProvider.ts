@@ -11,7 +11,25 @@ import { GetMemberBundleByAppUserIdAction } from "../../core/actions/GetMemberBu
 import { PatchForumLinkByAppUserIdAction } from "../../core/actions/PatchForumLinkByAppUserIdAction.js";
 import { PatchMercadoPagoByAppUserIdAction } from "../../core/actions/PatchMercadoPagoByAppUserIdAction.js";
 import { LinkSubscriptionForAppUserAction } from "../../core/actions/LinkSubscriptionForAppUserAction.js";
+import { AdminForumAccountLinkActions } from "../../core/actions/AdminForumAccountLinkActions.js";
 import { AdminMemberControllers } from "./AdminMemberControllers.js";
+import { sequelize } from "../../../../server/DbConnection.js";
+import {
+  findForumMemberById,
+  findForumMembersByNameOrEmail,
+  ForumMemberRow,
+} from "../../../../helpers/forumSmfDb.js";
+import type { ForumMember } from "../../../forumLink/core/forumLinkPolicy.js";
+import { forgetForumMember } from "../../../forumLink/core/forumAccountResolver.js";
+import { ForumLinkRepository } from "../../../forumLink/infrastructure/forumLinkRepository.js";
+
+const toForumMember = (m: ForumMemberRow): ForumMember => ({
+  idMember: m.idMember,
+  memberName: m.memberName,
+  email: m.email,
+  registeredAt: Number(m.registeredAt ?? 0),
+  isActivated: m.isActivated,
+});
 
 export const getAdminMemberControllers = (dependencyManager: DependencyManager) => {
   const userRepository = dependencyManager.resolve(
@@ -33,8 +51,29 @@ export const getAdminMemberControllers = (dependencyManager: DependencyManager) 
 
   const provision = ProvisionAppUserAndMemberAction(
     hashService,
-    internalMemberRepository
+    internalMemberRepository,
+    async (username, email) =>
+      (await findForumMembersByNameOrEmail(username, email, 10)).map(toForumMember)
   );
+  const forumLinks = AdminForumAccountLinkActions({
+    findUser: async (appUserId) => {
+      const u: any = await userRepository.getById(String(appUserId));
+      if (!u) return null;
+      return {
+        id: Number(u.id),
+        username: typeof u.username === "string" ? u.username : null,
+        status: typeof u.status === "boolean" ? u.status : null,
+      };
+    },
+    findMember: async (idMember) => {
+      const m = await findForumMemberById(idMember);
+      return m ? toForumMember(m) : null;
+    },
+    links: ForumLinkRepository(),
+    internalMembers: internalMemberRepository,
+    inTransaction: (fn) => sequelize.transaction((t) => fn(t)),
+    forget: forgetForumMember,
+  });
   const getBundle = GetMemberBundleByAppUserIdAction(
     userRepository,
     internalMemberRepository,
@@ -66,6 +105,7 @@ export const getAdminMemberControllers = (dependencyManager: DependencyManager) 
     getBundle,
     patchForum,
     patchMp,
-    linkSub
+    linkSub,
+    forumLinks
   );
 };
