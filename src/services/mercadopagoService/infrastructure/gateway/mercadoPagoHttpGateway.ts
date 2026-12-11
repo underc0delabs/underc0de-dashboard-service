@@ -1,6 +1,7 @@
 import axios, { AxiosInstance } from "axios";
 import { MercadoPagoGateway } from "../../core/gateway/mercadoPagoGateway.js";
 import { isValidMpPreapprovalId } from "../../../../modules/subscriptionPlan/core/domain/mercadoPagoOwnership.js";
+import { PRO_CHECKOUT_REASON } from "../../../../modules/subscriptionPlan/core/domain/mpPlanKind.js";
 
 const MP_BASE_URL = "https://api.mercadopago.com";
 
@@ -201,7 +202,8 @@ export const MercadoPagoHttpGateway = (): MercadoPagoGateway => {
     try {
       const response = await client.post("/preapproval",
         {
-          "reason": "Membresía Underc0de PRO",
+          // Con este reason (y sin preapproval_plan_id) el checkout se clasifica como PRO.
+          "reason": PRO_CHECKOUT_REASON,
           "payer_email": userEmail,
           ...(externalReference ? { "external_reference": externalReference } : {}),
           "auto_recurring": {

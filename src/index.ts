@@ -17,6 +17,7 @@ import type { IUserRepository } from "./modules/users/core/repository/IMongoUser
 import { startNotificationsCron } from "./jobs/notifications.cron.js";
 import { startForumReplyPushCron } from "./jobs/forumReplies.cron.js";
 import { startEmailCampaignsCron } from "./jobs/emailCampaigns.cron.js";
+import { startProCheckoutReminderCron } from "./jobs/proCheckoutReminder.cron.js";
 import "./modules/modelsRelations.js";
 import { initializeFirebaseAdmin } from "./services/pushNotificationService/service/firebaseAdmin.js";
 
@@ -48,6 +49,7 @@ try {
     startNotificationsCron(dependencyManager)
     startForumReplyPushCron(dependencyManager)
     startEmailCampaignsCron()
+    startProCheckoutReminderCron(dependencyManager)
 
     app.get("/health", (_req, res) => res.status(200).send("ok"))
     StartServer(app)

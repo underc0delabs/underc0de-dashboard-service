@@ -2,6 +2,7 @@ import {
   isInternalPreapprovalId,
   isMpManagedPreapprovalId,
 } from "../../../subscriptionPlan/core/domain/subscriptionPlanHelpers.js";
+import { planRowGivesPro } from "../../../subscriptionPlan/core/domain/mpPlanKind.js";
 
 const toPlanRow = (sub: any) =>
   sub && typeof sub.toJSON === "function" ? sub.toJSON() : sub;
@@ -35,11 +36,14 @@ export const resolveUserVip = (params: {
   const active = params.activeSubscription;
   const cancelled = params.cancelledSubscription;
 
+  // `activeSubscription`/`cancelledSubscription` ya vienen sin planes Empresa Amiga
+  // (pickLatestActiveSubscription / pickLatestCancelledSubscription); el chequeo se repite acá
+  // por si otro llamador pasa una fila sin filtrar.
   const paidActiveSubscription =
     !!active &&
     active.status === "ACTIVE" &&
     (active.provider === "apple" ||
-      isMpManagedPreapprovalId(active.mpPreapprovalId));
+      (isMpManagedPreapprovalId(active.mpPreapprovalId) && planRowGivesPro(active)));
 
   const activeProVip =
     !!active &&
@@ -55,7 +59,8 @@ export const resolveUserVip = (params: {
 };
 
 /**
- * Un plan ACTIVE que da PRO: grant interno (admin-/owner-), Apple o Mercado Pago.
+ * Un plan ACTIVE que da PRO: grant interno (admin-/owner-), Apple o Mercado Pago que no sea
+ * Empresa Amiga (ver mpPlanKind.ts; tipo desconocido da PRO).
  * Es la misma regla que usa el sync nocturno para no revocar (planes ACTIVE en la base; el sync
  * cancela antes los ACTIVE de MP que ya no están authorized).
  */
@@ -64,8 +69,16 @@ const isEntitlingActivePlan = (p: any): boolean => {
   if (isInternalPreapprovalId(p.mpPreapprovalId)) return true;
   const provider = String(p.provider ?? "mercadopago").toLowerCase();
   if (provider === "apple") return true;
-  return provider === "mercadopago" && isMpManagedPreapprovalId(p.mpPreapprovalId);
+  return (
+    provider === "mercadopago" &&
+    isMpManagedPreapprovalId(p.mpPreapprovalId) &&
+    planRowGivesPro(p)
+  );
 };
+
+/** Exportado para el dashboard, el recordatorio de checkout y los tests. */
+export const planGivesActivePro = (plan: any): boolean =>
+  isEntitlingActivePlan(toPlanRow(plan));
 
 /** Alguno de los planes del usuario le da PRO. */
 export const userHasActiveEntitlement = (plans: any[] | undefined): boolean =>

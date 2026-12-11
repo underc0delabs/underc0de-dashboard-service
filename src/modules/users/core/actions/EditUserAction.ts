@@ -1,3 +1,4 @@
+import { planRowGivesPro } from "../../../subscriptionPlan/core/domain/mpPlanKind.js";
 import IUser from "../entities/IUser.js";
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { IHashService } from "../services/IHashService.js";
@@ -87,6 +88,8 @@ const cancelActivePlans = async (
   for (const p of plans) {
     const row = p?.toJSON ? p.toJSON() : p;
     if (row.status !== "ACTIVE") continue;
+    // Empresa Amiga no es acceso PRO: el panel no la toca al cambiar el PRO.
+    if (!planRowGivesPro(row)) continue;
     if (keepSubId != null && Number(row.id) === keepSubId) continue;
     await subscriptionPlanRepository.edit(
       { status: "CANCELLED" } as any,
@@ -114,6 +117,7 @@ const revokeAllAccess = async (
   const expired = new Date(now - 24 * 60 * 60 * 1000);
   for (const p of plans) {
     const row = p?.toJSON ? p.toJSON() : p;
+    if (!planRowGivesPro(row)) continue;
     if (row.status === "ACTIVE") {
       await subscriptionPlanRepository.edit(
         { status: "CANCELLED", nextPaymentDate: expired } as any,

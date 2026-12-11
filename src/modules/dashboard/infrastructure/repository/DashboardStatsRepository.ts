@@ -44,6 +44,8 @@ export interface IDashboardStatsRepository {
       userId: number | null;
       lastAmount: number;
       lastPaidAt: string | null;
+      planKind: string | null;
+      mpAmount: number | null;
       paidThisMonth: boolean;
       dueThisMonth: boolean;
     }>
@@ -278,6 +280,7 @@ export const DashboardStatsRepository = (): IDashboardStatsRepository => ({
   async activeMpSubscriptions() {
     const rows = await select(`
       SELECT sp.id AS "planId", sp."userId" AS "userId", lp.amount AS "lastAmount", lp."paidAt" AS "lastPaidAt",
+        sp."planKind" AS "planKind", sp."mpAmount" AS "mpAmount",
         CASE WHEN lp."paidAt" AT TIME ZONE :tz >= ${MONTH_START_SQL} THEN 1 ELSE 0 END AS "paidThisMonth",
         CASE WHEN sp."nextPaymentDate" IS NULL
                OR sp."nextPaymentDate" AT TIME ZONE :tz < ${MONTH_START_SQL} + interval '1 month'
@@ -296,6 +299,8 @@ export const DashboardStatsRepository = (): IDashboardStatsRepository => ({
       userId: r.userId == null ? null : num(r.userId),
       lastAmount: num(r.lastAmount),
       lastPaidAt: r.lastPaidAt ?? null,
+      planKind: r.planKind == null ? null : String(r.planKind),
+      mpAmount: r.mpAmount == null ? null : num(r.mpAmount),
       paidThisMonth: num(r.paidThisMonth) === 1,
       dueThisMonth: num(r.dueThisMonth) === 1,
     }));
