@@ -60,7 +60,11 @@ const buildOnUserCreated = (dependencyManager: DependencyManager) => {
     const code = body?.referralCode;
     const userId = Number(user?.id);
     if (!code || !Number.isFinite(userId)) return;
-    const result = await referralActions.registerReferral(userId, code);
+    const result = await referralActions.registerReferral(
+      userId,
+      code,
+      body?.referralChannel
+    );
     if (!result.ok) {
       console.info(`[referrals] alta ${userId} sin referido: ${result.reason}`);
     }

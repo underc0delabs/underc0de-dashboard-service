@@ -38,13 +38,27 @@ vez (cron + app), gana el primero y no se duplica el sorteo.
 - Anti-abuso: no auto-referirse, un invitador por cuenta (índice único en `UserReferrals.inviteeId`), solo
   cuentas nuevas (el referido solo se registra en el alta y la cuenta debe tener < 24 h), invitador activo,
   tope de entradas por referidos por sorteo.
-- `GET /api/v1/referrals/me` → `{ code, inviteCount, invitees: [{id, userId, displayName, username, avatar, joinedAt}], rewards }`.
+- `GET /api/v1/referrals/me` → `{ code, inviteCount, canClaim, invitees: [{id, userId, displayName, username, avatar, joinedAt}], rewards }`.
+  `canClaim` = la cuenta tiene menos de 24 h y todavía no tiene invitador.
+- `POST /api/v1/referrals/claim` `{ code, channel? }` → `{ ok: true, rafflesRewarded }` o `{ ok: false, reason }`.
+  Carga el código después del alta (instaló desde la tienda y el link no llegó a la app, o se olvidó de
+  cargarlo). Mismas reglas que el alta. Límite: 10 por cuenta y 30 por IP por hora.
+- **Canal** (`UserReferrals.channel`): qué tarjeta o link se compartió (`credential`, `badge`, `level`,
+  `profile`, `invite`, `raffle`). Viaja como `?c=` en el link, `referralChannel` en el alta y `channel` en el
+  claim; fuera de esa lista se guarda null. Referidos por canal:
+  `SELECT COALESCE(channel,'(sin dato)') canal, COUNT(*) FROM "UserReferrals" GROUP BY 1 ORDER BY 2 DESC;`
+- **Tope diario**: un invitador suma como mucho `REFERRAL_MAX_PER_INVITER_PER_DAY` (10) invitados en 24 h
+  (motivo `inviter_daily_limit`). El foro no verifica el email: crear cuentas falsas es barato.
 
 ### Links públicos (no hay universal links / app links)
 | URL | Deep link que abre | Contenido |
 |---|---|---|
 | `GET /raffle/:id` | `underc0de://raffle/<id>` | metas OG (título, descripción, imagen) + botones de tiendas |
-| `GET /invite/:code` | `underc0de://invite/<code>` | código grande para cargar al registrarse + tiendas |
+| `GET /invite/:code?c=<canal>` | `underc0de://invite/<code>?c=<canal>` | "@usuario te invita", código + botón copiar, OG por canal (`public/og/invite-<canal>.png`, 1200×630), Play Store con install referrer `ref=<code>&c=<canal>` |
+
+`/invite/:code` solo muestra el usuario del foro del dueño del código (dato público); si el código no existe
+o la cuenta está inactiva muestra la invitación genérica sin código. En iOS no abre el esquema solo (Safari
+muestra un error si la app no está): el botón «Abrir en la app» sí. Limitada a 60 pedidos/min por IP.
 
 En Android se usa `intent://...;package=org.underc0de;S.browser_fallback_url=<Play Store>` (si la app no
 está instalada va directo a la tienda). Los sorteos en borrador u ocultos devuelven una página genérica 404.

@@ -2,8 +2,15 @@ import { Request, Response, Router } from "express";
 import { DependencyManager } from "../dependencyManager.js";
 import { getFileUrl } from "../helpers/file-url.js";
 import type { IRaffleRepository } from "../modules/raffles/infrastructure/repository/RaffleRepository.js";
-import { normalizeReferralCode } from "../modules/referrals/core/referralPolicy.js";
 import {
+  normalizeReferralChannel,
+  normalizeReferralCode,
+} from "../modules/referrals/core/referralPolicy.js";
+import type { IReferralRepository } from "../modules/referrals/infrastructure/repository/ReferralRepository.js";
+import { clientIp } from "../middlewares/clientIp.js";
+import { createSimpleWindowRateLimiter } from "../middlewares/simpleApiRateLimiter.js";
+import {
+  inviteOgImagePath,
   renderInvitePage,
   renderRaffleSharePage,
   renderUnavailableRafflePage,
@@ -11,11 +18,12 @@ import {
 } from "./publicSharePages.js";
 
 const DEFAULT_PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=org.underc0de`;
+const DEFAULT_APP_STORE_URL = `https://apps.apple.com/app/id1591350156`;
 
 const getStoreLinks = (): StoreLinks => ({
   playStoreUrl: process.env.PLAY_STORE_URL?.trim() || DEFAULT_PLAY_STORE_URL,
-  // Sin default: el id de App Store se configura por entorno (ver docs/SORTEOS-Y-REFERIDOS.md).
-  appStoreUrl: process.env.APP_STORE_URL?.trim() || null,
+  // El id de la app en App Store es público (apps.apple.com/app/id1591350156).
+  appStoreUrl: process.env.APP_STORE_URL?.trim() || DEFAULT_APP_STORE_URL,
 });
 
 /** Origen público de los links (https://api.underc0de.net). */
@@ -49,6 +57,15 @@ export const PublicShareRoutes = (dependencyManager: DependencyManager): Router 
   const raffleRepository = dependencyManager.resolve(
     "raffleRepository",
   ) as IRaffleRepository;
+  const referralRepository = dependencyManager.resolve(
+    "referralRepository",
+  ) as IReferralRepository;
+  // La página de invitación consulta la base: se limita por IP como /u/<username>.
+  const inviteLimiter = createSimpleWindowRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    key: req => `${clientIp(req)}|invite-page`,
+  });
 
   router.get("/raffle/:id", async (req: Request, res: Response) => {
     const id = String(req.params.id ?? "").trim();
@@ -79,19 +96,34 @@ export const PublicShareRoutes = (dependencyManager: DependencyManager): Router 
     }
   });
 
-  router.get("/invite/:code", (req: Request, res: Response) => {
+  router.get("/invite/:code", inviteLimiter, async (req: Request, res: Response) => {
     const code = normalizeReferralCode(String(req.params.code ?? ""));
     if (!code) {
       res.status(404).send("Código no válido");
       return;
     }
+    // ?c=<canal> viene de las tarjetas para compartir; fuera de la lista se ignora.
+    const channel = normalizeReferralChannel(
+      typeof req.query.c === "string" ? req.query.c : null,
+    );
     const origin = getPublicOrigin(req);
+    let inviter: { username: string } | null = null;
+    try {
+      inviter = await referralRepository.findPublicInviterByCode(code);
+    } catch (error) {
+      console.error("[share] /invite falló:", (error as Error)?.message ?? error);
+    }
     sendHtml(
       res,
       200,
       renderInvitePage({
-        code,
-        canonicalUrl: `${origin}/invite/${code}`,
+        // Código inexistente: invitación genérica, sin mostrar ni atribuir el código.
+        code: inviter ? code : null,
+        channel,
+        inviter,
+        canonicalUrl: `${origin}/invite/${code}${channel ? `?c=${channel}` : ""}`,
+        imageUrl: `${origin}${inviteOgImagePath(channel)}`,
+        profileUrl: inviter ? `${origin}/u/${encodeURIComponent(inviter.username)}` : null,
         stores: getStoreLinks(),
       }),
     );

@@ -85,6 +85,30 @@ export const ReferralRepository = () => ({
     throw new Error("No se pudo generar un código de invitación único");
   },
 
+  /**
+   * Datos públicos del dueño de un código para la página de invitación: solo
+   * el usuario del foro (público) y si es PRO. Nada de nombre, email ni avatar.
+   */
+  async findPublicInviterByCode(
+    code: string,
+  ): Promise<{ username: string; isPro: boolean } | null> {
+    const row = await UserModel.findOne({
+      where: { referralCode: code, status: true },
+      attributes: ["username", "is_pro"],
+    });
+    if (!row) return null;
+    const json = row.toJSON() as { username?: string | null; is_pro?: boolean | null };
+    const username = String(json.username ?? "").trim();
+    return username ? { username, isPro: Boolean(json.is_pro) } : null;
+  },
+
+  /** Invitados que sumó el invitador desde `since` (tope diario anti-abuso). */
+  async countInviteesSince(inviterId: number, since: Date): Promise<number> {
+    return UserReferral.count({
+      where: { inviterId, createdAt: { [Op.gte]: since } },
+    });
+  },
+
   async hasInviter(inviteeId: number): Promise<boolean> {
     const count = await UserReferral.count({ where: { inviteeId } });
     return count > 0;
@@ -95,6 +119,7 @@ export const ReferralRepository = () => ({
     inviterId: number;
     inviteeId: number;
     code: string;
+    channel: string | null;
   }): Promise<{ id: string } | null> {
     try {
       const row = await UserReferral.create(data);
