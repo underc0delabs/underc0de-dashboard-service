@@ -54,11 +54,43 @@ export const resolveUserVip = (params: {
   );
 };
 
-/** No pisar is_pro=false de MP si el usuario tiene grant interno activo. */
+/**
+ * Un plan ACTIVE que da PRO: grant interno (admin-/owner-), Apple o Mercado Pago.
+ * Es la misma regla que usa el sync nocturno para no revocar (planes ACTIVE en la base; el sync
+ * cancela antes los ACTIVE de MP que ya no están authorized).
+ */
+const isEntitlingActivePlan = (p: any): boolean => {
+  if (p?.status !== "ACTIVE") return false;
+  if (isInternalPreapprovalId(p.mpPreapprovalId)) return true;
+  const provider = String(p.provider ?? "mercadopago").toLowerCase();
+  if (provider === "apple") return true;
+  return provider === "mercadopago" && isMpManagedPreapprovalId(p.mpPreapprovalId);
+};
+
+/** Alguno de los planes del usuario le da PRO. */
+export const userHasActiveEntitlement = (plans: any[] | undefined): boolean =>
+  (plans ?? []).map(toPlanRow).some(isEntitlingActivePlan);
+
+/**
+ * is_pro tras sincronizar un preapproval de MP: se calcula sobre TODAS las suscripciones del
+ * usuario. `mpWouldBePro` es el estado recién leído de MP para `currentPreapprovalId`; la fila de
+ * ese preapproval en `plans` se ignora (puede estar desactualizada) y vale `mpWouldBePro`.
+ * Así un checkout PENDING nuevo o uno viejo cancelado no bajan el PRO de una suscripción
+ * autorizada, Apple activa o grant interno.
+ */
 export const resolveIsProAfterMpSync = (
   mpWouldBePro: boolean,
-  plans: any[] | undefined
-): boolean => mpWouldBePro || userHasActiveInternalGrant(plans);
+  plans: any[] | undefined,
+  currentPreapprovalId?: string | null
+): boolean => {
+  if (mpWouldBePro) return true;
+  const current =
+    currentPreapprovalId != null ? String(currentPreapprovalId) : null;
+  const others = (plans ?? [])
+    .map(toPlanRow)
+    .filter((p) => current == null || String(p?.mpPreapprovalId ?? "") !== current);
+  return userHasActiveEntitlement(others);
+};
 
 /** Fecha lejana para suscripciones vitalicias / admin (sin cobro MP). */
 export const lifetimeNextPaymentDate = (): Date =>

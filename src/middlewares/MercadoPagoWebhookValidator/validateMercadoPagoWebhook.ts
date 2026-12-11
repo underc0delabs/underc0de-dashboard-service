@@ -1,11 +1,10 @@
 import { Request, Response, NextFunction } from "express";
 import crypto from "crypto";
 
-const WEBHOOK_SECRET = process.env.MP_WEBHOOK_SECRET?.trim();
-
 /**
- * Valida opcionalmente la firma x-signature del webhook de MercadoPago.
- * Si MP_WEBHOOK_SECRET no está configurado, deja pasar la request (backward compatible).
+ * Valida la firma x-signature del webhook de MercadoPago.
+ * Si MP_WEBHOOK_SECRET no está configurado, rechaza (503): sin secreto cualquiera podría disparar
+ * sincronizaciones. MP reintenta los webhooks fallidos, así que al configurarlo se recuperan.
  * Template según doc MP: id:[data.id];request-id:[x-request-id];ts:[ts];
  */
 export const validateMercadoPagoWebhook = (
@@ -13,8 +12,12 @@ export const validateMercadoPagoWebhook = (
   res: Response,
   next: NextFunction
 ): void => {
+  // Se lee en cada request (no al importar el módulo) para no depender del orden de carga del .env.
+  const WEBHOOK_SECRET = process.env.MP_WEBHOOK_SECRET?.trim();
   if (!WEBHOOK_SECRET) {
-    return next();
+    console.error("[webhook/mercadopago] MP_WEBHOOK_SECRET no configurado; webhook rechazado");
+    res.status(503).json({ error: "Webhook not configured" });
+    return;
   }
 
   const xSignature = req.headers["x-signature"] as string | undefined;
@@ -52,12 +55,19 @@ export const validateMercadoPagoWebhook = (
     .update(manifest)
     .digest("hex");
 
-  if (expectedHash !== v1) {
+  const expected = Buffer.from(expectedHash, "utf8");
+  const received = Buffer.from(String(v1), "utf8");
+  if (
+    expected.length !== received.length ||
+    !crypto.timingSafeEqual(expected, received)
+  ) {
     res.status(401).json({ error: "Invalid webhook signature" });
     return;
   }
 
-  const tsNum = parseInt(ts, 10);
+  // MP manda ts en milisegundos en algunas integraciones y en segundos en otras.
+  const tsRaw = parseInt(ts, 10);
+  const tsNum = tsRaw > 1e12 ? Math.floor(tsRaw / 1000) : tsRaw;
   const now = Math.floor(Date.now() / 1000);
   const maxAge = 300;
   if (Math.abs(now - tsNum) > maxAge) {

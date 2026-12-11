@@ -19,7 +19,7 @@ const planBelongsToUser = (
   plan: { userId?: number | string | null },
   userId: string
 ): boolean => {
-  if (plan.userId == null) return true;
+  if (plan.userId == null) return false;
   return String(plan.userId) === String(userId);
 };
 
@@ -35,15 +35,17 @@ export const RefreshSubscriptionStatusAction = (
         const subscription = await subscriptionPlanRepository.getOne({
           mpPreapprovalId: preapprovalId,
         });
-        if (subscription) {
-          const subJson =
-            (subscription as any).toJSON?.() ?? subscription;
-          if (!planBelongsToUser(subJson, userId)) {
-            return {
-              success: false,
-              message: "No autorizado para sincronizar esa suscripción",
-            };
-          }
+        // Solo las suscripciones propias. Una sin dueño o inexistente da la misma respuesta que
+        // una ajena: el refresh no sirve para consultar el estado de suscripciones de otros
+        // (para reclamar una suscripción sin dueño está link-subscription, que pide prueba).
+        const subJson = subscription
+          ? (subscription as any).toJSON?.() ?? subscription
+          : null;
+        if (!subJson || !planBelongsToUser(subJson, userId)) {
+          return {
+            success: false,
+            message: "No autorizado para sincronizar esa suscripción",
+          };
         }
         return syncSubscriptionByPreapprovalId.execute(preapprovalId);
       }

@@ -5,6 +5,7 @@ export interface MpPreapprovalDetail {
   payer_email?: string;
   payer_id?: number;
   status?: string;
+  external_reference?: string | null;
   [key: string]: unknown;
 }
 
@@ -14,9 +15,14 @@ export interface MercadoPagoGateway {
   getPaymentsByPreapprovalId(
     preapprovalId: string
   ): Promise<MpPayment[]>;
+  /**
+   * Crea el checkout. `externalReference` identifica al usuario de la app que lo inició
+   * (ver `buildExternalReference`); se usa como prueba de dueño al vincular.
+   */
   createPreapproval(
-    userId: string,
-    transactionAmount: number
+    payerEmail: string,
+    transactionAmount: number,
+    externalReference?: string
   ): Promise<MpPreapproval>;
   /**
    * Cancela un preapproval en Mercado Pago (suscripción recurrente).

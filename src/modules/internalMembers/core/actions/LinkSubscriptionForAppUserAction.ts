@@ -45,6 +45,8 @@ export const LinkSubscriptionForAppUserAction = (
       await linkSubscription.execute({
         suscriptionCode: mpPreapprovalId,
         userId: appUserId,
+        // El admin ya verificó al pagador (p. ej. pagó con otro email): no se exige prueba de dueño.
+        adminOverride: true,
       });
     } catch (err: any) {
       let member = await internalMemberRepository.findByAppUserId(

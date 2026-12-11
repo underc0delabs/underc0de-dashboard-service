@@ -2,7 +2,6 @@ import { MercadoPagoGateway } from "../../../../services/mercadopagoService/core
 import { IUserRepository } from "../../../users/core/repository/IMongoUserRepository.js";
 import { ISubscriptionPlanRepository } from "../repository/ISubscriptionPlanRepository.js";
 import {
-  isTerminalSubscriptionStatus,
   mapMpDetailStatusToModel,
   type SubscriptionPlanStatus,
 } from "../domain/subscriptionStatusPolicy.js";
@@ -86,7 +85,8 @@ export const SyncSubscriptionByPreapprovalIdAction = (
           const plans = (user as any)?.subscriptionPlans ?? [];
           const expectPro = resolveIsProAfterMpSync(
             mappedStatus === "ACTIVE",
-            plans
+            plans,
+            preapprovalId
           );
           if (
             user &&
@@ -108,8 +108,11 @@ export const SyncSubscriptionByPreapprovalIdAction = (
         }
       }
 
+      // Solo una suscripción que pasa a ACTIVE reemplaza a las demás. Que un checkout viejo pase a
+      // cancelado/pausado no dice nada de las otras: no se tocan (antes se cancelaba la ACTIVE
+      // vigente y el usuario perdía el PRO aunque siguiera pagando).
       if (subJson.userId) {
-        if (mappedStatus === "ACTIVE" || isTerminalSubscriptionStatus(mappedStatus)) {
+        if (mappedStatus === "ACTIVE") {
           await demoteOtherActiveSubscriptions(
             Number(subJson.userId),
             subJson.id,
@@ -135,7 +138,8 @@ export const SyncSubscriptionByPreapprovalIdAction = (
           const plans = (user as any)?.subscriptionPlans ?? [];
           const isPro = resolveIsProAfterMpSync(
             mappedStatus === "ACTIVE",
-            plans
+            plans,
+            preapprovalId
           );
           await userRepository.edit(
             {

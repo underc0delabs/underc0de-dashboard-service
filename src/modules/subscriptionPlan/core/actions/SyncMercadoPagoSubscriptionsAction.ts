@@ -9,6 +9,10 @@ import {
 } from "../domain/subscriptionPlanHelpers.js";
 import { mapMpDetailStatusToModel } from "../domain/subscriptionStatusPolicy.js";
 import {
+  mpPayerEmail,
+  parseExternalReferenceUserId,
+} from "../domain/mercadoPagoOwnership.js";
+import {
   resolveIsProAfterMpSync,
   userHasActiveInternalGrant,
 } from "../../../users/core/domain/userVipPolicy.js";
@@ -112,6 +116,33 @@ const cancelUserStaleActiveMpPlans = async (
   }
 };
 
+/**
+ * Dueño probado de un preapproval sin usuario. Orden: external_reference (lo pone el backend al
+ * crear el checkout), payer_id ya vinculado a una cuenta, email del pagador = email de la cuenta.
+ * Nunca por `mercadopago_email` (lo escribe el usuario: cualquiera puede poner el de otro).
+ */
+export const findProvenOwner = async (
+  mpSub: any,
+  payerEmail: string | null | undefined,
+  userRepository: IUserRepository
+): Promise<any | null> => {
+  const refUserId = parseExternalReferenceUserId(mpSub?.external_reference);
+  if (refUserId != null) {
+    // Si la referencia es nuestra pero el usuario no existe, no se cae a otros criterios.
+    return (await userRepository.getById(refUserId)) ?? null;
+  }
+  if (mpSub?.payer_id != null) {
+    const byPayer = await userRepository.getOne({ mpPayerId: String(mpSub.payer_id) });
+    if (byPayer) return byPayer;
+  }
+  const email = mpPayerEmail({ payer_email: payerEmail });
+  if (email) {
+    const byEmail = await userRepository.getOneByEmailIgnoreCase(email);
+    if (byEmail) return byEmail;
+  }
+  return null;
+};
+
 /** Evita dos sync simultáneos (cron nocturno + botón del panel) dentro del mismo proceso. */
 let syncInProgress = false;
 
@@ -186,17 +217,24 @@ export const SyncMercadoPagoSubscriptionsAction = (
           )?.trim?.();
         }
 
+        // Dueño: si la fila ya tiene usuario, se respeta. Si no, solo se asigna con prueba:
+        // external_reference del checkout, payer_id ya vinculado o email del pagador igual al
+        // email de la cuenta. El `mercadopago_email` lo escribe el usuario y no prueba nada.
         let user =
           existingUserId != null
             ? await userRepository.getById(String(existingUserId))
             : null;
-        if (!user && mpSub.payer_id) {
-          user = await userRepository.getOne({ mpPayerId: String(mpSub.payer_id) });
-        }
-        if (!user && payerEmail) {
-          user =
-            (await userRepository.getOneByEmailIgnoreCase(payerEmail)) ??
-            (await userRepository.getOneByMercadopagoEmailIgnoreCase(payerEmail));
+        if (existingUserId == null) {
+          user = await findProvenOwner(mpSub, payerEmail, userRepository);
+        } else {
+          const refUserId = parseExternalReferenceUserId((mpSub as any).external_reference);
+          if (refUserId != null && refUserId !== String(existingUserId)) {
+            console.warn("[MP SYNC] external_reference no coincide con el dueño de la fila; no se reasigna", {
+              preapprovalId,
+              userId: existingUserId,
+              externalReferenceUserId: refUserId,
+            });
+          }
         }
 
         const subscriptionPayload = {
@@ -223,12 +261,15 @@ export const SyncMercadoPagoSubscriptionsAction = (
 
         const effectiveUserId = subscriptionPayload.userId;
         if (effectiveUserId != null) {
-          const userJson = (user as any)?.toJSON?.() ?? user;
-          const plans = userJson?.subscriptionPlans ?? [];
+          // is_pro sobre TODAS las suscripciones del usuario (no solo esta): un PENDING nuevo o un
+          // checkout viejo cancelado no bajan el PRO de otra suscripción autorizada.
+          const freshUser = await userRepository.getById(String(effectiveUserId));
+          const plans = (freshUser as any)?.subscriptionPlans ?? [];
           const userUpdatePayload: Record<string, unknown> = {
             is_pro: resolveIsProAfterMpSync(
               subscriptionPayload.status === "ACTIVE",
-              plans
+              plans,
+              preapprovalId
             ),
           };
           // mpPayerId es único: si el pagador ya está vinculado a otro usuario (p. ej. una

@@ -5,6 +5,7 @@ export interface MpSubscription {
   status: MpSubscriptionStatus;
   payer_email?: string;
   payer_id?: number;
+  external_reference?: string | null;
   payer_first_name?: string;
   payer_last_name?: string;
   date_created: string;

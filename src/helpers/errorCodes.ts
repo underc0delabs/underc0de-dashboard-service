@@ -44,6 +44,7 @@ export const ERROR_CODES = {
   NTF_INVALID_PREFERENCES: "UC-NTF-004", // preferencias con claves o valores inválidos
   // Suscripciones / Mercado Pago
   SUB_NOT_FOUND: "UC-SUB-001",
+  SUB_LINK_FAILED: "UC-SUB-002", // no se pudo vincular la suscripción (respuesta genérica, sin oráculo)
   MP_EMAIL_INVALID: "UC-MP-001", // formato de email inválido
   MP_EMAIL_IS_COLLECTOR: "UC-MP-002", // pusieron el email de la cuenta que cobra
   MP_API_ERROR: "UC-MP-003", // Mercado Pago rechazó o falló la creación

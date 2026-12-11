@@ -1,5 +1,6 @@
 import axios, { AxiosInstance } from "axios";
 import { MercadoPagoGateway } from "../../core/gateway/mercadoPagoGateway.js";
+import { isValidMpPreapprovalId } from "../../../../modules/subscriptionPlan/core/domain/mercadoPagoOwnership.js";
 
 const MP_BASE_URL = "https://api.mercadopago.com";
 
@@ -169,6 +170,8 @@ export const MercadoPagoHttpGateway = (): MercadoPagoGateway => {
     }
   };
   const getPreapprovalById = async (preapprovalId: string) => {
+    // El id va en la URL: con otro formato no se consulta (evita path traversal hacia otra API de MP).
+    if (!isValidMpPreapprovalId(preapprovalId)) return null;
     try {
       const { data } = await client.get(`/preapproval/${preapprovalId}`);
       return data as import("../../core/gateway/mercadoPagoGateway.js").MpPreapprovalDetail;
@@ -190,12 +193,17 @@ export const MercadoPagoHttpGateway = (): MercadoPagoGateway => {
       return [];
     }
   };
-  const createPreapproval = async (userEmail: string, transactionAmount: number) => {
+  const createPreapproval = async (
+    userEmail: string,
+    transactionAmount: number,
+    externalReference?: string
+  ) => {
     try {
       const response = await client.post("/preapproval",
         {
           "reason": "Membresía Underc0de PRO",
           "payer_email": userEmail,
+          ...(externalReference ? { "external_reference": externalReference } : {}),
           "auto_recurring": {
             "frequency": 1,
             "frequency_type": "months",
@@ -216,6 +224,7 @@ export const MercadoPagoHttpGateway = (): MercadoPagoGateway => {
   const cancelPreapproval = async (preapprovalId: string) => {
     const id = preapprovalId?.trim();
     if (!id) throw new Error("preapprovalId requerido");
+    if (!isValidMpPreapprovalId(id)) throw new Error("preapprovalId con formato inválido");
     try {
       await client.put(`/preapproval/${id}`, { status: "cancelled" });
     } catch (error: any) {

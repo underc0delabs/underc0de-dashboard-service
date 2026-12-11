@@ -128,7 +128,7 @@ export const CancelSubscriptionAction = (
       );
       const user = await userRepository.getById(userId);
       const remainingPlans = (user as any)?.subscriptionPlans ?? plans;
-      const isPro = resolveIsProAfterMpSync(false, remainingPlans);
+      const isPro = resolveIsProAfterMpSync(false, remainingPlans, preapprovalId);
       await userRepository.edit({ is_pro: isPro } as any, userId);
       console.warn("[CancelSubscription] Sync failed after MP cancel; local state demoted", {
         userId,
