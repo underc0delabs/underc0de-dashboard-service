@@ -70,6 +70,18 @@ export const ERROR_CODES = {
   WAL_SIGNING_FAILED: "UC-WAL-003", // certificado/clave ilegible o la firma del pase falló
   WAL_DOWNLOAD_LINK_INVALID: "UC-WAL-004", // link de descarga del pase vencido o ya usado
   WAL_UPDATES_DISABLED: "UC-WAL-005", // web service de actualizaciones de PassKit apagado
+  // Vínculo manual cuenta de la app ↔ miembro del foro (panel / CLI)
+  LNK_INVALID_ID: "UC-LNK-001", // id de la cuenta o id_member mal formado
+  LNK_USER_NOT_FOUND: "UC-LNK-002", // no existe la cuenta de la app
+  LNK_MEMBER_NOT_FOUND: "UC-LNK-003", // no existe el miembro del foro (o su registro está incompleto)
+  LNK_MEMBER_INACTIVE: "UC-LNK-004", // el miembro del foro no está activado (is_activated <> 1)
+  LNK_USER_ALREADY_LINKED: "UC-LNK-005", // la cuenta ya tiene un miembro del foro
+  LNK_MEMBER_ALREADY_LINKED: "UC-LNK-006", // el miembro ya está vinculado a otra cuenta
+  LNK_CHANGED: "UC-LNK-007", // otro pedido vinculó o desvinculó en el medio: recargar
+  LNK_NOT_LINKED: "UC-LNK-008", // la cuenta no tiene vínculo para desvincular
+  LNK_FORUM_UNAVAILABLE: "UC-LNK-503", // la base del foro no está configurada o no respondió
+  // Alta desde el panel
+  ADM_FORUM_DUPLICATE: "UC-ADM-001", // el usuario o el email ya existen en el foro: confirmar
   // Interno
   SRV_INTERNAL: "UC-SRV-500",
 } as const;

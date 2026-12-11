@@ -55,6 +55,18 @@ const MEMBER_CACHE_MAX = 5_000;
 export const RESOLVED_CACHE_MS = 60_000;
 
 /**
+ * Resolvers vivos de este proceso, para olvidar un miembro cuando el panel vincula o
+ * desvincula a mano. El backend corre en un solo proceso (PM2 fork, instances: 1);
+ * con más procesos, los otros tardarían hasta RESOLVED_CACHE_MS / 5 min en enterarse.
+ */
+const liveResolvers = new Set<(memberId: number) => void>();
+
+/** Olvida lo cacheado de ese id_member (datos del miembro y cuenta resuelta). */
+export const forgetForumMember = (memberId: number): void => {
+  for (const forget of liveResolvers) forget(memberId);
+};
+
+/**
  * Resuelve a qué cuenta de la app entra un token del foro (ver forumLinkPolicy.ts).
  * Crea el vínculo la primera vez. Los datos del miembro (nombre, email, fecha de alta)
  * salen de la base del foro, no del token.
@@ -71,6 +83,10 @@ export const ForumAccountResolver = (deps: {
   const log = deps.log ?? ((m: string) => console.warn(m));
   const memberCache = new Map<number, { at: number; member: ForumMember | null }>();
   const resolvedCache = new Map<number, { at: number; userId: string }>();
+  liveResolvers.add((id) => {
+    memberCache.delete(id);
+    resolvedCache.delete(id);
+  });
 
   /** null = no existe; undefined = la base del foro no respondió (no se cachea). */
   const member = async (id: number): Promise<ForumMember | null | undefined> => {

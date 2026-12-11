@@ -4,7 +4,12 @@ import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
 import { UserNotExistException } from "../../../users/core/exceptions/UserNotExistException.js";
 import { MemberConflictException } from "../../core/exceptions/MemberConflictException.js";
 import { MemberNotFoundException } from "../../core/exceptions/MemberNotFoundException.js";
-import { IProvisionAppUserAndMemberAction } from "../../core/actions/ProvisionAppUserAndMemberAction.js";
+import {
+  ForumDuplicateException,
+  IProvisionAppUserAndMemberAction,
+} from "../../core/actions/ProvisionAppUserAndMemberAction.js";
+import { IAdminForumAccountLinkActions } from "../../core/actions/AdminForumAccountLinkActions.js";
+import { ForumLinkError } from "../../../forumLink/core/manualForumLink.js";
 import { IGetMemberBundleByAppUserIdAction } from "../../core/actions/GetMemberBundleByAppUserIdAction.js";
 import { IPatchForumLinkByAppUserIdAction } from "../../core/actions/PatchForumLinkByAppUserIdAction.js";
 import { IPatchMercadoPagoByAppUserIdAction } from "../../core/actions/PatchMercadoPagoByAppUserIdAction.js";
@@ -23,7 +28,8 @@ export const AdminMemberControllers = (
   getBundle: IGetMemberBundleByAppUserIdAction,
   patchForum: IPatchForumLinkByAppUserIdAction,
   patchMp: IPatchMercadoPagoByAppUserIdAction,
-  linkSub: ILinkSubscriptionForAppUserAction
+  linkSub: ILinkSubscriptionForAppUserAction,
+  forumLinks: IAdminForumAccountLinkActions
 ) => ({
   provision(req: Request, res: Response) {
     const adminUserId = adminIdFromReq(req);
@@ -69,9 +75,50 @@ export const AdminMemberControllers = (
       })
       .catch((error) => handleMemberError(res, error));
   },
+  getForumAccountLink(req: Request, res: Response) {
+    forumLinks
+      .status(req.params.appUserId)
+      .then((result) => SuccessResponse(res, 200, "Vínculo con el foro", result))
+      .catch((error) => handleMemberError(res, error));
+  },
+  previewForumMember(req: Request, res: Response) {
+    forumLinks
+      .previewMember(req.params.idMember)
+      .then((result) => SuccessResponse(res, 200, "Miembro del foro", result))
+      .catch((error) => handleMemberError(res, error));
+  },
+  linkForumAccount(req: Request, res: Response) {
+    const adminUserId = adminIdFromReq(req);
+    forumLinks
+      .link(req.params.appUserId, req.body, adminUserId)
+      .then((result) => SuccessResponse(res, 201, "Cuenta vinculada con el foro", result))
+      .catch((error) => handleMemberError(res, error));
+  },
+  unlinkForumAccount(req: Request, res: Response) {
+    const adminUserId = adminIdFromReq(req);
+    forumLinks
+      .unlink(req.params.appUserId, req.body, adminUserId)
+      .then((result) => SuccessResponse(res, 200, "Cuenta desvinculada del foro", result))
+      .catch((error) => handleMemberError(res, error));
+  },
 });
 
 function handleMemberError(res: Response, error: any) {
+  if (error instanceof ForumDuplicateException) {
+    // Como ErrorResponse, pero con los miembros del foro que coinciden (email enmascarado).
+    return res.status(409).json({
+      status: 409,
+      success: false,
+      msg: error.message,
+      code: error.code,
+      result: { forumCheck: error.forumCheck, needsConfirmation: true },
+      pagination: null,
+    });
+  }
+  if (error instanceof ForumLinkError) {
+    if (error.status >= 500) console.warn(`[ForumLink] panel: ${error.reason}`);
+    return ErrorResponse(res, error, error.status);
+  }
   if (error instanceof MemberConflictException) {
     return ErrorResponse(res, error, 409);
   }
