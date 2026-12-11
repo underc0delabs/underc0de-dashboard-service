@@ -6,6 +6,7 @@ node_modules
 !package-lock.json
 !tsconfig.json
 !tsconfig.*.json
+!scripts/challenges.example.json
 firebase-adminsdk*.json
 *-firebase-adminsdk*.json
 build/

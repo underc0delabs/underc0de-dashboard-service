@@ -12,6 +12,16 @@ export interface StreakSummary {
 const normalizeDays = (days: Iterable<string>): string[] =>
   Array.from(new Set(Array.from(days).filter(isDayString))).sort();
 
+/**
+ * Días que cuentan para la racha: los días con actividad en la app y los días en que jugó
+ * el reto del día (mandó al menos un intento, bien o mal). Por ahora suman las dos cosas,
+ * así nadie pierde la racha con el cambio.
+ */
+export const streakDays = (
+  activityDays: Iterable<string>,
+  challengeDays: Iterable<string> = [],
+): string[] => normalizeDays([...activityDays, ...challengeDays]);
+
 /** Largo de cada tramo de días consecutivos, en orden. */
 export const consecutiveRuns = (days: Iterable<string>): number[] => {
   const sorted = normalizeDays(days);

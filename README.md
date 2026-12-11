@@ -287,6 +287,21 @@ Vincular o desvincular olvida al instante el cache del resolver de ese id_member
 
 Migración: `20260404120000-create-internal-members.cjs`.
 
+## Reto del día (mini-CTF diario)
+
+Un reto por día (hora de Argentina), igual para todos, validado por flag `UC{...}`. Módulo `src/modules/challenges`.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/challenges/today` | **Usuario de la app.** Reto de hoy (enunciado markdown, categoría, dificultad, pista), mi estado (intentos usados/restantes, resuelto), cuántos lo resolvieron hoy y la explicación solo si ya lo resolví. Nunca trae el flag ni su hash. |
+| POST | `/challenges/today/attempt` | **Usuario de la app.** Body `{ flag, day? }` (flag ≤ 200). Máx. 10 intentos por usuario por día (en la base, atómico), 5/min por cuenta y 100 cada 10 min por IP. Cualquier incorrecto responde igual. `day` (opcional) evita gastar un intento si el día cambió (`UC-CHL-004`). Intentar cuenta para la racha; resolver suma 15 XP/puntos (uno por reto distinto, igual FREE y PRO). |
+| GET | `/challenges/history` | **Usuario de la app.** Mis últimos 7 días; la explicación de días anteriores (o de hoy si ya lo resolví). |
+| GET | `/challenges/today/public` | Sin sesión. Solo título, enunciado, categoría y dificultad de hoy (60/min por IP). |
+
+- Flags: solo se guarda `HMAC-SHA256(CHALLENGE_FLAG_SECRET, flagNormalizado)` y se compara en tiempo constante. Normalización: NFC, trim, prefijo `UC{` sin importar mayúsculas, el contenido tal cual (salvo `caseInsensitive`); si se escribe solo el contenido se envuelve en `UC{...}`.
+- Programación: el reto de cada día se elige una vez y queda fijo en `ChallengeSchedule` (el usado hace más tiempo primero, sin repetir el de ayer).
+- Banco: los flags en texto plano NO van al repo. Se cargan con `node build/jobs/challengesSeed.cli.js --file=/ruta/retos.json` (valida) y `--apply` (crea/actualiza por slug). Ejemplo para desarrollo: `scripts/challenges.example.json`.
+
 ## Licencia
 
 ISC

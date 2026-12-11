@@ -65,6 +65,13 @@ export const ERROR_CODES = {
   // Gamificación
   GAM_INVALID_MONTH: "UC-GAM-001", // ?month= no es YYYY-MM válido o es futuro
   GAM_INVALID_USER_ID: "UC-GAM-002", // :id de /users/:id/badges no es numérico
+  // Reto del día
+  CHL_INVALID_FLAG: "UC-CHL-001", // flag vacío, no es texto o supera el largo máximo
+  CHL_NO_ATTEMPTS_LEFT: "UC-CHL-002", // ya usó los intentos del día
+  CHL_ALREADY_SOLVED: "UC-CHL-003", // ya resolvió el reto de hoy
+  CHL_DAY_CHANGED: "UC-CHL-004", // la app mandó un día que ya no es hoy
+  CHL_NOT_AVAILABLE: "UC-CHL-005", // no hay retos cargados
+  CHL_NOT_CONFIGURED: "UC-CHL-503", // falta CHALLENGE_FLAG_SECRET en el servidor
   // Credencial en Wallet
   WAL_APPLE_NOT_CONFIGURED: "UC-WAL-001", // faltan variables de entorno de Apple Wallet
   WAL_GOOGLE_NOT_CONFIGURED: "UC-WAL-002", // faltan variables de entorno de Google Wallet

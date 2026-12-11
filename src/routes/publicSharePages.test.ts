@@ -115,3 +115,12 @@ test("withPlayInstallReferrer agrega el referrer sin romper la URL", () => {
 test("jsonForScript no deja cerrar el <script>", () => {
   assert.equal(jsonForScript("</script><b>"), '"\\u003c/script\\u003e\\u003cb\\u003e"');
 });
+
+test("invitación desde el reto del día: tiene su imagen y su texto", async () => {
+  const { inviteOgImagePath } = await import("./publicSharePages.js");
+  const { normalizeReferralChannel } = await import("../modules/referrals/core/referralPolicy.js");
+  assert.equal(normalizeReferralChannel("challenge"), "challenge");
+  assert.equal(inviteOgImagePath("challenge"), "/og/invite-challenge.png");
+  const { existsSync } = await import("node:fs");
+  assert.ok(existsSync(new URL("../../public/og/invite-challenge.png", import.meta.url)));
+});

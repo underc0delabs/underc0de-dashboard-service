@@ -211,6 +211,11 @@ const INVITE_COPY: Record<string, { title: (who: string) => string; description:
     description:
       "De script kiddie a leyenda: sumá XP participando en la comunidad hispana de hacking. Sumate con esta invitación.",
   },
+  challenge: {
+    title: who => `${who} resolvió el reto del día de Underc0de`,
+    description:
+      "Un mini-CTF por día para aprender seguridad informática en 5 minutos. ¿Te animás? Sumate con esta invitación.",
+  },
   profile: {
     title: who => `Mirá el perfil de ${who} en Underc0de`,
     description:

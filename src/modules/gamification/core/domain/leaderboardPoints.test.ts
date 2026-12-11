@@ -95,3 +95,11 @@ test("forumLevelFromProgress replica los cortes de la app", () => {
   assert.equal(forumLevelFromProgress(140), 4);
   assert.equal(forumLevelFromProgress("abc"), null);
 });
+
+test("reto del día: cada reto resuelto suma lo mismo para FREE y PRO, y menos que el foro", () => {
+  const result = computeMonthlyPoints({ challengesSolved: 3 });
+  assert.equal(result.challenges, 3 * LEADERBOARD_POINTS.challengeSolved);
+  assert.equal(result.total, result.challenges);
+  assert.ok(LEADERBOARD_POINTS.challengeSolved < LEADERBOARD_POINTS.forumReply);
+  assert.equal(computeMonthlyPoints({ challengesSolved: -2 }).total, 0);
+});

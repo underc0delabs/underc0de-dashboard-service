@@ -12,6 +12,8 @@ import { consecutiveRuns } from "./streaks.js";
  * - badge: cada insignia nueva obtenida en el mes.
  * - activeDay: cada día que abrió la app con sesión.
  * - streakWeekBonus: por cada 7 días seguidos dentro del mes (7, 14, 21, 28).
+ * - challengeSolved: cada reto del día resuelto (uno por día; un reto que se repite al
+ *   rotar el banco no vuelve a sumar). Igual para FREE y PRO.
  */
 export const LEADERBOARD_POINTS = {
   forumTopic: 40,
@@ -22,6 +24,7 @@ export const LEADERBOARD_POINTS = {
   badge: 25,
   activeDay: 2,
   streakWeekBonus: 10,
+  challengeSolved: 15,
 } as const;
 
 export const LEADERBOARD_TOP_SIZE = 50;
@@ -46,6 +49,8 @@ export interface MonthlyActivity {
   activeDays: string[];
   /** Actividad del foro por día. */
   forumDays: ForumDayActivity[];
+  /** Retos del día resueltos en el mes (distintos). */
+  challengesSolved: number;
 }
 
 export interface PointsBreakdown {
@@ -56,6 +61,7 @@ export interface PointsBreakdown {
   badges: number;
   activeDays: number;
   streakBonus: number;
+  challenges: number;
   total: number;
 }
 
@@ -104,6 +110,7 @@ export const computeMonthlyPoints = (
   const badges = safeCount(activity.badges) * LEADERBOARD_POINTS.badge;
   const activeDays = days.length * LEADERBOARD_POINTS.activeDay;
   const streakBonus = streakBonusPoints(days);
+  const challenges = safeCount(activity.challengesSolved) * LEADERBOARD_POINTS.challengeSolved;
   return {
     forum,
     raffles,
@@ -112,7 +119,8 @@ export const computeMonthlyPoints = (
     badges,
     activeDays,
     streakBonus,
-    total: forum + raffles + connections + events + badges + activeDays + streakBonus,
+    challenges,
+    total: forum + raffles + connections + events + badges + activeDays + streakBonus + challenges,
   };
 };
 

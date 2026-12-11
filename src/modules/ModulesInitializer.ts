@@ -18,6 +18,7 @@ import { ForumLibraryModuleInitializer } from "./forumLibrary/forumLibraryModule
 import { ForumBrowseModuleInitializer } from "./forumBrowse/forumBrowseModule.js"
 import { GamificationModuleInitializer } from "./gamification/gamificationModule.js"
 import { WalletModuleInitializer } from "./wallet/walletModule.js"
+import { ChallengeModuleInitializer } from "./challenges/challengeModule.js"
 
 const ModulesInitializer = (dependencyManager:DependencyManager) => {
     UserModuleInitializer(dependencyManager)
@@ -33,6 +34,7 @@ const ModulesInitializer = (dependencyManager:DependencyManager) => {
     ForumLibraryModuleInitializer(dependencyManager)
     ForumBrowseModuleInitializer(dependencyManager)
     GamificationModuleInitializer(dependencyManager)
+    ChallengeModuleInitializer(dependencyManager)
     PushNotificationModuleInitializer(dependencyManager)
     NotificationModuleInitializer(dependencyManager)
     SubscriptionPlanModuleInitializer(dependencyManager)

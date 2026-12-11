@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../../../server/DbConnection.js";
 import { recordDailyActivity } from "../../../userActivity/recordDailyActivity.js";
+import { streakDays } from "../../core/domain/streaks.js";
 
 /**
  * Acceso a datos de gamificación. SQL crudo y compatible con Postgres 9.2
@@ -64,6 +65,8 @@ export interface MonthlyRawData {
   eventCheckins: UserCountMap;
   badges: UserCountMap;
   activeDays: Map<number, string[]>;
+  /** Retos del día distintos resueltos en el rango (opcional para no romper dobles de test). */
+  challengesSolved?: UserCountMap;
 }
 
 export interface PublicLeaderboardUser {
@@ -208,16 +211,26 @@ export const GamificationRepository = (): IGamificationRepository => ({
   },
 
   async listActivityDays(userId) {
-    const rows = await select<{ day: unknown }>(
-      `SELECT "date" AS day FROM "UserDailyActivity" WHERE "userId" = :userId ORDER BY "date" ASC`,
-      { userId },
+    // Racha: días con actividad en la app + días en que jugó el reto del día.
+    const [activity, challenge] = await Promise.all([
+      select<{ day: unknown }>(
+        `SELECT "date" AS day FROM "UserDailyActivity" WHERE "userId" = :userId ORDER BY "date" ASC`,
+        { userId },
+      ),
+      select<{ day: unknown }>(
+        `SELECT "day" AS day FROM "ChallengeAttempts" WHERE "userId" = :userId AND attempts > 0`,
+        { userId },
+      ).catch(() => [] as { day: unknown }[]),
+    ]);
+    return streakDays(
+      activity.map((row) => toDayString(row.day)),
+      challenge.map((row) => toDayString(row.day)),
     );
-    return rows.map((row) => toDayString(row.day));
   },
 
   async getMonthlyRawData({ start, end, firstDay, nextMonthFirstDay }) {
     const replacements = { start, end, firstDay, nextMonthFirstDay };
-    const [raffles, connections, events, badges, days] = await Promise.all([
+    const [raffles, connections, events, badges, days, challenges] = await Promise.all([
       select<{ userId: unknown; n: unknown }>(
         `SELECT "userId", COUNT(*) AS n FROM "RaffleParticipants"
           WHERE "enteredAt" >= :start AND "enteredAt" < :end
@@ -259,6 +272,16 @@ export const GamificationRepository = (): IGamificationRepository => ({
           WHERE "date" >= :firstDay AND "date" < :nextMonthFirstDay`,
         replacements,
       ),
+      // Retos distintos: uno que se repite al rotar el banco no vuelve a sumar en el mes.
+      select<{ userId: unknown; n: unknown }>(
+        `SELECT "userId", COUNT(DISTINCT "challengeId") AS n FROM "ChallengeAttempts"
+          WHERE correct = true AND "solvedAt" >= :start AND "solvedAt" < :end
+          GROUP BY "userId"`,
+        replacements,
+      ).catch((error) => {
+        console.warn("[GAMIFICATION] Sin datos del reto del día:", error instanceof Error ? error.message : error);
+        return [] as { userId: unknown; n: unknown }[];
+      }),
     ]);
 
     const activeDays = new Map<number, string[]>();
@@ -276,6 +299,7 @@ export const GamificationRepository = (): IGamificationRepository => ({
       eventCheckins: toCountMap(events),
       badges: toCountMap(badges),
       activeDays,
+      challengesSolved: toCountMap(challenges),
     };
   },
 
