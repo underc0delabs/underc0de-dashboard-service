@@ -3,6 +3,7 @@ import { IUserRepository } from "../../../users/core/repository/IMongoUserReposi
 import { ISubscriptionPlanRepository } from "../repository/ISubscriptionPlanRepository.js";
 import { ISyncSubscriptionByPreapprovalIdAction } from "./SyncSubscriptionByPreapprovalIdAction.js";
 import { resolveIsProAfterMpSync } from "../../../users/core/domain/userVipPolicy.js";
+import { planRowGivesPro } from "../domain/mpPlanKind.js";
 
 const toRow = (p: any) => (p?.toJSON ? p.toJSON() : p);
 
@@ -39,7 +40,9 @@ const pickLatestMercadoPagoActivePlan = (plans: any[] | undefined): any | null =
         p?.status === "ACTIVE" &&
         p?.mpPreapprovalId &&
         !String(p.mpPreapprovalId).startsWith("owner-") &&
-        String(p?.provider ?? "mercadopago") !== "apple",
+        String(p?.provider ?? "mercadopago") !== "apple" &&
+        // Cancelar el PRO desde la app nunca cancela una suscripción Empresa Amiga.
+        planRowGivesPro(p),
     );
   if (actives.length === 0) return null;
   return actives.reduce((best: any, p: any) => {

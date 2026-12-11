@@ -16,6 +16,15 @@ import {
   resolveIsProAfterMpSync,
   userHasActiveInternalGrant,
 } from "../../../users/core/domain/userVipPolicy.js";
+import {
+  classifyMpPreapproval,
+  effectivePlanKind,
+  logUnknownPlanKind,
+  mpPlanKindColumns,
+  mpSubscriptionGivesPro,
+  planRowGivesPro,
+  readMpPlanKindConfig,
+} from "../domain/mpPlanKind.js";
 
 /**
  * `preapproval/search` puede devolver una lista incompleta; antes de cancelar un plan ACTIVE que
@@ -190,6 +199,8 @@ export const SyncMercadoPagoSubscriptionsAction = (
       let subscriptionsUpdated = 0;
       let paymentsSaved = 0;
       let subscriptionsFailed = 0;
+      const planKindConfig = readMpPlanKindConfig();
+      const planKindCounts: Record<string, number> = { pro: 0, empresa_amiga: 0, unknown: 0 };
 
       if (mpSubscriptions.length > 0) {
       for (const mpSub of mpSubscriptions) {
@@ -248,6 +259,12 @@ export const SyncMercadoPagoSubscriptionsAction = (
           }
         }
 
+        // PRO o Empresa Amiga (Empresa Amiga no da PRO). Ver mpPlanKind.ts.
+        const classification = classifyMpPreapproval(mpSub, planKindConfig);
+        logUnknownPlanKind("MP SYNC", preapprovalId, classification);
+        const planKind = effectivePlanKind(classification, existing);
+        planKindCounts[planKind ?? "unknown"]++;
+
         const subscriptionPayload = {
           userId: user?.id ?? existingUserId ?? null,
           status: mapMpDetailStatusToModel(mpSub.status),
@@ -255,6 +272,7 @@ export const SyncMercadoPagoSubscriptionsAction = (
           nextPaymentDate: calculateNextPaymentDateFromMpDetail(mpSub),
           mpPreapprovalId: preapprovalId,
           provider: "mercadopago",
+          ...mpPlanKindColumns(classification),
         };
         let persistedSubscription;
         if (!existing) {
@@ -278,7 +296,7 @@ export const SyncMercadoPagoSubscriptionsAction = (
           const plans = (freshUser as any)?.subscriptionPlans ?? [];
           const userUpdatePayload: Record<string, unknown> = {
             is_pro: resolveIsProAfterMpSync(
-              subscriptionPayload.status === "ACTIVE",
+              mpSubscriptionGivesPro(subscriptionPayload.status, planKind),
               plans,
               preapprovalId
             ),
@@ -367,13 +385,21 @@ export const SyncMercadoPagoSubscriptionsAction = (
           (p: any) => p.status === "ACTIVE" && p.provider === "apple"
         );
         if (hasActiveApple) continue;
+        // Empresa Amiga autorizada no da PRO (tipo desconocido sí: no se quita por duda).
         const hasActiveInMp = plans.some(
           (p: any) =>
             p.status === "ACTIVE" &&
-            mpAuthorizedIds.has(String(p.mpPreapprovalId ?? ""))
+            mpAuthorizedIds.has(String(p.mpPreapprovalId ?? "")) &&
+            planRowGivesPro(p)
         );
         if (hasActiveInMp) continue;
 
+        const onlyEmpresaAmiga = plans.some(
+          (p: any) =>
+            p.status === "ACTIVE" &&
+            mpAuthorizedIds.has(String(p.mpPreapprovalId ?? "")) &&
+            !planRowGivesPro(p)
+        );
         await cancelUserStaleActiveMpPlans(
           userJson.id,
           mpAuthorizedIds,
@@ -384,9 +410,12 @@ export const SyncMercadoPagoSubscriptionsAction = (
           String(userJson.id)
         );
         revokedCount++;
-        console.log("[MP SYNC] Revoked is_pro (no active subscription in MP)", {
-          userId: userJson.id,
-        });
+        console.log(
+          onlyEmpresaAmiga
+            ? "[MP SYNC] Revoked is_pro (solo tiene Empresa Amiga, que no da PRO)"
+            : "[MP SYNC] Revoked is_pro (no active subscription in MP)",
+          { userId: userJson.id }
+        );
       }
 
       return {
@@ -397,6 +426,7 @@ export const SyncMercadoPagoSubscriptionsAction = (
         usersRevoked: revokedCount,
         stalePlansCancelled,
         subscriptionsFailed,
+        planKinds: planKindCounts,
       };
   }
 };

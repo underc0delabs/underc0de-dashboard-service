@@ -67,6 +67,24 @@ const SubscriptionPlan = sequelize.define("SubscriptionPlan", {
       type: DataTypes.DATE,
       allowNull: true,
     },
+    /** Tipo de plan de MP: "pro" | "empresa_amiga" | null (desconocido). Ver mpPlanKind.ts. */
+    planKind: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
+    },
+    /** Monto mensual del preapproval (auto_recurring.transaction_amount). */
+    mpAmount: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: true,
+    },
+    mpReason: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    mpPreapprovalPlanId: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+    },
   });
 
 export default SubscriptionPlan;

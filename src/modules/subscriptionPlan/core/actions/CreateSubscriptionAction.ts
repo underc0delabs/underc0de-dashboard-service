@@ -23,6 +23,7 @@ import {
   mapMpDetailStatusToModel,
 } from "../domain/subscriptionStatusPolicy.js";
 import { isMpManagedPreapprovalId } from "../domain/subscriptionPlanHelpers.js";
+import { PRO_CHECKOUT_REASON } from "../domain/mpPlanKind.js";
 import { buildExternalReference } from "../domain/mercadoPagoOwnership.js";
 
 /**
@@ -225,6 +226,10 @@ export const CreateSubscriptionAction = (
           status: modelStatus,
           startedAt: new Date(),
           mpPreapprovalId: id,
+          // Este backend solo crea checkouts de PRO (ver mpPlanKind.ts).
+          planKind: "pro",
+          mpAmount: Number.isFinite(transactionAmount) && transactionAmount > 0 ? transactionAmount : null,
+          mpReason: PRO_CHECKOUT_REASON,
         } as any);
         return {
           init_point,

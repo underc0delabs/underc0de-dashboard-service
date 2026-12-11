@@ -14,6 +14,8 @@ import { runRafflesSync } from "../jobs/runRafflesSync.js";
 import { runGamificationBadgesSweep } from "../jobs/gamificationBadges.cron.js";
 import { runAppleSubscriptionExpiry } from "../jobs/appleSubscriptionExpiry.cron.js";
 import { runNotificationsScan } from "../jobs/notifications.cron.js";
+import { runProCheckoutReminder } from "../jobs/proCheckoutReminder.cron.js";
+import { requireCronSecret } from "../middlewares/cronSecret.js";
 
 type SyncStatus = "idle" | "running" | "completed" | "failed";
 
@@ -264,6 +266,34 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[NOTIFICATIONS JOB] HTTP cron failed:", message);
       return res.status(500).json({ status: 500, success: false, msg: message, result: null });
+    }
+  });
+
+  /**
+   * Recordatorio de checkout de PRO abandonado (mismo trabajo que el cron diario de las 19:00).
+   * Solo con X-Cron-Secret. `?dryRun=1` devuelve solo conteos, sin enviar nada. La respuesta no
+   * incluye ids ni datos de usuarios.
+   */
+  let proReminderRunning = false;
+  router.post("/pro-checkout-reminder", requireCronSecret, async (req: Request, res: Response) => {
+    const dryRun = ["1", "true"].includes(String(req.query.dryRun ?? "").toLowerCase());
+    if (proReminderRunning) {
+      return res.status(409).json({ status: 409, success: false, msg: "Ya hay una corrida en curso", result: null });
+    }
+    proReminderRunning = true;
+    try {
+      const result = await runProCheckoutReminder(dependencyManager, { dryRun });
+      return res.status(200).json({
+        status: 200,
+        success: true,
+        msg: dryRun ? "Dry-run: no se envió nada" : "Recordatorios procesados",
+        result: { ...result, finishedAt: new Date().toISOString() },
+      });
+    } catch (error) {
+      console.error("[PRO REMINDER] HTTP cron failed:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ status: 500, success: false, msg: "Error procesando recordatorios", result: null });
+    } finally {
+      proReminderRunning = false;
     }
   });
 

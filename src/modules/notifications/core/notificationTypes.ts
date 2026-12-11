@@ -7,6 +7,8 @@ export const NOTIFICATION_TYPES = [
   "benefit_new",
   "event_reminder",
   "forum_reply",
+  /** Recordatorio de checkout de PRO sin terminar (jobs/proCheckoutReminder.cron.ts). */
+  "pro_checkout_reminder",
   "generic",
 ] as const;
 
@@ -38,6 +40,8 @@ export const preferenceKeyForType = (
     case "raffle_result":
       return "raffles";
     case "benefit_new":
+    // Aviso comercial (PRO): quien apagó "beneficios" no lo recibe.
+    case "pro_checkout_reminder":
       return "benefits";
     case "event_reminder":
       return "events";

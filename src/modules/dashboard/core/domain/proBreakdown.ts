@@ -3,6 +3,7 @@ import {
   isMpManagedPreapprovalId,
 } from "../../../subscriptionPlan/core/domain/subscriptionPlanHelpers.js";
 import { userHasActiveInternalGrant } from "../../../users/core/domain/userVipPolicy.js";
+import { planRowGivesPro } from "../../../subscriptionPlan/core/domain/mpPlanKind.js";
 
 /**
  * Origen del PRO de un usuario ya mapeado con `mapUserWithSubscriptionInfo`
@@ -18,8 +19,9 @@ export type ProSource =
 
 const toRow = (p: any) => (p && typeof p.toJSON === "function" ? p.toJSON() : p);
 
+/** Solo planes que pueden dar PRO (Empresa Amiga no cuenta como origen del PRO). */
 const latestByStatus = (plans: any[], status: string): any | null => {
-  const rows = plans.map(toRow).filter((p) => p?.status === status);
+  const rows = plans.map(toRow).filter((p) => p?.status === status && planRowGivesPro(p));
   if (!rows.length) return null;
   return rows.reduce((best, p) => {
     const bt = best?.createdAt ? new Date(best.createdAt).getTime() : 0;

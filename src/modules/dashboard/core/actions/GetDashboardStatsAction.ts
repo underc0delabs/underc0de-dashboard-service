@@ -1,6 +1,7 @@
 import type { IUserRepository } from "../../../users/core/repository/IMongoUserRepository.js";
 import type { IDashboardStatsRepository } from "../../infrastructure/repository/DashboardStatsRepository.js";
 import { TZ } from "../../infrastructure/repository/DashboardStatsRepository.js";
+import { isEmpresaAmigaForReport } from "../../../subscriptionPlan/core/domain/mpPlanKind.js";
 import {
   activeMercadoPagoPlan,
   classifyProSource,
@@ -202,13 +203,14 @@ export const GetDashboardStatsAction = (
       .sort((a, b) => a.daysFromToday - b.daysFromToday);
 
     // ---- Miembros que pagan por Mercado Pago (número principal del dashboard) ----
-    // Membresía PRO vs. Empresa Amiga: se distinguen por el monto del último cobro
-    // (Empresa Amiga cuesta 10 veces más). Personas = usuarios distintos + suscripciones
-    // sin usuario vinculado (cada una es un pagador que todavía no está asociado).
+    // Membresía PRO vs. Empresa Amiga: misma regla que decide el PRO (mpPlanKind.ts): el tipo
+    // guardado por el sync de MP y, si todavía no se clasificó, el monto. Personas = usuarios
+    // distintos + suscripciones sin usuario vinculado (pagadores todavía no asociados).
     const proPrice = Number((mercadoPago as any)?.price ?? 0) || 3000;
-    const isCompany = (a: number) => a > proPrice * 3;
-    const mpPro = activeMp.filter((s) => !isCompany(s.lastAmount));
-    const mpCompanies = activeMp.filter((s) => isCompany(s.lastAmount));
+    const isCompany = (s: (typeof activeMp)[number]) =>
+      isEmpresaAmigaForReport({ planKind: s.planKind, amount: s.mpAmount ?? s.lastAmount });
+    const mpPro = activeMp.filter((s) => !isCompany(s));
+    const mpCompanies = activeMp.filter((s) => isCompany(s));
     const linkedProUsers = new Set(mpPro.filter((s) => s.userId != null).map((s) => s.userId));
     const unlinkedPro = mpPro.filter((s) => s.userId == null).length;
     const linkedProSubs = mpPro.length - unlinkedPro;
@@ -230,8 +232,8 @@ export const GetDashboardStatsAction = (
     // no pagaron este mes y cuyo próximo cobro cae dentro del mes (incluye atrasados).
     // Estimado = cobrado + falta.
     const pending = activeMp.filter((s) => !s.paidThisMonth && s.dueThisMonth);
-    const pendingPro = pending.filter((s) => !isCompany(s.lastAmount));
-    const pendingCompanies = pending.filter((s) => isCompany(s.lastAmount));
+    const pendingPro = pending.filter((s) => !isCompany(s));
+    const pendingCompanies = pending.filter((s) => isCompany(s));
     const collected = Math.round(Number(revenueTotals.thisMonth) || 0);
     const toCollect = sumAmounts(pending);
     const monthCollection = {

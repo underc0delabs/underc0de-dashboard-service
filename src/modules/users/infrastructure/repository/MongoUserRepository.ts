@@ -12,6 +12,7 @@ import {
 } from "../../../../helpers/userLookupNormalize.js";
 import { isInternalPreapprovalId } from "../../../subscriptionPlan/core/domain/subscriptionPlanHelpers.js";
 import { resolveUserVip, buildPendingSubscriptionView } from "../../core/domain/userVipPolicy.js";
+import { planRowGivesPro } from "../../../subscriptionPlan/core/domain/mpPlanKind.js";
 import { notifyWalletPassMaybeChanged } from "../../../../services/wallet/walletPassChangeHook.js";
 
 const flattenInternalMember = (userJson: Record<string, unknown>) => {
@@ -32,13 +33,18 @@ const toPlanRow = (sub: any) =>
   sub && typeof sub.toJSON === "function" ? sub.toJSON() : sub;
 
 /**
+ * Solo cuentan planes que pueden dar PRO: una suscripción Empresa Amiga no es la "suscripción"
+ * del usuario ni le da PRO (ni vigente ni cancelada en período).
+ *
  * Con más de un plan ACTIVE (p. ej. reactivación desde el panel sin cerrar el anterior),
  * `.find` devolvía el primero por id y podía seguir mostrando "expirado" si ese registro
  * tenía fechas viejas. Tomamos el ACTIVE más reciente por createdAt.
  */
 export const pickLatestActiveSubscription = (plans: any[] | undefined): any | null => {
   if (!plans?.length) return null;
-  const actives = plans.map(toPlanRow).filter((p: any) => p?.status === "ACTIVE");
+  const actives = plans
+    .map(toPlanRow)
+    .filter((p: any) => p?.status === "ACTIVE" && planRowGivesPro(p));
   if (actives.length === 0) return null;
   return actives.reduce((best: any, p: any) => {
     const bt = best?.createdAt ? new Date(best.createdAt).getTime() : 0;
@@ -53,7 +59,7 @@ export const pickLatestCancelledSubscription = (plans: any[] | undefined): any |
   if (!plans?.length) return null;
   const cancelled = plans
     .map(toPlanRow)
-    .filter((p: any) => p?.status === "CANCELLED");
+    .filter((p: any) => p?.status === "CANCELLED" && planRowGivesPro(p));
   if (cancelled.length === 0) return null;
   return cancelled.reduce((best: any, p: any) => {
     const bt = best?.createdAt ? new Date(best.createdAt).getTime() : 0;

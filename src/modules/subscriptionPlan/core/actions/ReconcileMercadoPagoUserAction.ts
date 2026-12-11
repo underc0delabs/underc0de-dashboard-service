@@ -15,6 +15,14 @@ import {
 import { mapMpDetailStatusToModel } from "../domain/subscriptionStatusPolicy.js";
 import { resolveMercadoPagoPreapprovalForReconcile } from "../domain/resolveMercadoPagoPreapprovalForReconcile.js";
 import { resolveIsProAfterMpSync } from "../../../users/core/domain/userVipPolicy.js";
+import {
+  classifyMpPreapproval,
+  effectivePlanKind,
+  logUnknownPlanKind,
+  mpPlanKindColumns,
+  mpSubscriptionGivesPro,
+  planRowGivesPro,
+} from "../domain/mpPlanKind.js";
 
 const demoteOtherActiveSubscriptions = async (
   userId: number | string,
@@ -32,6 +40,9 @@ const demoteOtherActiveSubscriptions = async (
     const plan = (row as any).toJSON?.() ?? row;
     const id = plan.id ?? plan.dataValues?.id;
     if (isInternalPreapprovalId(plan.mpPreapprovalId)) continue;
+    if (String(plan.provider ?? "").toLowerCase() === "apple") continue;
+    // Empresa Amiga es otra suscripción: no se cancela al reconciliar el PRO.
+    if (!planRowGivesPro(plan)) continue;
     if (id == null || String(id) === String(exceptSubscriptionId)) continue;
     await subscriptionPlanRepository.edit({ status: "CANCELLED" } as any, String(id));
   }
@@ -155,6 +166,13 @@ export const ReconcileMercadoPagoUserAction = (
       mpPreapprovalId: preapprovalId,
     });
 
+    const classification = classifyMpPreapproval(detail);
+    logUnknownPlanKind("MP reconcile user", preapprovalId, classification);
+    const givesPro = mpSubscriptionGivesPro(
+      mappedStatus,
+      effectivePlanKind(classification, existing)
+    );
+
     const subscriptionPayload = {
       userId: targetUserId,
       status: mappedStatus,
@@ -162,6 +180,7 @@ export const ReconcileMercadoPagoUserAction = (
       nextPaymentDate: calculateNextPaymentDateFromMpDetail(detail),
       mpPreapprovalId: preapprovalId,
       provider: "mercadopago",
+      ...mpPlanKindColumns(classification),
     };
 
     let persistedSubscription: any;
@@ -182,16 +201,19 @@ export const ReconcileMercadoPagoUserAction = (
       (persistedSubscription as any).toJSON?.()?.id ??
       jsonPlans.find((p: any) => String(p.mpPreapprovalId) === preapprovalId)?.id;
 
-    await demoteOtherActiveSubscriptions(
-      targetUserId,
-      persistedId,
-      subscriptionPlanRepository
-    );
+    // Solo una suscripción PRO que queda ACTIVE reemplaza a las demás PRO de MP (como el webhook).
+    if (givesPro) {
+      await demoteOtherActiveSubscriptions(
+        targetUserId,
+        persistedId,
+        subscriptionPlanRepository
+      );
+    }
 
     const refreshedUser = await userRepository.getById(String(targetUserId));
     const userPlans = (refreshedUser as any)?.subscriptionPlans ?? [];
     const resolvedIsPro = resolveIsProAfterMpSync(
-      mappedStatus === "ACTIVE",
+      givesPro,
       userPlans,
       preapprovalId
     );

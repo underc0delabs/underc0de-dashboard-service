@@ -13,6 +13,13 @@ import {
   proveMpOwnership,
 } from "../../../subscriptionPlan/core/domain/mercadoPagoOwnership.js";
 import { resolveIsProAfterMpSync } from "../domain/userVipPolicy.js";
+import {
+  classifyMpPreapproval,
+  effectivePlanKind,
+  logUnknownPlanKind,
+  mpPlanKindColumns,
+  mpSubscriptionGivesPro,
+} from "../../../subscriptionPlan/core/domain/mpPlanKind.js";
 import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
 
 /**
@@ -161,6 +168,14 @@ export const LinkSubscriptionAction = (
         );
       }
 
+      // Vincular una suscripción Empresa Amiga no da PRO (ver mpPlanKind.ts).
+      const classification = classifyMpPreapproval(detail);
+      logUnknownPlanKind("LinkSubscription", preapprovalId, classification);
+      const givesPro = mpSubscriptionGivesPro(
+        mappedStatus,
+        effectivePlanKind(classification, subscription)
+      );
+
       const subscriptionPayload = {
         userId: Number(userId),
         status: mappedStatus,
@@ -169,6 +184,7 @@ export const LinkSubscriptionAction = (
         ),
         nextPaymentDate: calculateNextPaymentDate(detail),
         mpPreapprovalId: preapprovalId,
+        ...mpPlanKindColumns(classification),
       };
 
       let subscriptionId: number;
@@ -194,7 +210,7 @@ export const LinkSubscriptionAction = (
       // is_pro sobre todas las suscripciones del usuario: vincular un PENDING no baja un PRO vigente.
       const refreshed = await UserRepository.getById(userId);
       const plans = (refreshed as any)?.subscriptionPlans ?? (user as any).subscriptionPlans ?? [];
-      const isPro = resolveIsProAfterMpSync(mappedStatus === "ACTIVE", plans, preapprovalId);
+      const isPro = resolveIsProAfterMpSync(givesPro, plans, preapprovalId);
 
       const payerId = (detail as any).payer_id;
       const payerEmail = mpPayerEmail(detail);

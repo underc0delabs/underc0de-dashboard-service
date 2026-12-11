@@ -12,6 +12,14 @@ import {
 import {
   resolveIsProAfterMpSync,
 } from "../../../users/core/domain/userVipPolicy.js";
+import {
+  classifyMpPreapproval,
+  effectivePlanKind,
+  logUnknownPlanKind,
+  mpPlanKindColumns,
+  mpSubscriptionGivesPro,
+  planRowGivesPro,
+} from "../domain/mpPlanKind.js";
 
 const logWebhook = (msg: string, extra?: Record<string, unknown>) => {
   console.warn(`[SubscriptionWebhook] ${msg}`, extra ? JSON.stringify(extra) : "");
@@ -34,6 +42,8 @@ const demoteOtherActiveSubscriptions = async (
     const plan = (row as any).toJSON?.() ?? row;
     if (isInternalPreapprovalId(plan.mpPreapprovalId)) continue;
     if (String(plan.provider ?? "").toLowerCase() === "apple") continue;
+    // Empresa Amiga es otra suscripción (no reemplaza ni es reemplazada por PRO).
+    if (!planRowGivesPro(plan)) continue;
     if (id == null || String(id) === String(exceptSubscriptionId)) continue;
     await subscriptionPlanRepository.edit({ status: "CANCELLED" } as any, String(id));
   }
@@ -74,17 +84,23 @@ export const SyncSubscriptionByPreapprovalIdAction = (
       const currentStatus = String(subJson.status ?? "");
       const mappedStatus: SubscriptionPlanStatus =
         mapMpDetailStatusToModel(mpStatusRaw);
+      const classification = classifyMpPreapproval(detail);
+      logUnknownPlanKind("SubscriptionWebhook", preapprovalId, classification);
+      const planKind = effectivePlanKind(classification, subJson);
+      const givesPro = mpSubscriptionGivesPro(mappedStatus, planKind);
+      const kindChanged =
+        classification.kind != null && classification.kind !== (subJson.planKind ?? null);
 
       // MP es la fuente de verdad (detalle consultado en vivo): un authorized
       // reactiva filas CANCELLED/PAYMENT_FAILED (p. ej. tras pausa o checkout reemplazado).
 
-      if (currentStatus === mappedStatus) {
+      if (currentStatus === mappedStatus && !kindChanged) {
         const userId = subJson.userId;
         if (userId) {
           const user = await userRepository.getById(String(userId));
           const plans = (user as any)?.subscriptionPlans ?? [];
           const expectPro = resolveIsProAfterMpSync(
-            mappedStatus === "ACTIVE",
+            givesPro,
             plans,
             preapprovalId
           );
@@ -112,7 +128,7 @@ export const SyncSubscriptionByPreapprovalIdAction = (
       // cancelado/pausado no dice nada de las otras: no se tocan (antes se cancelaba la ACTIVE
       // vigente y el usuario perdía el PRO aunque siguiera pagando).
       if (subJson.userId) {
-        if (mappedStatus === "ACTIVE") {
+        if (givesPro) {
           await demoteOtherActiveSubscriptions(
             Number(subJson.userId),
             subJson.id,
@@ -128,6 +144,7 @@ export const SyncSubscriptionByPreapprovalIdAction = (
           ...subJson,
           status: mappedStatus,
           ...(nextPaymentDate ? { nextPaymentDate } : {}),
+          ...mpPlanKindColumns(classification),
         } as any,
         String(subJson.id)
       );
@@ -137,7 +154,7 @@ export const SyncSubscriptionByPreapprovalIdAction = (
         if (user) {
           const plans = (user as any)?.subscriptionPlans ?? [];
           const isPro = resolveIsProAfterMpSync(
-            mappedStatus === "ACTIVE",
+            givesPro,
             plans,
             preapprovalId
           );
@@ -160,7 +177,7 @@ export const SyncSubscriptionByPreapprovalIdAction = (
       return {
         success: true,
         subscription_status: mappedStatus,
-        user_is_pro: mappedStatus === "ACTIVE",
+        user_is_pro: givesPro,
       };
     },
   };
