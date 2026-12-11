@@ -117,9 +117,12 @@ const cancelUserStaleActiveMpPlans = async (
 };
 
 /**
- * Dueño probado de un preapproval sin usuario. Orden: external_reference (lo pone el backend al
- * crear el checkout), payer_id ya vinculado a una cuenta, email del pagador = email de la cuenta.
- * Nunca por `mercadopago_email` (lo escribe el usuario: cualquiera puede poner el de otro).
+ * Dueño probado de un preapproval sin usuario: solo el external_reference (lo pone el backend al
+ * crear el checkout; el pagador no lo elige).
+ * Nunca por email (ni `mercadopago_email`, que escribe el usuario, ni el email de la cuenta, que
+ * viene del foro sin verificar) ni por `mpPayerId`: no se puede saber si ese payer_id quedó
+ * vinculado con una prueba fuerte (antes se vinculaba por email). Esos casos se loguean para
+ * revisarlos y vincularlos a mano desde el panel.
  */
 export const findProvenOwner = async (
   mpSub: any,
@@ -128,17 +131,26 @@ export const findProvenOwner = async (
 ): Promise<any | null> => {
   const refUserId = parseExternalReferenceUserId(mpSub?.external_reference);
   if (refUserId != null) {
-    // Si la referencia es nuestra pero el usuario no existe, no se cae a otros criterios.
     return (await userRepository.getById(refUserId)) ?? null;
   }
+  const hints: Record<string, unknown> = {};
   if (mpSub?.payer_id != null) {
     const byPayer = await userRepository.getOne({ mpPayerId: String(mpSub.payer_id) });
-    if (byPayer) return byPayer;
+    const id = (byPayer as any)?.id ?? (byPayer as any)?.toJSON?.()?.id;
+    if (id != null) hints.candidatoPorPayerId = id;
   }
   const email = mpPayerEmail({ payer_email: payerEmail });
   if (email) {
     const byEmail = await userRepository.getOneByEmailIgnoreCase(email);
-    if (byEmail) return byEmail;
+    if (byEmail?.id != null) hints.candidatoPorEmailDeCuenta = byEmail.id;
+  }
+  if (Object.keys(hints).length) {
+    // Sin email ni payer_id en el log: solo ids internos para revisar a mano en el panel.
+    console.warn("[MP SYNC] suscripción sin dueño ni external_reference; vincular a mano si corresponde", {
+      preapprovalId: String(mpSub?.id ?? ""),
+      status: mpSub?.status,
+      ...hints,
+    });
   }
   return null;
 };
@@ -217,9 +229,8 @@ export const SyncMercadoPagoSubscriptionsAction = (
           )?.trim?.();
         }
 
-        // Dueño: si la fila ya tiene usuario, se respeta. Si no, solo se asigna con prueba:
-        // external_reference del checkout, payer_id ya vinculado o email del pagador igual al
-        // email de la cuenta. El `mercadopago_email` lo escribe el usuario y no prueba nada.
+        // Dueño: si la fila ya tiene usuario, se respeta. Si no, solo se asigna por el
+        // external_reference del checkout. Ni emails ni payer_id (ver findProvenOwner).
         let user =
           existingUserId != null
             ? await userRepository.getById(String(existingUserId))

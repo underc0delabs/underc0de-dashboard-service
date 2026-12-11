@@ -27,7 +27,7 @@ export class SubscriptionLinkException extends CodedError {
 }
 
 export const LINK_GENERIC_MESSAGE =
-  "No pudimos vincular esa suscripción a tu cuenta. Verificá que esté activa y que la hayas pagado con el email de tu cuenta de Underc0de. Si la pagaste con otro email, escribinos a soporte para vincularla.";
+  "No pudimos vincular esa suscripción a tu cuenta. Verificá que esté activa y que la hayas iniciado desde la app. Si la pagaste por otro medio, escribinos a soporte para vincularla.";
 
 export interface ILinkSubscriptionAction {
   execute: (body: {
@@ -116,7 +116,7 @@ export const LinkSubscriptionAction = (
         if (linkedUserId != null && String(linkedUserId) !== userId) return null;
         const proof = adminOverride
           ? "admin"
-          : proveMpOwnership({ userId, appEmail: userEmail, detail, linkedUserId });
+          : proveMpOwnership({ userId, detail, linkedUserId });
         if (!proof) return null;
         const mappedStatus = mapMpDetailStatusToModel((detail as any).status);
         if (mappedStatus !== "ACTIVE" && mappedStatus !== "PENDING") return null;
@@ -127,10 +127,10 @@ export const LinkSubscriptionAction = (
       let verified: Awaited<ReturnType<typeof verify>> = null;
 
       if (lookupByEmail) {
-        // Por email solo se busca el email de la propia cuenta (el único que prueba algo sin
-        // external_reference). Con otro email se responde lo mismo SIN consultar MP: si no, el
-        // tiempo de respuesta revelaría si ese email tiene suscripciones (oráculo por timing).
-        // Quien pagó con otro email vincula por código o lo hace el panel.
+        // Por email solo se busca el email de la propia cuenta, y el email NO es prueba: solo
+        // aparecen las que tienen external_reference del usuario o fila propia. Con otro email se
+        // responde lo mismo SIN consultar MP (si no, el tiempo de respuesta revelaría si ese email
+        // paga). Las suscripciones viejas sin dueño las vincula el panel (adminOverride).
         if (!adminOverride && codeOrEmail.toLowerCase() !== userEmail) {
           throw new SubscriptionLinkException();
         }

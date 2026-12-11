@@ -1,14 +1,15 @@
 /**
  * Quién es dueño de una suscripción (preapproval) de Mercado Pago.
  *
- * Una suscripción solo se asocia a una cuenta de la app con una prueba:
+ * Una suscripción solo se asocia automáticamente a una cuenta de la app con una prueba fuerte:
  *  - la fila local ya pertenece a ese usuario (la creó él desde la app);
- *  - el `external_reference` del preapproval es el de ese usuario (lo manda el backend al crear el
- *    checkout con el token de la cuenta cobradora; el pagador no lo puede elegir);
- *  - o el email del pagador en Mercado Pago es el email de la cuenta de la app.
+ *  - o el `external_reference` del preapproval es el de ese usuario (lo manda el backend al crear
+ *    el checkout con el token de la cuenta cobradora; el pagador no lo puede elegir).
  *
- * El `mercadopago_email` que escribe el usuario NO es prueba: cualquiera puede escribir el email
- * de otra persona.
+ * Ningún email es prueba: ni el `mercadopago_email` que escribe el usuario ni el email de la
+ * cuenta, que viene del foro y SMF no lo verifica (alguien puede registrar en el foro el email de
+ * un pagador y darse de alta en la app). Las suscripciones viejas sin dueño ni
+ * external_reference se vinculan a mano desde el panel.
  */
 
 /** Ids de preapproval de MP: charset conservador, sin `/`, `?`, `#`, `.` ni espacios. */
@@ -45,16 +46,14 @@ export const mpPayerEmail = (detail: any): string =>
     detail?.payer_email || detail?.payer_email_address || detail?.payer?.email
   );
 
-export type OwnershipProof = "owner_row" | "external_reference" | "payer_email";
+export type OwnershipProof = "owner_row" | "external_reference";
 
 /**
  * Devuelve la prueba de que `userId` es dueño del preapproval, o null si no la hay.
- * Si la fila local o el external_reference apuntan a otro usuario, nunca hay prueba
- * (aunque el email coincida).
+ * Si la fila local o el external_reference apuntan a otro usuario, nunca hay prueba.
  */
 export const proveMpOwnership = (params: {
   userId: string | number;
-  appEmail: string | null | undefined;
   detail: any;
   linkedUserId: string | number | null | undefined;
 }): OwnershipProof | null => {
@@ -66,13 +65,6 @@ export const proveMpOwnership = (params: {
   }
 
   const refUserId = parseExternalReferenceUserId(params.detail?.external_reference);
-  if (refUserId != null) {
-    return refUserId === userId ? "external_reference" : null;
-  }
-
-  const appEmail = normalizeEmail(params.appEmail);
-  const payerEmail = mpPayerEmail(params.detail);
-  if (appEmail && payerEmail && appEmail === payerEmail) return "payer_email";
-
+  if (refUserId != null && refUserId === userId) return "external_reference";
   return null;
 };

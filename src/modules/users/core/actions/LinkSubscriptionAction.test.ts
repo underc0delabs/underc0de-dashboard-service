@@ -90,13 +90,25 @@ describe("LinkSubscriptionAction: vínculo con prueba de dueño", () => {
     assert.equal(userEdits.at(-1).is_pro, true);
   });
 
-  it("vincula por email si el pagador usa el mismo email que la cuenta", async () => {
-    const { action, saved } = build({
+  it("ATAQUE: email del foro igual al del pagador (sin dueño ni external_reference) no vincula", async () => {
+    // Alguien registra en el foro el email de un pagador y se da de alta en la app.
+    const { action, saved, userEdits } = build({
       mp: [{ id: "p1", payer_email: APP_EMAIL, status: "authorized", date_created: "2026-03-01" }],
       details: { p1: detail("p1", { payer_email: "YO@app.com" }) },
     });
+    await rejectsGeneric(action.execute({ suscriptionCode: APP_EMAIL, userId: "5" }));
+    await rejectsGeneric(action.execute({ suscriptionCode: "p1", userId: "5" }));
+    assert.equal(saved.length, 0);
+    assert.equal(userEdits.length, 0);
+  });
+
+  it("por email propio sí encuentra la que tiene external_reference del usuario", async () => {
+    const { action, saved } = build({
+      mp: [{ id: "p2", payer_email: APP_EMAIL, status: "authorized", date_created: "2026-03-01" }],
+      details: { p2: detail("p2", { payer_email: APP_EMAIL, external_reference: "uc-user:5" }) },
+    });
     await action.execute({ suscriptionCode: APP_EMAIL, userId: "5" });
-    assert.equal(saved[0].mpPreapprovalId, "p1");
+    assert.equal(saved[0].mpPreapprovalId, "p2");
   });
 
   it("vincula una fila que ya es del usuario aunque el email sea otro", async () => {

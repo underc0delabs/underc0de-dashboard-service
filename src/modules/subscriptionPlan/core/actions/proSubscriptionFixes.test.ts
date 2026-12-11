@@ -169,18 +169,35 @@ describe("Sync nocturno: dueño solo con prueba (S2) e is_pro (B1)", () => {
     assert.equal(db.users[0].is_pro, true);
   });
 
-  it("asigna si el email del pagador es el email de la cuenta", async () => {
-    const db = memoryDb([], [{ id: 5, is_pro: false, email: "u@app.com" }]);
+  it("ATAQUE: email del foro igual al del pagador no asigna la suscripción sin dueño", async () => {
+    const db = memoryDb([], [{ id: 5, is_pro: false, email: "pagador@mp.com" }]);
     const action = SyncMercadoPagoSubscriptionsAction(
       mpService([
-        { id: "e1", status: "authorized", payer_email: "U@app.com", date_created: "2026-01-01" },
+        { id: "e1", status: "authorized", payer_email: "Pagador@mp.com", date_created: "2026-01-01" },
       ]) as any,
       db.planRepo as any,
       paymentRepo as any,
       db.userRepo as any
     );
     await action.execute();
-    assert.equal(db.plans[0].userId, 5);
+    assert.equal(db.plans[0].userId, null);
+    assert.equal(db.users[0].is_pro, false);
+    assert.equal(db.userEdits.length, 0);
+  });
+
+  it("ATAQUE: un mpPayerId ya vinculado (sin saber cómo) no asigna la suscripción sin dueño", async () => {
+    const db = memoryDb([], [{ id: 5, is_pro: false, email: "u@app.com", mpPayerId: "777" }]);
+    const action = SyncMercadoPagoSubscriptionsAction(
+      mpService([
+        { id: "p1", status: "authorized", payer_id: 777, date_created: "2026-01-01" },
+      ]) as any,
+      db.planRepo as any,
+      paymentRepo as any,
+      db.userRepo as any
+    );
+    await action.execute();
+    assert.equal(db.plans[0].userId, null);
+    assert.equal(db.users[0].is_pro, false);
   });
 
   it("ATAQUE: un external_reference no le cambia el dueño a una fila que ya tiene usuario", async () => {

@@ -51,42 +51,30 @@ describe("external_reference", () => {
 });
 
 describe("proveMpOwnership", () => {
-  const base = { userId: "5", appEmail: "yo@app.com" };
+  const base = { userId: "5" };
 
-  it("fila propia, external_reference propio o email de la cuenta son prueba", () => {
+  it("solo fila propia o external_reference propio son prueba", () => {
     assert.equal(proveMpOwnership({ ...base, detail: {}, linkedUserId: 5 }), "owner_row");
     assert.equal(
       proveMpOwnership({ ...base, detail: { external_reference: "uc-user:5" }, linkedUserId: null }),
       "external_reference"
     );
-    assert.equal(
-      proveMpOwnership({ ...base, detail: { payer_email: " YO@app.com " }, linkedUserId: null }),
-      "payer_email"
-    );
   });
 
-  it("ATAQUE: email de otro, fila de otro o external_reference de otro no son prueba", () => {
+  it("ATAQUE: el email del pagador igual al de la cuenta (del foro, sin verificar) NO es prueba", () => {
     assert.equal(
-      proveMpOwnership({ ...base, detail: { payer_email: "victima@mp.com" }, linkedUserId: null }),
-      null
-    );
-    assert.equal(
-      proveMpOwnership({ ...base, detail: { payer_email: "yo@app.com" }, linkedUserId: 9 }),
-      null
-    );
-    assert.equal(
-      proveMpOwnership({
-        ...base,
-        detail: { payer_email: "yo@app.com", external_reference: "uc-user:9" },
-        linkedUserId: null,
-      }),
+      proveMpOwnership({ ...base, detail: { payer_email: "yo@app.com" }, linkedUserId: null }),
       null
     );
   });
 
-  it("una cuenta sin email no prueba nada con un pagador sin email", () => {
+  it("ATAQUE: fila de otro o external_reference de otro no son prueba", () => {
     assert.equal(
-      proveMpOwnership({ userId: "5", appEmail: "", detail: { payer_email: "" }, linkedUserId: null }),
+      proveMpOwnership({ ...base, detail: { external_reference: "uc-user:5" }, linkedUserId: 9 }),
+      null
+    );
+    assert.equal(
+      proveMpOwnership({ ...base, detail: { external_reference: "uc-user:9" }, linkedUserId: null }),
       null
     );
   });
