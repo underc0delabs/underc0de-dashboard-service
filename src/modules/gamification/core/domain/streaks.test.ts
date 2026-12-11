@@ -118,3 +118,25 @@ test("consecutiveRuns y daysToNextMilestone", () => {
   assert.equal(daysToNextMilestone(5), 2);
   assert.equal(daysToNextMilestone(7), 7);
 });
+
+test("racha: jugar el reto del día cuenta igual que abrir la app (se suman los días)", async () => {
+  const { streakDays } = await import("./streaks.js");
+  // Abrió la app el 8 y el 9; el 10 solo jugó el reto (sin otra actividad registrada).
+  const days = streakDays(["2026-12-08", "2026-12-09"], ["2026-12-10"]);
+  assert.deepEqual(days, ["2026-12-08", "2026-12-09", "2026-12-10"]);
+  assert.equal(computeStreaks(days, "2026-12-10").current, 3);
+  assert.equal(computeStreaks(days, "2026-12-10").activeToday, true);
+});
+
+test("racha: la actividad de siempre sigue contando sin jugar el reto", async () => {
+  const { streakDays } = await import("./streaks.js");
+  const days = streakDays(["2026-12-08", "2026-12-09", "2026-12-10"], []);
+  assert.equal(computeStreaks(days, "2026-12-10").current, 3);
+});
+
+test("racha: días repetidos o inválidos del reto no inflan la racha", async () => {
+  const { streakDays } = await import("./streaks.js");
+  const days = streakDays(["2026-12-09"], ["2026-12-09", "2026-12-10", "x", "2026-12-10"]);
+  assert.deepEqual(days, ["2026-12-09", "2026-12-10"]);
+  assert.equal(computeStreaks(days, "2026-12-10").current, 2);
+});

@@ -1,0 +1,25 @@
+{
+  "challenges": [
+    {
+      "slug": "ejemplo-base64",
+      "title": "Ejemplo: un mensaje en Base64",
+      "statement": "Reto de **ejemplo** para desarrollo local. Decodificá:\n\n```\nVUN7ZWplbXBsb19sb2NhbH0=\n```",
+      "category": "encoding",
+      "difficulty": "easy",
+      "hint": "Termina en `=`: es relleno típico de Base64.",
+      "explanation": "Base64 no es cifrado: cualquiera lo decodifica. Sirve para mover binario como texto.",
+      "flag": "UC{ejemplo_local}"
+    },
+    {
+      "slug": "ejemplo-rot13",
+      "title": "Ejemplo: ROT13",
+      "statement": "Otro reto de ejemplo: `HP{ebgnpvba_ybpny}`",
+      "category": "crypto",
+      "difficulty": "easy",
+      "hint": "Rotá 13 letras.",
+      "explanation": "ROT13 aplicado dos veces devuelve el texto original.",
+      "flag": "UC{rotacion_local}",
+      "caseInsensitive": true
+    }
+  ]
+}

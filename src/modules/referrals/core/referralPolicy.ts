@@ -37,6 +37,7 @@ export const REFERRAL_CHANNELS = [
   "profile",
   "invite",
   "raffle",
+  "challenge",
 ] as const;
 export type ReferralChannel = (typeof REFERRAL_CHANNELS)[number];
 

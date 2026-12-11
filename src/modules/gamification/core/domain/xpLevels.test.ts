@@ -60,3 +60,10 @@ test("ranking: en empate gana quien tiene más puntos del foro", () => {
   ]);
   assert.deepEqual(ranked.map((r) => [r.userId, r.position]), [[2, 1], [3, 1], [1, 3]]);
 });
+
+test("XP: los retos del día resueltos suman al nivel", () => {
+  const xp = computeLifetimeXp({ challengesSolved: 4 });
+  assert.equal(xp.challenges, 4 * 15);
+  assert.equal(xp.total, 60);
+  assert.ok(computeLifetimeXp({ forumPosts: 1 }).total > computeLifetimeXp({ challengesSolved: 1 }).total);
+});

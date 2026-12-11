@@ -23,6 +23,7 @@ import { PublicProfilePageRoute } from "../routes/PublicProfilePageRoute.js"
 import getForumLibraryRoutes from "../modules/forumLibrary/infrastructure/routes/ForumLibraryRoutes.js"
 import getForumBrowseRoutes from "../modules/forumBrowse/infrastructure/routes/ForumBrowseRoutes.js"
 import getGamificationRoutes from "../modules/gamification/infrastructure/routes/GamificationRoutes.js"
+import getChallengeRoutes from "../modules/challenges/infrastructure/ChallengeRoutes.js"
 import { PublicShareRoutes } from "../routes/PublicShareRoutes.js"
 import getReferralRoutes from "../modules/referrals/infrastructure/routes/ReferralRoutes.js"
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
@@ -57,6 +58,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getBingoRoutes(dependencyManager))
     app.use(prefix, getEventRoutes(dependencyManager))
     app.use(prefix, getGamificationRoutes(dependencyManager))
+    app.use(prefix, getChallengeRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))
     app.use(prefix, CommunityStatsRoute())
     app.use(prefix, ProSummaryRoute())

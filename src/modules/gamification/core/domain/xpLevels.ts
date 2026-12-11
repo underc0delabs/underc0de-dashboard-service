@@ -18,6 +18,8 @@ export interface LifetimeActivity {
   eventCheckins: number;
   badges: number;
   activeDays: number;
+  /** Retos del día resueltos (distintos). */
+  challengesSolved?: number;
 }
 
 export interface XpBreakdown {
@@ -27,6 +29,7 @@ export interface XpBreakdown {
   events: number;
   badges: number;
   activeDays: number;
+  challenges: number;
   total: number;
 }
 
@@ -80,6 +83,7 @@ export const computeLifetimeXp = (activity: Partial<LifetimeActivity>): XpBreakd
   const events = count(activity.eventCheckins) * LEADERBOARD_POINTS.eventCheckin;
   const badges = count(activity.badges) * LEADERBOARD_POINTS.badge;
   const activeDays = count(activity.activeDays) * LEADERBOARD_POINTS.activeDay;
+  const challenges = count(activity.challengesSolved) * LEADERBOARD_POINTS.challengeSolved;
   return {
     forum,
     raffles,
@@ -87,7 +91,8 @@ export const computeLifetimeXp = (activity: Partial<LifetimeActivity>): XpBreakd
     events,
     badges,
     activeDays,
-    total: forum + raffles + connections + events + badges + activeDays,
+    challenges,
+    total: forum + raffles + connections + events + badges + activeDays + challenges,
   };
 };
 
