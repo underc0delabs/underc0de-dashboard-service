@@ -23,12 +23,15 @@ import {
   mapMpDetailStatusToModel,
 } from "../domain/subscriptionStatusPolicy.js";
 import { isMpManagedPreapprovalId } from "../domain/subscriptionPlanHelpers.js";
+import { buildExternalReference } from "../domain/mercadoPagoOwnership.js";
 
 /**
  * Política PENDING obsoleto: al iniciar un nuevo checkout, las filas PENDING del mismo usuario
  * pasan a CANCELLED (nuevo intento reemplaza el anterior).
  * Antes de cancelar se consulta MP: si el checkout anterior ya fue pagado (authorized), no se
  * cancela; se activa y se devuelve su id para no crear una suscripción duplicada.
+ * Si sigue pendiente en MP también se cancela allá: si no, MP lo puede autorizar más tarde y el
+ * usuario termina con dos cobros. Un fallo de MP no impide crear el checkout nuevo.
  */
 const resolvePreviousPendingCheckouts = async (
   userId: number,
@@ -49,24 +52,39 @@ const resolvePreviousPendingCheckouts = async (
     if (id == null) continue;
 
     if (isMpManagedPreapprovalId(plan.mpPreapprovalId)) {
+      const preapprovalId = String(plan.mpPreapprovalId);
+      let mpStatus: string | null = null;
       try {
-        const detail = await mercadoPagoGateway.getPreapprovalById(
-          String(plan.mpPreapprovalId)
-        );
+        const detail = await mercadoPagoGateway.getPreapprovalById(preapprovalId);
+        mpStatus = detail ? String(detail.status ?? "").toLowerCase() : null;
         if (mapMpDetailStatusToModel(detail?.status) === "ACTIVE") {
           await subscriptionPlanRepository.edit(
             { status: "ACTIVE" } as any,
             String(id)
           );
           await userRepository.edit({ is_pro: true } as any, String(userId));
-          return String(plan.mpPreapprovalId);
+          return preapprovalId;
         }
       } catch (error: any) {
         console.warn("[CreateSubscription] No se pudo consultar checkout previo en MP", {
           userId,
-          preapprovalId: plan.mpPreapprovalId,
+          preapprovalId,
           message: error?.message,
         });
+      }
+
+      // Solo se cancela en MP si sabemos que sigue pendiente: si la consulta falló, podría estar
+      // pagado y cancelarlo le cortaría la suscripción a quien pagó.
+      if (mpStatus === "pending") {
+        try {
+          await mercadoPagoGateway.cancelPreapproval(preapprovalId);
+        } catch (error: any) {
+          console.warn("[CreateSubscription] No se pudo cancelar en MP el checkout reemplazado", {
+            userId,
+            preapprovalId,
+            message: error?.message,
+          });
+        }
       }
     }
 
@@ -121,7 +139,7 @@ export const CreateSubscriptionAction = (
     execute: async (userData: { userId: string; mercadopagoEmail?: string }) => {
       try {
         const user = await userRepository.getById(userData.userId);
-        if (!user) throw new Error("Usuario no encontrado");
+        if (!user) throw new CodedError(ERROR_CODES.USR_NOT_FOUND, "Usuario no encontrado", 404);
 
         const userEmail = (user as any).email?.trim?.();
         if (!userEmail) {
@@ -195,7 +213,11 @@ export const CreateSubscriptionAction = (
           };
         }
 
-        const response = await mercadoPagoGateway.createPreapproval(mpEmail, transactionAmount);
+        const response = await mercadoPagoGateway.createPreapproval(
+          mpEmail,
+          transactionAmount,
+          buildExternalReference(user.id)
+        );
         const { id, init_point, status } = response;
         const modelStatus = mapMpCreateStatusToModel(status);
         await subscriptionPlanRepository.save({

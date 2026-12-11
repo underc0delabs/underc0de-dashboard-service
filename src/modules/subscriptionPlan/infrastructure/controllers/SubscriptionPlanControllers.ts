@@ -6,6 +6,7 @@ import { InvalidIdException } from "../../core/exceptions/InvalidIdException.js"
 import { SubscriptionPlanNotExistException } from "../../core/exceptions/SubscriptionPlanNotExistException.js";
 import { NoActiveSubscriptionToCancelError, AppleSubscriptionManageInSettingsError } from "../../core/actions/CancelSubscriptionAction.js";
 import { InvalidMercadoPagoEmailException } from "../../core/actions/CreateSubscriptionAction.js";
+import { describeCreateFailure } from "./describeCreateFailure.js";
 
 const SUBSCRIPTION_SUCCESS_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1;url=underc0de://subscriptions/success"><title>Pago completado</title></head><body style="font-family:sans-serif;text-align:center;padding:2rem;"><h1>Pago completado</h1><p>Volviendo a la app...</p><script>setTimeout(function(){window.location.href="underc0de://subscriptions/success";},800);</script></body></html>`;
 
@@ -50,7 +51,13 @@ export const SubscriptionPlanControllers = ({
         const message=`${name} cread${pronoun} correctamente`
         SuccessResponse(res,201,message,subscriptionPlan)
       }).catch(error => {
-        errorResponses[error.name](res, error) 
+        const status = Number(error?.status) || 500
+        if (status >= 500) {
+          // Causa del 500 sin datos personales: ni mensaje (puede traer el email o SQL con
+          // valores) ni body. Solo tipo de error, códigos y status de Mercado Pago.
+          console.error("[subscriptions/create] fallo", describeCreateFailure(error, auth.id))
+        }
+        errorResponses[error.name](res, error)
       })
     },
     edit(req: Request, res: Response) {

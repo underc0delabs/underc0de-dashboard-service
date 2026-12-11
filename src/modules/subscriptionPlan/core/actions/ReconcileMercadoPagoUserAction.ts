@@ -192,7 +192,8 @@ export const ReconcileMercadoPagoUserAction = (
     const userPlans = (refreshedUser as any)?.subscriptionPlans ?? [];
     const resolvedIsPro = resolveIsProAfterMpSync(
       mappedStatus === "ACTIVE",
-      userPlans
+      userPlans,
+      preapprovalId
     );
 
     const userUpdatePayload: Record<string, unknown> = {

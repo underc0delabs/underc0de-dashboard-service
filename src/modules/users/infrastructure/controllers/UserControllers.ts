@@ -281,7 +281,8 @@ export const UserControllers = ({
           SuccessResponse(res, 200, message, result);
         })
         .catch((error) => {
-          errorResponses[error.name] ? errorResponses[error.name](res, error) : ErrorResponse(res, error, 500);
+          // Los errores de vinculación traen su status (400/401/404); solo lo inesperado es 500.
+          ErrorResponse(res, error, (error as any)?.status ?? 500);
         });
     },
     reconcileMercadoPagoForUser(req: Request, res: Response) {

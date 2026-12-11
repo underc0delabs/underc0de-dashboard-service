@@ -2,84 +2,70 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { findPreapprovalByPayerEmail } from "./findPreapprovalByPayerEmail.js";
 
-const sub = (id: string, email: string, status: string, date = "2026-03-01") =>
+const sub = (id: string, email: string, status: string, date: string) =>
   ({ id, payer_email: email, status, date_created: date }) as any;
 
 describe("findPreapprovalByPayerEmail", () => {
-  it("encuentra la suscripción authorized por email (sin distinguir mayúsculas)", async () => {
-    const r = await findPreapprovalByPayerEmail(
-      [sub("a", "Pepe@Test.com", "authorized")],
-      " pepe@test.com ",
-      "5",
-      async () => null
-    );
-    assert.deepEqual(r, { kind: "found", preapprovalId: "a" });
-  });
-
-  it("elige la más reciente entre varias authorized", async () => {
-    const r = await findPreapprovalByPayerEmail(
+  it("devuelve la authorized más reciente que se puede reclamar", async () => {
+    const res = await findPreapprovalByPayerEmail(
       [
-        sub("old", "p@t.com", "authorized", "2026-01-01"),
-        sub("new", "p@t.com", "authorized", "2026-04-01"),
+        sub("a", "Pago@mp.com", "authorized", "2026-01-01"),
+        sub("b", "pago@mp.com", "authorized", "2026-03-01"),
       ],
-      "p@t.com",
-      "5",
-      async () => null
+      "pago@mp.com",
+      async () => true
     );
-    assert.deepEqual(r, { kind: "found", preapprovalId: "new" });
+    assert.deepEqual(res, { kind: "found", preapprovalId: "b" });
   });
 
-  it("permite una ya vinculada al mismo usuario", async () => {
-    const r = await findPreapprovalByPayerEmail(
-      [sub("a", "p@t.com", "authorized")],
-      "p@t.com",
-      "5",
-      async () => 5
-    );
-    assert.equal(r.kind, "found");
-  });
-
-  it("no permite reclamar una vinculada a otro usuario", async () => {
-    const r = await findPreapprovalByPayerEmail(
-      [sub("a", "p@t.com", "authorized")],
-      "p@t.com",
-      "5",
-      async () => 9
-    );
-    assert.deepEqual(r, { kind: "not_found" });
-  });
-
-  it("salta la ajena y usa otra libre del mismo email", async () => {
-    const r = await findPreapprovalByPayerEmail(
+  it("salta las que no se pueden reclamar y prueba la siguiente", async () => {
+    const res = await findPreapprovalByPayerEmail(
       [
-        sub("ajena", "p@t.com", "authorized", "2026-04-01"),
-        sub("libre", "p@t.com", "authorized", "2026-03-01"),
+        sub("a", "pago@mp.com", "authorized", "2026-01-01"),
+        sub("b", "pago@mp.com", "authorized", "2026-03-01"),
       ],
-      "p@t.com",
-      "5",
-      async (id) => (id === "ajena" ? 9 : null)
+      "pago@mp.com",
+      async (id) => id === "a"
     );
-    assert.deepEqual(r, { kind: "found", preapprovalId: "libre" });
+    assert.deepEqual(res, { kind: "found", preapprovalId: "a" });
   });
 
-  it("not_active si solo hay canceladas", async () => {
-    const r = await findPreapprovalByPayerEmail(
-      [sub("a", "p@t.com", "cancelled")],
-      "p@t.com",
-      "5",
-      async () => null
+  it("no existe, no activa y de otro dan el mismo resultado (sin oráculo)", async () => {
+    const none = await findPreapprovalByPayerEmail([], "x@mp.com", async () => true);
+    const inactive = await findPreapprovalByPayerEmail(
+      [sub("a", "x@mp.com", "cancelled", "2026-01-01")],
+      "x@mp.com",
+      async () => true
     );
-    assert.deepEqual(r, { kind: "not_active" });
+    const foreign = await findPreapprovalByPayerEmail(
+      [sub("a", "x@mp.com", "authorized", "2026-01-01")],
+      "x@mp.com",
+      async () => false
+    );
+    assert.deepEqual(none, { kind: "not_found" });
+    assert.deepEqual(inactive, none);
+    assert.deepEqual(foreign, none);
   });
 
-  it("not_found si no hay ese email o está vacío", async () => {
-    assert.deepEqual(
-      await findPreapprovalByPayerEmail([sub("a", "x@t.com", "authorized")], "p@t.com", "5", async () => null),
-      { kind: "not_found" }
+  it("no consulta candidatos que no están authorized", async () => {
+    const asked: string[] = [];
+    await findPreapprovalByPayerEmail(
+      [sub("a", "x@mp.com", "pending", "2026-01-01")],
+      "x@mp.com",
+      async (id) => {
+        asked.push(id);
+        return true;
+      }
     );
-    assert.deepEqual(
-      await findPreapprovalByPayerEmail([], "", "5", async () => null),
-      { kind: "not_found" }
+    assert.deepEqual(asked, []);
+  });
+
+  it("email vacío no encuentra nada", async () => {
+    const res = await findPreapprovalByPayerEmail(
+      [sub("a", "", "authorized", "2026-01-01")],
+      "  ",
+      async () => true
     );
+    assert.deepEqual(res, { kind: "not_found" });
   });
 });

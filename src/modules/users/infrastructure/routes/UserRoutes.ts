@@ -54,6 +54,12 @@ const getUserRoutes = (dependencyManager: DependencyManager) => {
         max: 10,
         key: (req) => `link-subscription:${(req as any).auth?.id ?? clientIp(req)}`,
       }),
+      // Además por IP: con muchas cuentas no se multiplican los intentos.
+      createSimpleWindowRateLimiter({
+        windowMs: 15 * 60 * 1000,
+        max: 30,
+        key: (req) => `link-subscription-ip:${clientIp(req)}`,
+      }),
     ],
     linkSubscription
   );
