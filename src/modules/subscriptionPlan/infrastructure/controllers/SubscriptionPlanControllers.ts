@@ -7,6 +7,38 @@ import { SubscriptionPlanNotExistException } from "../../core/exceptions/Subscri
 import { NoActiveSubscriptionToCancelError, AppleSubscriptionManageInSettingsError } from "../../core/actions/CancelSubscriptionAction.js";
 import { InvalidMercadoPagoEmailException } from "../../core/actions/CreateSubscriptionAction.js";
 import { describeCreateFailure } from "./describeCreateFailure.js";
+import { AppleIapError, normalizeAppleEnvironment } from "../../../../services/appleIap/verifyAppleJws.js";
+import type { IHandleAppleNotificationAction } from "../../core/actions/HandleAppleNotificationAction.js";
+
+/**
+ * Rechazo de verify/restore de Apple: 400 con el mensaje del error si es un rechazo conocido
+ * (AppleIapError), 500 genérico si no. Siempre deja en el log el motivo corto, el userId y el
+ * environment; nunca el JWS ni datos personales.
+ */
+const respondAppleRejection = (
+  res: Response,
+  error: Error,
+  context: { endpoint: "verify" | "restore"; userId: unknown; claimedEnvironment: unknown },
+) => {
+  const isKnown = error instanceof AppleIapError;
+  const reason = isKnown
+    ? error.reason
+    : error?.message === "Usuario no encontrado"
+      ? "user_not_found"
+      : "internal";
+  const log = reason === "internal" ? console.error : console.warn;
+  log(`[APPLE IAP] ${context.endpoint} rechazado`, {
+    reason,
+    userId: Number(context.userId) || null,
+    environment: isKnown ? (error as AppleIapError).environment ?? null : null,
+    claimedEnvironment: normalizeAppleEnvironment(context.claimedEnvironment),
+    ...(reason === "internal" ? { errorName: error?.name ?? null } : {}),
+  });
+  if (reason === "internal") {
+    return ErrorResponse(res, error, 500);
+  }
+  return ErrorResponse(res, error, 400);
+};
 
 const SUBSCRIPTION_SUCCESS_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1;url=underc0de://subscriptions/success"><title>Pago completado</title></head><body style="font-family:sans-serif;text-align:center;padding:2rem;"><h1>Pago completado</h1><p>Volviendo a la app...</p><script>setTimeout(function(){window.location.href="underc0de://subscriptions/success";},800);</script></body></html>`;
 
@@ -26,7 +58,9 @@ export const SubscriptionPlanControllers = ({
     cancelSubscription,
     verifyAppleSubscription,
     restoreAppleSubscription,
-  }: ISubscriptionPlanActions) => {
+  }: ISubscriptionPlanActions,
+  handleAppleNotification?: IHandleAppleNotificationAction,
+) => {
     
   const errorResponses = createHashMap({
     [SubscriptionPlanNotExistException.name]: (res:Response, error: Error) => ErrorResponse(res,error,404),
@@ -206,7 +240,11 @@ export const SubscriptionPlanControllers = ({
           SuccessResponse(res, 200, "Suscripción verificada", result);
         })
         .catch((error: Error) => {
-          ErrorResponse(res, error, 400);
+          respondAppleRejection(res, error, {
+            endpoint: "verify",
+            userId: auth.id,
+            claimedEnvironment: body.environment,
+          });
         });
     },
     restoreAppleSubscription(req: Request, res: Response) {
@@ -249,7 +287,30 @@ export const SubscriptionPlanControllers = ({
           SuccessResponse(res, 200, "Restauración procesada", result);
         })
         .catch((error: Error) => {
-          ErrorResponse(res, error, 400);
+          respondAppleRejection(res, error, {
+            endpoint: "restore",
+            userId: auth.id,
+            claimedEnvironment: transactions[0]?.environment,
+          });
+        });
+    },
+    /**
+     * App Store Server Notifications V2 (público, lo llama Apple). Respuesta mínima: el motivo
+     * de un rechazo solo va al log.
+     */
+    appleNotifications(req: Request, res: Response) {
+      if (!handleAppleNotification) {
+        return res.status(503).json({ success: false });
+      }
+      const signedPayload = (req.body as any)?.signedPayload;
+      handleAppleNotification
+        .execute(signedPayload)
+        .then((result) => {
+          res.status(result.httpStatus).json({ success: result.httpStatus === 200 });
+        })
+        .catch((error: Error) => {
+          console.error("[APPLE NOTIF] error inesperado", { errorName: error?.name ?? null });
+          res.status(500).json({ success: false });
         });
     },
     async subscriptionSuccess(req: Request, res: Response) {

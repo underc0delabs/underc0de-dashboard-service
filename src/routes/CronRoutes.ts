@@ -12,6 +12,7 @@ import { IEnvironmentRepository } from "../modules/environments/core/repository/
 import { MercadoPagoGateway } from "../services/mercadopagoService/core/gateway/mercadoPagoGateway.js";
 import { runRafflesSync } from "../jobs/runRafflesSync.js";
 import { runGamificationBadgesSweep } from "../jobs/gamificationBadges.cron.js";
+import { runAppleSubscriptionExpiry } from "../jobs/appleSubscriptionExpiry.cron.js";
 import { runNotificationsScan } from "../jobs/notifications.cron.js";
 
 type SyncStatus = "idle" | "running" | "completed" | "failed";
@@ -197,6 +198,27 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
         status: 500,
         success: false,
         msg: "Error evaluando insignias",
+        result: null,
+      });
+    }
+  });
+
+  /** Vencimiento manual de suscripciones de Apple (mismo trabajo que el cron diario). */
+  router.post("/apple-expiry", cronAuth, async (_req: Request, res: Response) => {
+    try {
+      const result = await runAppleSubscriptionExpiry(dependencyManager);
+      return res.status(200).json({
+        status: 200,
+        success: true,
+        msg: "Vencimiento de suscripciones de Apple completado",
+        result: { ...result, finishedAt: new Date().toISOString() },
+      });
+    } catch (error) {
+      console.error("[CRON] apple-expiry", error);
+      return res.status(500).json({
+        status: 500,
+        success: false,
+        msg: "Error venciendo suscripciones de Apple",
         result: null,
       });
     }

@@ -7,6 +7,8 @@ import { IPaymentRepository } from "../../../payment/core/repository/IPaymentRep
 import { IUserRepository } from "../../../users/core/repository/IMongoUserRepository.js"
 import { MercadoPagoGateway } from "../../../../services/mercadopagoService/core/gateway/mercadoPagoGateway.js"
 import { IEnvironmentRepository } from "../../../environments/core/repository/IEnvironmentRepository.js"
+import { HandleAppleNotificationAction } from "../../core/actions/HandleAppleNotificationAction.js"
+import { AppleNotificationStore } from "../repository/AppleNotificationStore.js"
 
 export const getSubscriptionPlanControllers = (dependencyManager: DependencyManager) => {
     const SubscriptionPlanRepository = getSubscriptionPlanRepository(dependencyManager)
@@ -23,7 +25,12 @@ export const getSubscriptionPlanControllers = (dependencyManager: DependencyMana
         mercadoPagoGateway,
         environmentRepository
     )
-    return SubscriptionPlanControllers(SubscriptionPlanActions)
+    const handleAppleNotification = HandleAppleNotificationAction({
+        subscriptionPlanRepository: SubscriptionPlanRepository,
+        userRepository,
+        store: AppleNotificationStore(),
+    })
+    return SubscriptionPlanControllers(SubscriptionPlanActions, handleAppleNotification)
 }
 
 const getSubscriptionPlanRepository = (dependencyManager: DependencyManager) => {

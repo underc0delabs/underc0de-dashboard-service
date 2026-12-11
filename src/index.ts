@@ -9,6 +9,7 @@ import ReduceRouters from "./server/RoutesReducer.js";
 import InitializeServer, { StartServer } from "./server/ServerInitializer.js";
 import ServicesInitializer from "./services/ServicesInitalizer.js";
 import { startMercadoPagoSyncCron } from "./jobs/mercadoPagoSync.cron.js";
+import { startAppleSubscriptionExpiryCron } from "./jobs/appleSubscriptionExpiry.cron.js";
 import { startRafflesSyncCron } from "./jobs/rafflesSync.cron.js";
 import { startGamificationBadgesCron } from "./jobs/gamificationBadges.cron.js";
 import { startForumProGroupCron } from "./jobs/forumProGroup.cron.js";
@@ -40,6 +41,7 @@ try {
     MiddlewaresInitializer(dependencyManager)
     ReduceRouters(app,dependencyManager)
     startMercadoPagoSyncCron(dependencyManager)
+    startAppleSubscriptionExpiryCron(dependencyManager)
     startRafflesSyncCron(dependencyManager)
     startGamificationBadgesCron(dependencyManager)
     startForumProGroupCron(dependencyManager.resolve("userRepository") as IUserRepository)
