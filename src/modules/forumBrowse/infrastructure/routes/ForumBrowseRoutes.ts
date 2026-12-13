@@ -8,6 +8,8 @@ import { IForumBrowseService } from "../../core/forumBrowseService.js";
 import { ForumBrowseControllers } from "../ForumBrowseControllers.js";
 import { ForumViewerResolver } from "../forumViewer.js";
 import { MyTopics } from "../../core/myTopics.js";
+import { boardIdsOfTree, MyForumStatsHandler } from "../../core/myForumStats.js";
+import { fetchForumStatsRaw } from "../forumStatsSmf.js";
 import { ForumLinkRepository } from "../../../forumLink/infrastructure/forumLinkRepository.js";
 
 /**
@@ -44,20 +46,27 @@ const getForumBrowseRoutes = (dependencyManager: DependencyManager) => {
   };
   const links = ForumLinkRepository();
   // Miembro del foro de la cuenta: SOLO por el vínculo ForumAccountLinks (nunca email ni nombre).
-  const myTopics = MyTopics({
-    service,
-    forumMemberOf: async (appUserId) => (await links.findByUsers([appUserId])).get(appUserId)?.forumMemberId ?? null,
+  const forumMemberOf = async (appUserId: number) =>
+    (await links.findByUsers([appUserId])).get(appUserId)?.forumMemberId ?? null;
+  const myTopics = MyTopics({ service, forumMemberOf });
+  // Asunto/tema del último mensaje solo si es de una sección pública (sin viewer = vista pública).
+  const myStats = MyForumStatsHandler({
+    forumMemberOf,
+    fetchRaw: fetchForumStatsRaw,
+    publicBoardIds: async () => boardIdsOfTree((await service.boards()).categories),
   });
-  const c = ForumBrowseControllers(service, ForumViewerResolver(userRepository), myTopics);
+  const c = ForumBrowseControllers(service, ForumViewerResolver(userRepository), myTopics, myStats);
   const auth = optionalAuth(jwtValidator);
   const [listIp, listUser] = limiters("browse", 30, 120);
   const [searchIp, searchUser] = limiters("search", 10, 40);
 
   const [mineIp, mineUser] = limiters("my-topics", 30, 120);
+  const [statsIp, statsUser] = limiters("my-stats", 20, 120);
 
   const router = Router();
   // Auth obligatoria: la identidad sale del token + ForumAccountLinks.
   router.get("/forum/my-topics", mineIp, jwtOrAppKeyAuth(jwtValidator), mineUser, c.myTopics);
+  router.get("/users/me/forum-stats", statsIp, jwtOrAppKeyAuth(jwtValidator), statsUser, c.myStats);
   router.get("/forum/boards", listIp, auth, listUser, c.boards);
   router.get("/forum/search", searchIp, auth, searchUser, c.search);
   router.get("/forum/topics", listIp, auth, listUser, c.topics);
