@@ -462,6 +462,53 @@ export const fetchOnlineMembersRaw = async (
   };
 };
 
+/**
+ * Presencia de una lista de miembros (amigos de quien pregunta), en UNA consulta.
+ * Devuelve show_online para que el llamador oculte a quien oculta su estado; nunca se leen
+ * ip, url ni session (session solo se compara contra el patrón de la app dentro de la
+ * consulta). Solo lectura, parametrizado; ids filtrados a enteros positivos (tope 1000).
+ */
+export const fetchMembersPresenceRaw = async (
+  memberIds: number[],
+): Promise<{
+  windowMinutes: number;
+  rows: Array<{ memberId: number; showOnline: boolean; lastSeen: number; inApp: boolean; lastLogin: number }>;
+}> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) {
+    throw new Error("Base del foro no configurada (FORUM_DB_*)");
+  }
+  const ids = [...new Set(memberIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, 1000);
+  const [settings] = await db.query<RowDataPacket[]>(
+    `SELECT value FROM ${table(config, "settings")} WHERE variable = 'lastActive' LIMIT 1`,
+  );
+  const windowMinutes = onlineWindowMinutes(settings[0]?.value);
+  if (!ids.length) return { windowMinutes, rows: [] };
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT mem.id_member AS id_member, mem.show_online AS show_online, mem.last_login AS last_login,
+            MAX(lo.log_time) AS last_seen,
+            MAX(CASE WHEN lo.session REGEXP '^app[0-9]+$' THEN 1 ELSE 0 END) AS in_app
+       FROM ${table(config, "members")} mem
+       LEFT JOIN ${table(config, "log_online")} lo
+         ON lo.id_member = mem.id_member AND lo.log_time >= UNIX_TIMESTAMP() - ?
+      WHERE mem.id_member IN (?)
+        AND mem.is_activated = 1
+      GROUP BY mem.id_member, mem.show_online, mem.last_login`,
+    [windowMinutes * 60, ids],
+  );
+  return {
+    windowMinutes,
+    rows: rows.map((r) => ({
+      memberId: Number(r.id_member),
+      showOnline: Number(r.show_online) === 1,
+      lastSeen: Number(r.last_seen) || 0,
+      inApp: Number(r.in_app) === 1,
+      lastLogin: Number(r.last_login) || 0,
+    })),
+  };
+};
+
 /** Ventana de "conectados" del foro (lastActive, minutos). SMF usa 15 si no está; tope 30 días. */
 export const onlineWindowMinutes = (raw: unknown): number => {
   const n = Math.floor(Number(raw));
