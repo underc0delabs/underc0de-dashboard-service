@@ -1,5 +1,6 @@
 import { extractPreviewMeta, type PreviewMeta } from "./htmlMeta.js";
 import { safeFetchHtml, type SafeFetchOptions } from "./safeFetch.js";
+import { previewImageProxyUrl } from "./previewImage.js";
 import { normalizePreviewUrl, urlHash } from "./urlPolicy.js";
 
 export type LinkPreview = {
@@ -20,8 +21,20 @@ export interface LinkPreviewStore {
 
 export const PREVIEW_CACHE_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Lo que ve la app. imageUrl NUNCA es la del sitio linkeado: es la de nuestro proxy
+ * (previewImage.ts), así el dueño del sitio no ve la IP de cada lector.
+ */
 export const toPublicPreview = (p: StoredPreview | null): LinkPreview | null =>
-  p && p.ok ? { url: p.url, title: p.title, description: p.description, imageUrl: p.imageUrl, siteName: p.siteName } : null;
+  p && p.ok
+    ? {
+        url: p.url,
+        title: p.title,
+        description: p.description,
+        imageUrl: p.imageUrl ? previewImageProxyUrl(p.id) : null,
+        siteName: p.siteName,
+      }
+    : null;
 
 /**
  * Vista previa con caché de 24 h (también se cachean los fallos, para no golpear un sitio

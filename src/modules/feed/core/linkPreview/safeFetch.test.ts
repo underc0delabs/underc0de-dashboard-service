@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import zlib from "node:zlib";
 import type { AddressInfo } from "node:net";
-import { safeFetchHtml, SafeFetchError } from "./safeFetch.js";
+import { isAllowedImageContentType, safeFetchHtml, safeFetchImage, SafeFetchError } from "./safeFetch.js";
 import { normalizePreviewUrl } from "./urlPolicy.js";
 
 /**
@@ -164,4 +164,85 @@ test("el timeout total también corta un DNS que no responde", async () => {
     reason("timeout"),
   );
   assert.ok(Date.now() - start < 1500);
+});
+
+test("safeFetchImage: misma política de IPs (no conecta a internas) y tipos de imagen en el header", async () => {
+  for (const url of ["http://127.0.0.1/a.png", "http://169.254.169.254/x.jpg", "http://[::1]/a.gif"]) {
+    await assert.rejects(safeFetchImage(url), reason("blocked-ip"), url);
+  }
+  await assert.rejects(
+    safeFetchImage("http://interno.test/a.png", { resolve: async () => [{ address: "192.168.1.10", family: 4 }] }),
+    reason("blocked-ip"),
+  );
+  await assert.rejects(safeFetchImage("ftp://x.com/a.png"), reason("invalid-url"));
+  for (const ok of ["image/png", "image/jpeg; charset=binary", "IMAGE/WEBP", "image/gif", "application/octet-stream"]) {
+    assert.equal(isAllowedImageContentType(ok), true, ok);
+  }
+  for (const bad of ["image/svg+xml", "text/html", "text/xml", "", "image/svg", "application/xml", "image/png-x"]) {
+    assert.equal(isAllowedImageContentType(bad), false, bad);
+  }
+});
+
+test("safeFetchImage contra un servidor real en el puerto 80 simulado", async (t) => {
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489", "hex");
+  const server = http.createServer((req, res) => {
+    if (req.url === "/img.png") {
+      res.writeHead(200, { "Content-Type": "image/png" });
+      return res.end(png);
+    }
+    if (req.url === "/redir") {
+      res.writeHead(302, { Location: "/img.png" });
+      return res.end();
+    }
+    if (req.url === "/to-internal") {
+      res.writeHead(302, { Location: "http://interno.test/img.png" });
+      return res.end();
+    }
+    if (req.url === "/svg") {
+      res.writeHead(200, { "Content-Type": "image/svg+xml" });
+      return res.end("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>");
+    }
+    if (req.url === "/declared-big") {
+      res.writeHead(200, { "Content-Type": "image/png", "Content-Length": String(5 * 1024 * 1024) });
+      return res.end();
+    }
+    if (req.url === "/stream-big") {
+      res.writeHead(200, { "Content-Type": "image/png" });
+      const chunk = Buffer.alloc(64 * 1024, 1);
+      const timer = setInterval(() => res.write(chunk), 1);
+      res.on("close", () => clearInterval(timer));
+      return;
+    }
+    if (req.url === "/gzip") {
+      res.writeHead(200, { "Content-Type": "image/png", "Content-Encoding": "gzip" });
+      return res.end(zlib.gzipSync(png));
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const listening = await new Promise<boolean>((r) => {
+    server.once("error", () => r(false));
+    server.listen(80, "127.0.0.1", () => r(true));
+  });
+  if (!listening) {
+    t.skip("no se puede escuchar en 127.0.0.1:80");
+    return;
+  }
+  const opts = {
+    isAllowedIp: (ip: string) => ip === "127.0.0.1" || ip === "::ffff:127.0.0.1",
+    resolve: async (host: string) => (host === "interno.test" ? [{ address: "10.0.0.1", family: 4 }] : [{ address: "127.0.0.1", family: 4 }]),
+  };
+  try {
+    const ok = await safeFetchImage("http://publico.test/redir", opts);
+    assert.ok(ok.body.equals(png));
+    assert.equal(ok.finalUrl, "http://publico.test/img.png");
+    await assert.rejects(safeFetchImage("http://publico.test/to-internal", opts), reason("blocked-ip"));
+    await assert.rejects(safeFetchImage("http://publico.test/svg", opts), reason("bad-content-type"));
+    await assert.rejects(safeFetchImage("http://publico.test/declared-big", opts), reason("too-large"));
+    await assert.rejects(safeFetchImage("http://publico.test/stream-big", { ...opts, maxBytes: 300_000 }), reason("too-large"));
+    await assert.rejects(safeFetchImage("http://publico.test/gzip", opts), reason("unsupported-encoding"));
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
 });

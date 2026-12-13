@@ -16,7 +16,8 @@ import { FeedService, type IFeedService } from "../core/feedService.js";
 import { MAX_IMAGE_BYTES } from "../core/images/imageSniff.js";
 import { ImgurClient } from "../core/images/imgurClient.js";
 import { LinkPreviewService } from "../core/linkPreview/linkPreviewService.js";
-import { FeedLinkPreviewStore, FeedRepository } from "./feedRepository.js";
+import { parsePreviewId, PreviewImageService, type IPreviewImageService } from "../core/linkPreview/previewImage.js";
+import { FeedLinkPreviewStore, FeedPreviewImageStore, FeedRepository } from "./feedRepository.js";
 
 /**
  * Feed social (documentacion/contrato-feed.md). Rutas de la app con JWT y del panel
@@ -107,7 +108,40 @@ const imageUpload = (() => {
   };
 })();
 
-export const buildFeedRouter = (auth: RequestHandler, service: IFeedService): Router => {
+/**
+ * GET /feed/link-previews/:id/image: el og:image de una vista previa servido por nosotros
+ * (ver core/linkPreview/previewImage.ts). Público a propósito (el <Image> de RN no manda
+ * el JWT), pero solo sirve imágenes de filas existentes de FeedLinkPreviews y ya
+ * validadas por magic bytes: no es un proxy abierto. Límite por IP.
+ */
+export const previewImageHandler = (images: IPreviewImageService): RequestHandler => (req, res) => {
+  // Aunque sea un 404, que nada de esta ruta se pueda interpretar como HTML o script.
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Content-Security-Policy", "default-src 'none'");
+  const notFound = () => {
+    res.set("Cache-Control", "public, max-age=300");
+    res.status(404).json({ status: 404, success: false, msg: "No encontrado", code: ERROR_CODES.FEED_NOT_FOUND, result: null });
+  };
+  const id = parsePreviewId(req.params.id);
+  if (id === null) return notFound();
+  images
+    .get(id)
+    .then((image) => {
+      if (!image) return notFound();
+      res.status(200);
+      res.set("Content-Type", image.contentType);
+      res.set("Content-Length", String(image.bytes.length));
+      res.set("Cache-Control", "public, max-age=86400");
+      res.set("Content-Disposition", "inline");
+      res.end(image.bytes);
+    })
+    .catch(() => {
+      res.set("Cache-Control", "no-store");
+      res.status(503).json({ status: 503, success: false, msg: "No disponible", code: ERROR_CODES.FEED_NOT_FOUND, result: null });
+    });
+};
+
+export const buildFeedRouter = (auth: RequestHandler, service: IFeedService, previewImages?: IPreviewImageService): Router => {
   const router = Router();
 
   const reads = userLimiter("reads", MINUTE, 120);
@@ -119,6 +153,17 @@ export const buildFeedRouter = (auth: RequestHandler, service: IFeedService): Ro
   const reports = userLimiter("reports", HOUR, 20);
   const reactions = userLimiter("reactions", MINUTE, 120);
   const search = userLimiter("search", MINUTE, 60);
+
+  // ---------- público (sin token) ----------
+  if (previewImages) {
+    const perIp = createSimpleWindowRateLimiter({
+      windowMs: MINUTE,
+      max: 120,
+      code: ERROR_CODES.FEED_RATE_LIMITED,
+      key: (req) => `ip:${clientIp(req)}|feed-preview-image`,
+    });
+    router.get("/feed/link-previews/:id/image", perIp, previewImageHandler(previewImages));
+  }
 
   // ---------- app ----------
   router.get("/feed", auth, reads, appHandler((id, req) => service.feed(id, req.query), "Feed"));
@@ -220,7 +265,11 @@ const getFeedRoutes = (dependencyManager: DependencyManager) => {
       isBlockedBetween: (x, y) => repo.isBlockedBetween(x, y),
     }),
   });
-  return buildFeedRouter(jwtOrAppKeyAuth(jwtValidator) as unknown as RequestHandler, service);
+  return buildFeedRouter(
+    jwtOrAppKeyAuth(jwtValidator) as unknown as RequestHandler,
+    service,
+    PreviewImageService(FeedPreviewImageStore()),
+  );
 };
 
 export default getFeedRoutes;
