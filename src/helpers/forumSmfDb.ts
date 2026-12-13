@@ -411,6 +411,57 @@ export const fetchCommunityRaw = async (): Promise<{
   };
 };
 
+/**
+ * Miembros logueados conectados ahora (misma ventana que el foro), uno por miembro.
+ * Privacidad: solo show_online = 1 y cuentas activadas; nunca se leen ip, url ni session
+ * (session solo se compara contra el patrón de la app dentro de la consulta).
+ * Solo lectura. Trae como mucho `limit` filas, primero la app y la actividad más reciente.
+ */
+export const fetchOnlineMembersRaw = async (
+  limit: number,
+): Promise<{
+  windowMinutes: number;
+  rows: Array<{ memberId: number; realName: string | null; memberName: string | null; avatar: string | null; lastSeen: number; inApp: boolean }>;
+}> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  if (!config || !db) {
+    throw new Error("Base del foro no configurada (FORUM_DB_*)");
+  }
+  const safeLimit = Math.max(1, Math.min(1000, Math.floor(Number(limit)) || 1));
+  const [settings] = await db.query<RowDataPacket[]>(
+    `SELECT value FROM ${table(config, "settings")} WHERE variable = 'lastActive' LIMIT 1`,
+  );
+  const windowMinutes = onlineWindowMinutes(settings[0]?.value);
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT lo.id_member AS id_member,
+            MAX(lo.log_time) AS last_seen,
+            MAX(CASE WHEN lo.session REGEXP '^app[0-9]+$' THEN 1 ELSE 0 END) AS in_app,
+            mem.real_name AS real_name, mem.member_name AS member_name, mem.avatar AS avatar
+       FROM ${table(config, "log_online")} lo
+       JOIN ${table(config, "members")} mem ON mem.id_member = lo.id_member
+      WHERE lo.id_member > 0
+        AND lo.log_time >= UNIX_TIMESTAMP() - ?
+        AND mem.show_online = 1
+        AND mem.is_activated = 1
+      GROUP BY lo.id_member, mem.real_name, mem.member_name, mem.avatar
+      ORDER BY in_app DESC, last_seen DESC
+      LIMIT ?`,
+    [windowMinutes * 60, safeLimit],
+  );
+  return {
+    windowMinutes,
+    rows: rows.map((r) => ({
+      memberId: Number(r.id_member),
+      realName: r.real_name != null ? String(r.real_name) : null,
+      memberName: r.member_name != null ? String(r.member_name) : null,
+      avatar: r.avatar != null ? String(r.avatar) : null,
+      lastSeen: Number(r.last_seen) || 0,
+      inApp: Number(r.in_app) === 1,
+    })),
+  };
+};
+
 /** Ventana de "conectados" del foro (lastActive, minutos). SMF usa 15 si no está; tope 30 días. */
 export const onlineWindowMinutes = (raw: unknown): number => {
   const n = Math.floor(Number(raw));

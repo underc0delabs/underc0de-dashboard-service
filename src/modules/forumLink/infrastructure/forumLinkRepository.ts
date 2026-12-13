@@ -100,3 +100,19 @@ export const ForumLinkRepository = (): IForumLinkRepository => ({
     }
   },
 });
+
+/**
+ * Cuenta de la app vinculada a cada miembro del foro (SOLO por ForumAccountLinks).
+ * Devuelve forumMemberId → appUserId. Solo lectura.
+ */
+export const findAppUsersByForumMembers = async (forumMemberIds: number[]): Promise<Map<number, number>> => {
+  const ids = [...new Set(forumMemberIds.filter((n) => Number.isSafeInteger(n) && n > 0))];
+  const out = new Map<number, number>();
+  if (!ids.length) return out;
+  const rows = await sequelize.query<any>(
+    `SELECT "appUserId", "forumMemberId" FROM "ForumAccountLinks" WHERE "forumMemberId" IN (:ids)`,
+    { replacements: { ids }, type: QueryTypes.SELECT },
+  );
+  for (const r of rows) out.set(Number(r.forumMemberId), Number(r.appUserId));
+  return out;
+};
