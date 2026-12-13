@@ -81,6 +81,8 @@ export interface MyLevelResult extends LevelInfo {
 
 export interface LeaderboardEntry {
   position: number;
+  /** Id de Users: la app abre el perfil (GET /connections/users/:userId/profile). */
+  userId: number;
   username: string;
   avatarUrl: string | null;
   level: number | null;
@@ -523,6 +525,7 @@ export const getGamificationActions = (
         totalParticipants: ranked.length,
         entries: top.map((entry) => ({
           position: entry.position,
+          userId: entry.userId,
           username: entry.username,
           avatarUrl: getFileUrl(entry.avatar),
           level: levelOf(entry.userId)?.level ?? null,

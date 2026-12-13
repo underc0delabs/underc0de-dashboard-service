@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FriendProfileService, mutualFriends, type FriendProfileDeps } from "./friendProfile.js";
+import {
+  FriendProfileService,
+  mutualFriends,
+  relationshipFrom,
+  type ConnectionRowLite,
+  type FriendProfileDeps,
+} from "./friendProfile.js";
 
 const user = (id: number, extra: Record<string, unknown> = {}) => ({
   id,
@@ -20,9 +26,13 @@ const user = (id: number, extra: Record<string, unknown> = {}) => ({
 });
 
 const baseDeps = (overrides: Partial<FriendProfileDeps> = {}): FriendProfileDeps => ({
-  areFriends: async (a, b) => (a === 1 && b === 2) || (a === 2 && b === 1),
+  // 1 y 2 son amigos; 1 y 3 no tienen relación.
+  connectionsBetween: async (a, b) =>
+    (a === 1 && b === 2) || (a === 2 && b === 1)
+      ? [{ id: "c-12", requesterId: 1, addresseeId: 2, status: "accepted" }]
+      : [],
   friendsSince: async () => new Date("2026-11-02T10:00:00Z"),
-  findUser: async (id) => (id === 2 ? user(2) : null),
+  findUser: async (id) => ([1, 2, 3].includes(id) ? user(id) : null),
   forumMemberOf: async (id) => (id === 2 ? 177479 : null),
   forumMemberInfo: async () => ({ registeredAt: 1557446400, posts: 321, lastLogin: 1765576800 }),
   forumRecentTopics: async () =>
@@ -36,7 +46,7 @@ const baseDeps = (overrides: Partial<FriendProfileDeps> = {}): FriendProfileDeps
   ...overrides,
 });
 
-test("no amigo, inexistente, uno mismo o id inválido: el mismo 404 (sin enumeración)", async () => {
+test("ruta vieja (friendsOnly): no amigo, inexistente, uno mismo o id inválido: el mismo 404 (sin enumeración)", async () => {
   const service = FriendProfileService(baseDeps());
   for (const [actor, target] of [
     [1, 3],
@@ -46,15 +56,22 @@ test("no amigo, inexistente, uno mismo o id inválido: el mismo 404 (sin enumera
     [NaN, 2],
     [1, 1.5],
   ]) {
-    await assert.rejects(service.get(actor, target), (e: any) => e.name === "ConnectionNotFoundException");
+    await assert.rejects(
+      service.get(actor, target, { friendsOnly: true }),
+      (e: any) => e.name === "ConnectionNotFoundException",
+    );
   }
   // Amigos pero la cuenta ya no está activa: también 404.
   const inactive = FriendProfileService(baseDeps({ findUser: async () => null }));
-  await assert.rejects(inactive.get(1, 2), (e: any) => e.name === "ConnectionNotFoundException");
+  await assert.rejects(inactive.get(1, 2, { friendsOnly: true }), (e: any) => e.name === "ConnectionNotFoundException");
+  // Y entre amigos la ruta vieja sigue andando.
+  const ok = await service.get(1, 2, { friendsOnly: true });
+  assert.equal(ok.relationship, "friend");
 });
 
 test("perfil completo con la forma del contrato, sin año de cumpleaños ni datos privados", async () => {
   const profile = await FriendProfileService(baseDeps()).get(1, 2);
+  assert.equal(profile.relationship, "friend");
   assert.equal(profile.userId, 2);
   assert.equal(profile.displayName, "Nombre2 Apellido");
   assert.equal(profile.isPro, true);
@@ -115,4 +132,114 @@ test("mutualFriends: intersección sin las dos personas, muestra de 3", () => {
   assert.equal(result.count, 4);
   assert.deepEqual(result.sample.map((s) => s.userId), [5, 6, 7]);
   assert.deepEqual(Object.keys(result.sample[0]).sort(), ["avatar", "displayName", "userId", "username"]);
+});
+
+const FRIENDS_ONLY_NULLS = ["badges", "ranking", "forum", "mutualFriends", "streak", "birthday", "friendsSince"] as const;
+
+test("no amigo: solo lo básico; los bloques de amigos en null y sin consultarlos", async () => {
+  const called: string[] = [];
+  const spy = <T>(name: string, value: T) => async () => {
+    called.push(name);
+    return value;
+  };
+  const deps = baseDeps({
+    findUser: async (id) => ([1, 3].includes(id) ? user(id) : null),
+    forumMemberOf: async (id) => (id === 3 ? 900 : null),
+    badges: spy("badges", [{ id: "b", name: "B", icon: "i", awardedAt: "2026-01-01T00:00:00.000Z" }]),
+    ranking: spy("ranking", { position: 1, total: 2 }),
+    streak: spy("streak", { current: 9, max: 9 }),
+    listFriends: spy("listFriends", [user(5)]),
+    friendsSince: spy("friendsSince", new Date()),
+    forumRecentTopics: spy("forumRecentTopics", [{ topicId: 1, subject: "s", boardName: "b", lastPostAt: null }]),
+  });
+  const profile = await FriendProfileService(deps).get(1, 3);
+  assert.equal(profile.relationship, "none");
+  assert.equal(profile.userId, 3);
+  assert.equal(profile.username, "u3");
+  assert.equal(profile.forumMemberId, 900);
+  assert.equal(profile.memberSince, "2019-05-10T00:00:00.000Z");
+  assert.deepEqual(profile.level, { level: 7, title: "Exploit Dev", xp: null, nextLevelXp: null });
+  assert.deepEqual(profile.professional?.skills, ["web", "osint"]);
+  for (const key of FRIENDS_ONLY_NULLS) assert.equal(profile[key], null, key);
+  assert.deepEqual(called, []);
+  const json = JSON.stringify(profile);
+  assert.ok(!json.includes("1990"));
+  assert.ok(!json.includes("secreto@example.com"));
+  assert.ok(!json.includes("hash-que-no-debe-salir"));
+});
+
+test("solicitudes pendientes: request_sent / request_received con su id, y básico igual", async () => {
+  const sent = await FriendProfileService(
+    baseDeps({ connectionsBetween: async () => [{ id: "out-1", requesterId: 1, addresseeId: 3, status: "pending" }] }),
+  ).get(1, 3);
+  assert.equal(sent.relationship, "request_sent");
+  assert.equal(sent.outgoingRequestId, "out-1");
+  assert.equal(sent.incomingRequestId, null);
+  for (const key of FRIENDS_ONLY_NULLS) assert.equal(sent[key], null, key);
+
+  const received = await FriendProfileService(
+    baseDeps({ connectionsBetween: async () => [{ id: "in-1", requesterId: 3, addresseeId: 1, status: "pending" }] }),
+  ).get(1, 3);
+  assert.equal(received.relationship, "request_received");
+  assert.equal(received.incomingRequestId, "in-1");
+  assert.equal(received.outgoingRequestId, null);
+  for (const key of FRIENDS_ONLY_NULLS) assert.equal(received[key], null, key);
+});
+
+test("bloqueo en cualquier sentido, destino inactivo/inexistente o quien llama inactivo: el mismo 404", async () => {
+  const isNotFound = (e: any) => e.name === "ConnectionNotFoundException";
+  for (const rows of [
+    [{ id: "b1", requesterId: 1, addresseeId: 3, status: "blocked" }],
+    [{ id: "b2", requesterId: 3, addresseeId: 1, status: "blocked" }],
+    // Bloqueo aunque haya otra fila aceptada.
+    [
+      { id: "a", requesterId: 1, addresseeId: 3, status: "accepted" },
+      { id: "b3", requesterId: 3, addresseeId: 1, status: "blocked" },
+    ],
+  ] as ConnectionRowLite[][]) {
+    await assert.rejects(FriendProfileService(baseDeps({ connectionsBetween: async () => rows })).get(1, 3), isNotFound);
+  }
+  const service = FriendProfileService(baseDeps());
+  for (const [actor, target] of [
+    [1, 999],
+    [1, NaN],
+    [1, 0],
+    [1, -3],
+    [1, 1.5],
+    [NaN, 3],
+    [1, 2 ** 31],
+  ]) {
+    await assert.rejects(service.get(actor, target), isNotFound);
+  }
+  const inactiveTarget = FriendProfileService(
+    baseDeps({ findUser: async (id) => (id === 3 ? user(3, { status: false }) : user(id)) }),
+  );
+  await assert.rejects(inactiveTarget.get(1, 3), isNotFound);
+  const inactiveActor = FriendProfileService(baseDeps({ findUser: async (id) => (id === 3 ? user(3) : null) }));
+  await assert.rejects(inactiveActor.get(1, 3), isNotFound);
+});
+
+test("uno mismo: perfil completo con relationship self, sin amigos en común ni 'amigos desde'", async () => {
+  const profile = await FriendProfileService(
+    baseDeps({ forumMemberOf: async () => 177479 }),
+  ).get(1, 1);
+  assert.equal(profile.relationship, "self");
+  assert.deepEqual(profile.streak, { current: 5, best: 12 });
+  assert.equal(profile.badges?.length, 1);
+  assert.equal(profile.mutualFriends, null);
+  assert.equal(profile.friendsSince, null);
+  assert.ok(profile.forum);
+});
+
+test("relationshipFrom: prioridad bloqueo > amistad > recibida > enviada; ignora filas de terceros", () => {
+  const r = (id: string, from: number, to: number, status: string) => ({ id, requesterId: from, addresseeId: to, status });
+  assert.equal(relationshipFrom([], 1, 3).relationship, "none");
+  assert.equal(relationshipFrom([r("x", 1, 3, "rejected")], 1, 3).relationship, "none");
+  assert.equal(relationshipFrom([r("x", 5, 3, "accepted")], 1, 3).relationship, "none");
+  assert.equal(relationshipFrom([r("x", 3, 1, "accepted"), r("y", 1, 3, "pending")], 1, 3).relationship, "friend");
+  assert.deepEqual(relationshipFrom([r("x", 1, 3, "pending"), r("y", 3, 1, "pending")], 1, 3), {
+    relationship: "request_received",
+    incomingRequestId: "y",
+    outgoingRequestId: null,
+  });
 });
