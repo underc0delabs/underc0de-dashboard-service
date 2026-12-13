@@ -3,6 +3,8 @@ import { sequelize } from "../../../server/DbConnection.js";
 import type { Cursor } from "../core/domain/cursor.js";
 import type { PreviewMeta } from "../core/linkPreview/htmlMeta.js";
 import type { LinkPreviewStore, StoredPreview } from "../core/linkPreview/linkPreviewService.js";
+import type { CachedPreviewImage, PreviewImageStore } from "../core/linkPreview/previewImage.js";
+import type { DiscardedUpload, UploadsCleanupStore } from "../core/images/uploadsCleanup.js";
 
 /**
  * SQL del feed. Postgres 9.2: sin ON CONFLICT, FILTER, LATERAL, JSONB ni SKIP LOCKED.
@@ -57,6 +59,8 @@ export type UploadRow = {
   height: number;
   imgurDeleteHash: string | null;
   postId: number | null;
+  /** En cola para borrarse (job feedUploadsCleanup): ya no se puede publicar. */
+  discardedAt?: Date | null;
 };
 
 export type ReportRow = {
@@ -512,7 +516,7 @@ export const FeedRepository = () => ({
   async findUploads(ids: number[], t?: Tx): Promise<UploadRow[]> {
     if (!ids.length) return [];
     const rows = await select<any>(
-      `SELECT id, "userId", url, width, height, "imgurDeleteHash", "postId" FROM "FeedUploads" WHERE id IN (:ids)`,
+      `SELECT id, "userId", url, width, height, "imgurDeleteHash", "postId", "discardedAt" FROM "FeedUploads" WHERE id IN (:ids)`,
       { ids },
       t,
     );
@@ -524,6 +528,7 @@ export const FeedRepository = () => ({
       height: Number(r.height),
       imgurDeleteHash: r.imgurDeleteHash ?? null,
       postId: r.postId == null ? null : Number(r.postId),
+      discardedAt: toDate(r.discardedAt),
     }));
   },
 
@@ -540,14 +545,19 @@ export const FeedRepository = () => ({
     if (!ids.length) return 0;
     const rows = await select<any>(
       `UPDATE "FeedUploads" SET "postId" = :postId
-        WHERE id IN (:ids) AND "userId" = :userId AND ("postId" IS NULL OR "postId" = :postId) RETURNING id`,
+        WHERE id IN (:ids) AND "userId" = :userId AND ("postId" IS NULL OR "postId" = :postId)
+          AND "discardedAt" IS NULL RETURNING id`,
       { ids, userId, postId },
       t,
     );
     return rows.length;
   },
 
-  /** Desengancha de la publicación los uploads que ya no usa y los devuelve (para borrarlos de Imgur). */
+  /**
+   * Desengancha de la publicación los uploads que ya no usa y los devuelve (para borrarlos
+   * de Imgur). La fila NO se borra: queda marcada (discardedAt) y, si el borrado inmediato
+   * de Imgur falla, el job feedUploadsCleanup lo reintenta; antes se perdía el deleteHash.
+   */
   async detachUploads(postId: number, keepIds: number[], t: Tx): Promise<UploadRow[]> {
     const rows = await select<any>(
       `SELECT id FROM "FeedUploads" WHERE "postId" = :postId ${keepIds.length ? "AND id NOT IN (:keepIds)" : ""}`,
@@ -557,7 +567,11 @@ export const FeedRepository = () => ({
     const ids = rows.map((r) => Number(r.id));
     if (!ids.length) return [];
     const uploads = await this.findUploads(ids, t);
-    await select<any>(`DELETE FROM "FeedUploads" WHERE id IN (:ids) RETURNING id`, { ids }, t);
+    await select<any>(
+      `UPDATE "FeedUploads" SET "postId" = NULL, "discardedAt" = NOW() WHERE id IN (:ids) RETURNING id`,
+      { ids },
+      t,
+    );
     return uploads;
   },
 
@@ -905,6 +919,103 @@ export const FeedLinkPreviewStore = (): LinkPreviewStore => ({
       if (isUniqueViolation(error)) return update();
       throw error;
     }
+  },
+});
+
+/** Caché del og:image servido por el proxy (FeedPreviewImages, previewId único). */
+export const FeedPreviewImageStore = (): PreviewImageStore => ({
+  async findPreview(previewId) {
+    const rows = await select<any>(`SELECT id, "imageUrl", ok FROM "FeedLinkPreviews" WHERE id = :id`, { id: previewId });
+    if (!rows.length) return null;
+    return { previewId: Number(rows[0].id), imageUrl: rows[0].imageUrl ?? null, ok: rows[0].ok === true };
+  },
+  async findCached(previewId) {
+    const rows = await select<any>(
+      `SELECT "previewId", ok, "contentType", bytes, "sourceUrl", "fetchedAt" FROM "FeedPreviewImages" WHERE "previewId" = :id`,
+      { id: previewId },
+    );
+    if (!rows.length) return null;
+    const r = rows[0];
+    return {
+      previewId: Number(r.previewId),
+      ok: r.ok === true,
+      contentType: r.contentType ?? null,
+      bytes: Buffer.isBuffer(r.bytes) ? r.bytes : null,
+      sourceUrl: r.sourceUrl ?? null,
+      fetchedAt: toDate(r.fetchedAt) as Date,
+    };
+  },
+  async saveCached(entry: CachedPreviewImage) {
+    const repl = {
+      previewId: entry.previewId,
+      ok: entry.ok,
+      contentType: entry.contentType,
+      bytes: entry.bytes,
+      sourceUrl: entry.sourceUrl,
+      fetchedAt: entry.fetchedAt,
+    };
+    const update = () =>
+      select<any>(
+        `UPDATE "FeedPreviewImages" SET ok = :ok, "contentType" = :contentType, bytes = :bytes, "sourceUrl" = :sourceUrl,
+            "fetchedAt" = :fetchedAt WHERE "previewId" = :previewId RETURNING id`,
+        repl,
+      );
+    const updated = await update();
+    if (updated.length) return;
+    try {
+      await select<any>(
+        `INSERT INTO "FeedPreviewImages" ("previewId", ok, "contentType", bytes, "sourceUrl", "fetchedAt")
+          VALUES (:previewId, :ok, :contentType, :bytes, :sourceUrl, :fetchedAt) RETURNING id`,
+        repl,
+      );
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        await update();
+        return;
+      }
+      throw error;
+    }
+  },
+});
+
+/** SQL del job de limpieza de imágenes (ver core/images/uploadsCleanup.ts). */
+export const FeedUploadsCleanupStore = (): UploadsCleanupStore => ({
+  async markDiscardable(cutoff: Date, now: Date, limit: number) {
+    // Mismo criterio que isCleanupCandidate. El WHERE de afuera se vuelve a evaluar sobre
+    // la versión vigente de cada fila: si una publicación la tomó mientras tanto, no se marca.
+    const rows = await select<any>(
+      `UPDATE "FeedUploads" SET "discardedAt" = :now, "postId" = NULL
+        WHERE id IN (
+            SELECT u.id FROM "FeedUploads" u
+              LEFT JOIN "FeedPosts" p ON p.id = u."postId"
+             WHERE u."discardedAt" IS NULL
+               AND ((u."postId" IS NULL AND u."createdAt" < :cutoff) OR p.status = :deleted)
+             ORDER BY u.id
+             LIMIT :limit)
+          AND "discardedAt" IS NULL
+          AND (("postId" IS NULL AND "createdAt" < :cutoff)
+            OR "postId" IN (SELECT id FROM "FeedPosts" WHERE status = :deleted))
+        RETURNING id`,
+      { now, cutoff, limit, deleted: "deleted" },
+    );
+    return rows.length;
+  },
+  async listDiscarded(limit: number): Promise<DiscardedUpload[]> {
+    const rows = await select<any>(
+      `SELECT id, "imgurDeleteHash" FROM "FeedUploads" WHERE "discardedAt" IS NOT NULL
+        ORDER BY "discardedAt" ASC, id ASC LIMIT :limit`,
+      { limit },
+    );
+    return rows.map((r) => ({ id: Number(r.id), imgurDeleteHash: r.imgurDeleteHash ?? null }));
+  },
+  async deleteUpload(id: number) {
+    await select<any>(`DELETE FROM "FeedUploads" WHERE id = :id AND "discardedAt" IS NOT NULL RETURNING id`, { id });
+  },
+  async postpone(id: number, now: Date) {
+    await select<any>(`UPDATE "FeedUploads" SET "discardedAt" = :now WHERE id = :id AND "discardedAt" IS NOT NULL RETURNING id`, {
+      id,
+      now,
+    });
   },
 });
 

@@ -277,7 +277,12 @@ export const FeedService = (deps: FeedServiceDeps) => {
     const rows = await repo.findUploads(ids);
     const ok = ids.every((id) => {
       const u = rows.find((r) => r.id === id);
-      return u && u.userId === userId && (u.postId === null || (postId !== null && u.postId === postId));
+      return (
+        u &&
+        u.userId === userId &&
+        !u.discardedAt &&
+        (u.postId === null || (postId !== null && u.postId === postId))
+      );
     });
     if (!ok) throw new FeedError(ERROR_CODES.FEED_INVALID_UPLOADS, "Alguna imagen no es válida o ya se usó", 400);
     return rows;

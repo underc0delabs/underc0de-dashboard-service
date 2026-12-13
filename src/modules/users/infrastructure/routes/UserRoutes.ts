@@ -9,6 +9,7 @@ import { requireDashboardUser } from "../../../../middlewares/RequireDashboardUs
 import { getUserControllers } from "../controllers/controllersProvider.js";
 import { uploadAvatarMiddleware } from "../middlewares/uploadAvatarMiddleware.js";
 import { clientIp } from "../../../../middlewares/clientIp.js";
+import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 
 const getUserRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = getJwtValidator(dependencyManager);
@@ -34,7 +35,17 @@ const getUserRoutes = (dependencyManager: DependencyManager) => {
   const userRouter = Router();
   const path = "users";
 
-  userRouter.post(`/login`, login);
+  // Contra fuerza bruta: por IP (las respuestas ya no dicen si el usuario existe).
+  userRouter.post(
+    `/login`,
+    createSimpleWindowRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      max: 30,
+      code: ERROR_CODES.AUTH_RATE_LIMITED,
+      key: (req) => `login-ip:${clientIp(req)}`,
+    }),
+    login,
+  );
   userRouter.post(`/${path}/refresh-token`, refreshToken);
   userRouter.post(`/${path}`, [jwtValidator], save);
   userRouter.get(`/${path}`, [jwtValidator, requireDashboardUser], get);

@@ -15,6 +15,8 @@ import { bareHostname, effectivePort, normalizePreviewUrl } from "./urlPolicy.js
  *   la conexión (rebinding) no sirve. Además se vuelve a revisar la IP del socket.
  * - Redirecciones: como máximo 3, y cada salto pasa por todo lo anterior otra vez.
  * - 5 s en total, 1 MB como máximo (comprimido y descomprimido), solo text/html.
+ * safeFetchImage usa exactamente lo mismo para el og:image (proxy de imágenes de la vista
+ * previa): solo tipos de imagen, sin compresión, y si pasa del límite falla (no se corta).
  * Ante cualquier problema devuelve null: el que llama no distingue por qué (sin oráculo
  * para mapear la red interna).
  */
@@ -73,7 +75,44 @@ export const pinnedLookup = (addr: ResolvedAddress): LookupFunction =>
 
 type HopResult =
   | { kind: "redirect"; location: string }
-  | { kind: "html"; body: Buffer; charset: string | null };
+  | { kind: "body"; body: Buffer; contentType: string };
+
+/** Qué se pide y qué se acepta en cada tipo de descarga. */
+type FetchProfile = {
+  accept: string;
+  acceptEncoding: string;
+  isAllowedContentType: (contentType: string) => boolean;
+  /** html: se corta en maxBytes (alcanza con el <head>). image: pasarse es un error. */
+  overflow: "truncate" | "fail";
+  /** Solo html acepta gzip/deflate/br; image pide y exige identity. */
+  decompress: boolean;
+};
+
+const HTML_PROFILE: FetchProfile = {
+  accept: "text/html,application/xhtml+xml;q=0.9",
+  acceptEncoding: "gzip, deflate, br",
+  isAllowedContentType: (ct) => /^\s*text\/html\s*(;|$)/i.test(ct),
+  overflow: "truncate",
+  decompress: true,
+};
+
+/**
+ * Tipos de imagen aceptables en el header. Igual se decide por los magic bytes (el que
+ * llama usa sniffImage): el header solo descarta de entrada lo que seguro no sirve
+ * (HTML, SVG, etc.). octet-stream se tolera porque muchos CDNs lo mandan así.
+ */
+export const isAllowedImageContentType = (ct: string): boolean =>
+  /^\s*(image\/(jpeg|jpg|pjpeg|png|gif|webp)|application\/octet-stream|binary\/octet-stream)\s*(;|$)/i.test(ct);
+
+const IMAGE_PROFILE: FetchProfile = {
+  accept: "image/webp,image/png,image/jpeg,image/gif;q=0.9",
+  acceptEncoding: "identity",
+  isAllowedContentType: isAllowedImageContentType,
+  overflow: "fail",
+  decompress: false,
+};
+
+export const DEFAULT_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 
 const charsetOf = (contentType: string): string | null => {
   const m = /charset\s*=\s*"?([A-Za-z0-9._:-]{1,40})"?/i.exec(contentType);
@@ -93,6 +132,7 @@ const requestHop = (
   addr: ResolvedAddress,
   isAllowedIp: (ip: string) => boolean,
   maxBytes: number,
+  profile: FetchProfile,
   track: (destroy: () => void) => void,
 ): Promise<HopResult> =>
   new Promise<HopResult>((resolvePromise, reject) => {
@@ -108,8 +148,8 @@ const requestHop = (
       lookup: pinnedLookup(addr),
       headers: {
         "User-Agent": USER_AGENT,
-        Accept: "text/html,application/xhtml+xml;q=0.9",
-        "Accept-Encoding": "gzip, deflate, br",
+        Accept: profile.accept,
+        "Accept-Encoding": profile.acceptEncoding,
         "Accept-Language": "es,en;q=0.8",
       },
       ...(isHttps && !isIP(host) ? { servername: host } : {}),
@@ -136,16 +176,26 @@ const requestHop = (
         return fail(`status-${status}`);
       }
       const contentType = String(res.headers["content-type"] ?? "");
-      if (!/^\s*text\/html\s*(;|$)/i.test(contentType)) {
+      if (!profile.isAllowedContentType(contentType)) {
         res.resume();
-        return fail("not-html");
+        return fail(profile.overflow === "truncate" ? "not-html" : "bad-content-type");
+      }
+      const truncate = profile.overflow === "truncate";
+      const declared = Number(res.headers["content-length"]);
+      if (!truncate && Number.isFinite(declared) && declared > maxBytes) {
+        res.resume();
+        return fail("too-large");
       }
       const encoding = String(res.headers["content-encoding"] ?? "identity").trim().toLowerCase();
       let stream: NodeJS.ReadableStream = res;
-      if (encoding === "gzip" || encoding === "x-gzip") stream = res.pipe(zlib.createGunzip());
+      if (encoding === "identity" || encoding === "") stream = res;
+      else if (!profile.decompress) {
+        res.resume();
+        return fail("unsupported-encoding");
+      } else if (encoding === "gzip" || encoding === "x-gzip") stream = res.pipe(zlib.createGunzip());
       else if (encoding === "deflate") stream = res.pipe(zlib.createInflate());
       else if (encoding === "br") stream = res.pipe(zlib.createBrotliDecompress());
-      else if (encoding !== "identity" && encoding !== "") {
+      else {
         res.resume();
         return fail("unsupported-encoding");
       }
@@ -154,7 +204,10 @@ const requestHop = (
       res.on("data", (chunk: Buffer) => {
         rawBytes += chunk.length;
         // Comprimido también cuenta: no se baja más de maxBytes de la red.
-        if (rawBytes > maxBytes) finish();
+        if (rawBytes > maxBytes) {
+          if (truncate) finish();
+          else fail("too-large");
+        }
       });
       const chunks: Buffer[] = [];
       let size = 0;
@@ -162,12 +215,13 @@ const requestHop = (
         if (settled) return;
         settled = true;
         req.destroy();
-        resolvePromise({ kind: "html", body: Buffer.concat(chunks, size), charset: charsetOf(contentType) });
+        resolvePromise({ kind: "body", body: Buffer.concat(chunks, size), contentType });
       };
       stream.on("data", (chunk: Buffer) => {
         if (settled) return;
         const room = maxBytes - size;
-        if (chunk.length >= room) {
+        if (truncate ? chunk.length >= room : chunk.length > room) {
+          if (!truncate) return fail("too-large");
           chunks.push(chunk.subarray(0, room));
           size += room;
           // Se corta el stream: con el principio del HTML alcanza para el <head>.
@@ -177,8 +231,9 @@ const requestHop = (
         size += chunk.length;
       });
       stream.on("end", finish);
-      stream.on("error", () => (size > 0 ? finish() : fail("decode-error")));
-      res.on("error", () => (size > 0 ? finish() : fail("response-error")));
+      // Una imagen a medias no sirve: solo el HTML se acepta incompleto.
+      stream.on("error", () => (truncate && size > 0 ? finish() : fail("decode-error")));
+      res.on("error", () => (truncate && size > 0 ? finish() : fail("response-error")));
     });
     req.on("socket", (socket) => {
       // Defensa extra: la IP real del socket también tiene que ser pública.
@@ -193,17 +248,19 @@ const requestHop = (
   });
 
 /**
- * Baja el HTML de la URL siguiendo hasta maxRedirects redirecciones validadas.
- * Devuelve { html, finalUrl } o lanza SafeFetchError.
+ * Descarga genérica: sigue hasta maxRedirects redirecciones validadas y devuelve los bytes,
+ * el Content-Type recibido y la URL final. Lanza SafeFetchError ante cualquier problema.
  */
-export const safeFetchHtml = async (
+const safeFetchBytes = async (
   rawUrl: string,
-  opts: SafeFetchOptions = {},
-): Promise<{ html: string; finalUrl: string }> => {
+  profile: FetchProfile,
+  opts: SafeFetchOptions,
+  defaultMaxBytes: number,
+): Promise<{ body: Buffer; contentType: string; finalUrl: string }> => {
   const resolve = opts.resolve ?? defaultResolver;
   const isAllowedIp = opts.isAllowedIp ?? isPublicIp;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
+  const maxBytes = opts.maxBytes ?? defaultMaxBytes;
   const maxRedirects = opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
 
   let abortCurrent: (() => void) | null = null;
@@ -227,14 +284,14 @@ export const safeFetchHtml = async (
       const addr = await Promise.race([resolveSafeAddress(current, resolve, isAllowedIp), deadline]);
       if (timedOut) throw new SafeFetchError("timeout");
       const result = await Promise.race([
-        requestHop(current, addr, isAllowedIp, maxBytes, (abort) => {
+        requestHop(current, addr, isAllowedIp, maxBytes, profile, (abort) => {
           abortCurrent = abort;
         }),
         deadline,
       ]);
       abortCurrent = null;
-      if (result.kind === "html") {
-        return { html: decodeBody(result.body, result.charset), finalUrl: current.href };
+      if (result.kind === "body") {
+        return { body: result.body, contentType: result.contentType, finalUrl: current.href };
       }
       let next: URL | null = null;
       try {
@@ -250,3 +307,26 @@ export const safeFetchHtml = async (
     clearTimeout(timer);
   }
 };
+
+/**
+ * Baja el HTML de la URL siguiendo hasta maxRedirects redirecciones validadas.
+ * Devuelve { html, finalUrl } o lanza SafeFetchError.
+ */
+export const safeFetchHtml = async (
+  rawUrl: string,
+  opts: SafeFetchOptions = {},
+): Promise<{ html: string; finalUrl: string }> => {
+  const { body, contentType, finalUrl } = await safeFetchBytes(rawUrl, HTML_PROFILE, opts, DEFAULT_MAX_BYTES);
+  return { html: decodeBody(body, charsetOf(contentType)), finalUrl };
+};
+
+/**
+ * Baja una imagen (el og:image de una vista previa) con las mismas protecciones; 2 MB por
+ * defecto y, si pasa del límite, falla. Devuelve los bytes SIN validar: el que llama tiene
+ * que mirarlos con sniffImage (el Content-Type del sitio no es confiable).
+ */
+export const safeFetchImage = (
+  rawUrl: string,
+  opts: SafeFetchOptions = {},
+): Promise<{ body: Buffer; contentType: string; finalUrl: string }> =>
+  safeFetchBytes(rawUrl, IMAGE_PROFILE, opts, DEFAULT_MAX_IMAGE_BYTES);
