@@ -13,6 +13,7 @@ import getAdminMemberRoutes from "../modules/internalMembers/infrastructure/rout
 import getPartnerL2Routes from "../modules/partnerL2/infrastructure/routes/PartnerL2Routes.js"
 import getCategoryRoutes from "../modules/categories/infrastructure/routes/CategoryRoutes.js"
 import getConnectionRoutes from "../modules/connections/infrastructure/routes/ConnectionRoutes.js"
+import getMessagesRoutes from "../modules/messages/infrastructure/MessagesRoutes.js"
 import getRaffleRoutes from "../modules/raffles/infrastructure/routes/RaffleRoutes.js"
 import getBingoRoutes from "../modules/bingo/infrastructure/routes/BingoRoutes.js"
 import getSocialAuthRoutes from "../modules/socialAuth/infrastructure/routes/SocialAuthRoutes.js"
@@ -53,6 +54,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getEnvironmentRoutes(dependencyManager))
     app.use(prefix, getCategoryRoutes(dependencyManager))
     app.use(prefix, getConnectionRoutes(dependencyManager))
+    app.use(prefix, getMessagesRoutes(dependencyManager))
     app.use(prefix, getRaffleRoutes(dependencyManager))
     app.use(prefix, getReferralRoutes(dependencyManager))
     app.use(prefix, getBingoRoutes(dependencyManager))

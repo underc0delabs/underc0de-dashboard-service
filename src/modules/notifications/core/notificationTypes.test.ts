@@ -20,6 +20,8 @@ test("cada tipo cae en su categoría; generic no tiene categoría", () => {
   assert.equal(preferenceKeyForType("benefit_new"), "benefits");
   assert.equal(preferenceKeyForType("event_reminder"), "events");
   assert.equal(preferenceKeyForType("forum_reply"), "forum");
+  assert.equal(preferenceKeyForType("private_message"), "forum");
+  assert.equal(preferenceKeyForType("friend_birthday"), "events");
   assert.equal(preferenceKeyForType("generic"), null);
 });
 

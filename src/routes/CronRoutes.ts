@@ -15,6 +15,7 @@ import { runGamificationBadgesSweep } from "../jobs/gamificationBadges.cron.js";
 import { runAppleSubscriptionExpiry } from "../jobs/appleSubscriptionExpiry.cron.js";
 import { runNotificationsScan } from "../jobs/notifications.cron.js";
 import { runProCheckoutReminder } from "../jobs/proCheckoutReminder.cron.js";
+import { runFriendBirthdayPushes } from "../jobs/friendBirthdays.cron.js";
 import { requireCronSecret } from "../middlewares/cronSecret.js";
 
 type SyncStatus = "idle" | "running" | "completed" | "failed";
@@ -275,6 +276,7 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
    * incluye ids ni datos de usuarios.
    */
   let proReminderRunning = false;
+  let friendBirthdaysRunning = false;
   router.post("/pro-checkout-reminder", requireCronSecret, async (req: Request, res: Response) => {
     const dryRun = ["1", "true"].includes(String(req.query.dryRun ?? "").toLowerCase());
     if (proReminderRunning) {
@@ -294,6 +296,30 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
       return res.status(500).json({ status: 500, success: false, msg: "Error procesando recordatorios", result: null });
     } finally {
       proReminderRunning = false;
+    }
+  });
+
+
+  /** Cumpleaños de amigos. ?dryRun=1 devuelve a quién se avisaría (sin enviar ni registrar). */
+  router.post("/friend-birthdays", requireCronSecret, async (req: Request, res: Response) => {
+    const dryRun = ["1", "true"].includes(String(req.query.dryRun ?? "").toLowerCase());
+    if (friendBirthdaysRunning) {
+      return res.status(409).json({ status: 409, success: false, msg: "Ya hay una corrida en curso", result: null });
+    }
+    friendBirthdaysRunning = true;
+    try {
+      const result = await runFriendBirthdayPushes(dependencyManager, { dryRun });
+      return res.status(200).json({
+        status: 200,
+        success: true,
+        msg: dryRun ? "Dry-run: no se envió nada" : "Cumpleaños procesados",
+        result: { ...result, finishedAt: new Date().toISOString() },
+      });
+    } catch (error) {
+      console.error("[BIRTHDAY PUSH] HTTP cron failed:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ status: 500, success: false, msg: "Error procesando cumpleaños", result: null });
+    } finally {
+      friendBirthdaysRunning = false;
     }
   });
 
