@@ -20,6 +20,7 @@ import { startEmailCampaignsCron } from "./jobs/emailCampaigns.cron.js";
 import { startProCheckoutReminderCron } from "./jobs/proCheckoutReminder.cron.js";
 import { startPrivateMessagePushCron } from "./jobs/privateMessages.cron.js";
 import { startFriendBirthdayPushCron } from "./jobs/friendBirthdays.cron.js";
+import { startFeedUploadsCleanupCron } from "./jobs/feedUploadsCleanup.cron.js";
 import "./modules/modelsRelations.js";
 import { initializeFirebaseAdmin } from "./services/pushNotificationService/service/firebaseAdmin.js";
 
@@ -54,6 +55,7 @@ try {
     startProCheckoutReminderCron(dependencyManager)
     startPrivateMessagePushCron(dependencyManager)
     startFriendBirthdayPushCron(dependencyManager)
+    startFeedUploadsCleanupCron()
 
     app.get("/health", (_req, res) => res.status(200).send("ok"))
     StartServer(app)

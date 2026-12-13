@@ -16,6 +16,7 @@ import { runAppleSubscriptionExpiry } from "../jobs/appleSubscriptionExpiry.cron
 import { runNotificationsScan } from "../jobs/notifications.cron.js";
 import { runProCheckoutReminder } from "../jobs/proCheckoutReminder.cron.js";
 import { runFriendBirthdayPushes } from "../jobs/friendBirthdays.cron.js";
+import { runFeedUploadsCleanup } from "../jobs/feedUploadsCleanup.cron.js";
 import { requireCronSecret } from "../middlewares/cronSecret.js";
 
 type SyncStatus = "idle" | "running" | "completed" | "failed";
@@ -320,6 +321,25 @@ export const CronRoutes = (dependencyManager: DependencyManager) => {
       return res.status(500).json({ status: 500, success: false, msg: "Error procesando cumpleaños", result: null });
     } finally {
       friendBirthdaysRunning = false;
+    }
+  });
+
+  /** Limpieza de imágenes del feed sin usar (mismo trabajo que el cron de cada hora). */
+  router.post("/feed-uploads-cleanup", requireCronSecret, async (_req: Request, res: Response) => {
+    try {
+      const result = await runFeedUploadsCleanup();
+      if (!result) {
+        return res.status(409).json({ status: 409, success: false, msg: "Ya hay una corrida en curso", result: null });
+      }
+      return res.status(200).json({
+        status: 200,
+        success: true,
+        msg: "Limpieza de imágenes del feed completada",
+        result: { ...result, finishedAt: new Date().toISOString() },
+      });
+    } catch (error) {
+      console.error("[FEED CLEANUP] HTTP cron failed:", error instanceof Error ? error.message : error);
+      return res.status(500).json({ status: 500, success: false, msg: "Error limpiando imágenes", result: null });
     }
   });
 
