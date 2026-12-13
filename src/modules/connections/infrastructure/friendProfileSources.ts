@@ -21,6 +21,21 @@ const friendsSince = async (a: number, b: number): Promise<Date | null> => {
   return rows.length && rows[0].since ? new Date(rows[0].since) : null;
 };
 
+/** Filas de UserConnections entre dos usuarios, en cualquier sentido (Postgres 9.2, parametrizado). */
+const connectionsBetween: FriendProfileDeps["connectionsBetween"] = async (a, b) => {
+  const rows = await sequelize.query<any>(
+    `SELECT id, "requesterId", "addresseeId", status FROM "UserConnections"
+      WHERE ("requesterId" = :a AND "addresseeId" = :b) OR ("requesterId" = :b AND "addresseeId" = :a)`,
+    { replacements: { a, b }, type: QueryTypes.SELECT },
+  );
+  return rows.map((r) => ({
+    id: String(r.id),
+    requesterId: Number(r.requesterId),
+    addresseeId: Number(r.addresseeId),
+    status: String(r.status),
+  }));
+};
+
 /** Datos públicos del miembro en el foro (solo lectura). Respeta "ocultar mi estado" (show_online). */
 const forumMemberInfo: FriendProfileDeps["forumMemberInfo"] = async (memberId) => {
   if (!isForumDbConfigured()) throw new Error("Base del foro no configurada");
@@ -44,7 +59,7 @@ export const buildFriendProfileService = (dependencyManager: DependencyManager) 
   const forumBrowse = dependencyManager.resolve("forumBrowseService") as IForumBrowseService;
   const social = SocialLookups();
   return FriendProfileService({
-    areFriends: social.areFriends,
+    connectionsBetween,
     friendsSince,
     findUser: (id) => repo.findActiveUserById(id),
     forumMemberOf: social.forumMemberOf,

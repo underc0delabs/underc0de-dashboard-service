@@ -223,8 +223,10 @@ test("getLeaderboard: top 50, posición propia y sin datos privados", async () =
     "levelName",
     "points",
     "position",
+    "userId",
     "username",
   ]);
+  assert.equal(board.entries[0].userId, 60);
   assert.ok(!JSON.stringify(board).includes("secret"));
 });
 

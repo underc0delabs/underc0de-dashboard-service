@@ -72,18 +72,20 @@ const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   router.get(`/${path}/friends`, auth, listFriends);
   router.get(`/${path}/friends/birthdays`, auth, listFriendsBirthdays);
   router.delete(`/${path}/friends/:userId`, auth, removeFriend);
-  router.get(`/${path}/friends/:userId/profile`, profileIpLimiter, auth, profileLimiter, (req: Request, res: Response) => {
-    // Id estricto: "12abc" o "1e3" son 404 como cualquier no-amigo.
+  const profileHandler = (friendsOnly: boolean) => (req: Request, res: Response) => {
+    // Id estricto: "12abc" o "1e3" son 404 como cualquier usuario inexistente.
     const raw = String(req.params.userId ?? "");
     const targetId = /^[0-9]{1,10}$/.test(raw) ? Number(raw) : NaN;
     friendProfile
-      .get(getActorId(req), targetId)
-      .then((profile) => SuccessResponse(res, 200, "Perfil de amigo obtenido", profile))
+      .get(getActorId(req), targetId, { friendsOnly })
+      .then((profile) => SuccessResponse(res, 200, "Perfil obtenido", profile))
       .catch((error) => {
         const err = error instanceof Error ? error : new Error(String(error));
         ErrorResponse(res, err, err.name === "ConnectionNotFoundException" ? 404 : undefined);
       });
-  });
+  };
+  // Ruta vieja (apps anteriores): solo amigos. Mismo límite que la nueva (comparten la cuenta).
+  router.get(`/${path}/friends/:userId/profile`, profileIpLimiter, auth, profileLimiter, profileHandler(true));
 
   router.get(`/${path}/follows/following`, auth, listFollowing);
   router.get(`/${path}/follows/followers`, auth, listFollowers);
@@ -91,6 +93,9 @@ const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   router.delete(`/${path}/follows/:userId`, auth, unfollowUser);
 
   router.post(`/${path}/block/:userId`, auth, blockUser);
+
+  // Perfil de cualquier usuario activo: completo para amigos, básico para el resto.
+  router.get(`/${path}/users/:userId/profile`, profileIpLimiter, auth, profileLimiter, profileHandler(false));
 
   return router;
 };
