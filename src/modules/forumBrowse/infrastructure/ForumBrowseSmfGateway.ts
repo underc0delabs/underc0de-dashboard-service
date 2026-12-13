@@ -3,6 +3,7 @@ import { getForumDbAccess } from "../../../helpers/forumSmfDb.js";
 import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
 import { RawBoard, RawCategory } from "../core/domain/boardVisibility.js";
 import { BodyHit, ForumBrowseGateway, PostRow, TopicRow } from "../core/forumBrowseService.js";
+import { unansweredCondition } from "./topicListSql.js";
 
 /**
  * Lecturas del foro SMF para secciones, búsqueda y temas. Solo SELECT, siempre con
@@ -243,18 +244,43 @@ export const ForumBrowseSmfGateway = (
     return out;
   },
 
-  async listTopics(boardIdsIn, sort, offset, limit) {
+  async listTopics(boardIdsIn, sort, offset, limit, options = {}) {
     const boardIds = ids(boardIdsIn);
     if (!boardIds.length) return [];
     const unanswered = sort === "unanswered";
+    const { table } = access();
+    const filter = unanswered
+      ? unansweredCondition(table("messages"), options.ignoreReplyMemberIds ?? [])
+      : { sql: "", values: [] as number[] };
     const rows = await run(
       `${await selectTopics()}
         WHERE t.id_board IN (${inList(boardIds)})
           AND t.approved = 1 AND t.id_redirect_topic = 0
-          ${unanswered ? "AND t.num_replies = 0" : ""}
+          ${unanswered ? `AND ${filter.sql}` : ""}
         ORDER BY ${unanswered ? "t.id_first_msg" : "t.id_last_msg"} DESC
         LIMIT ? OFFSET ?`,
-      [...boardIds, Math.max(1, Math.min(100, Math.floor(limit))), Math.max(0, Math.floor(offset))],
+      [
+        ...boardIds,
+        ...filter.values,
+        Math.max(1, Math.min(100, Math.floor(limit))),
+        Math.max(0, Math.floor(offset)),
+      ],
+    );
+    return rows.map(toTopicRow);
+  },
+
+  async listMemberTopics(memberId, boardIdsIn, offset, limit) {
+    const boardIds = ids(boardIdsIn);
+    if (!Number.isSafeInteger(memberId) || memberId <= 0 || !boardIds.length) return [];
+    // Índice member_started (id_member_started, id_board) de SMF.
+    const rows = await run(
+      `${await selectTopics()}
+        WHERE t.id_member_started = ?
+          AND t.id_board IN (${inList(boardIds)})
+          AND t.approved = 1 AND t.id_redirect_topic = 0
+        ORDER BY t.id_last_msg DESC
+        LIMIT ? OFFSET ?`,
+      [memberId, ...boardIds, Math.max(1, Math.min(100, Math.floor(limit))), Math.max(0, Math.floor(offset))],
     );
     return rows.map(toTopicRow);
   },
