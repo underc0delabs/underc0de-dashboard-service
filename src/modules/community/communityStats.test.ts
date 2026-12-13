@@ -68,3 +68,27 @@ test("caché: si el foro falla sirve el último dato bueno; sin dato, falla", as
   const empty = createCommunityStatsCache(async () => { throw new Error("x"); }, { ttlMs: 1, staleMs: 1 });
   await assert.rejects(empty());
 });
+
+test("onlineForum: total del foro (todo smf_log_online en la ventana) sin tocar `online`", () => {
+  const s = buildCommunityStats(
+    {
+      ...raw,
+      forumOnline: { total: 15166, members: 120, guests: 13000, spiders: 2046, app: 30, windowMinutes: 4320 },
+    },
+    new Date(Date.UTC(2026, 11, 12)),
+  );
+  assert.deepEqual(s.online, { total: 13094, members: 43, guests: 13051 });
+  assert.deepEqual(s.onlineForum, { total: 15166, members: 120, guests: 13000, spiders: 2046, app: 30, windowMinutes: 4320 });
+});
+
+test("onlineForum: sin dato es null; basura en 0; el total nunca es menor que el desglose", () => {
+  assert.equal(buildCommunityStats(raw, new Date()).onlineForum, null);
+  const s = buildCommunityStats(
+    {
+      ...raw,
+      forumOnline: { total: 5, members: 10, guests: -1, spiders: "x" as any, app: 99, windowMinutes: NaN as any },
+    },
+    new Date(),
+  );
+  assert.deepEqual(s.onlineForum, { total: 10, members: 10, guests: 0, spiders: 0, app: 10, windowMinutes: 0 });
+});

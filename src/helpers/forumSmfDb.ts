@@ -347,6 +347,11 @@ export const isForumMemberBanned = async (member: ForumMemberRow): Promise<boole
 
 /**
  * Totales públicos del foro (los mismos que muestra su pie de página): miembros, mensajes y temas (smf_settings) y conectados ahora (smf_log_online, sin bots).
+ *
+ * `forumOnline`: el número de "conectados" tal cual lo muestra el foro: TODAS las filas
+ * de smf_log_online dentro de la ventana del propio foro (`lastActive`, en minutos):
+ * usuarios, invitados, gente de la app (sesiones "app<id_member>", que escribe
+ * api-foro), buscadores y bots. Solo conteos: nunca IPs, sesiones ni URLs.
  */
 export const fetchCommunityRaw = async (): Promise<{
   totalMembers: number;
@@ -354,6 +359,14 @@ export const fetchCommunityRaw = async (): Promise<{
   totalTopics: number;
   onlineMembers: number;
   onlineGuests: number;
+  forumOnline: {
+    total: number;
+    members: number;
+    guests: number;
+    spiders: number;
+    app: number;
+    windowMinutes: number;
+  };
 }> => {
   const config = getForumDbConfig();
   const db = getPool();
@@ -362,13 +375,24 @@ export const fetchCommunityRaw = async (): Promise<{
   }
   const [settings] = await db.query<RowDataPacket[]>(
     `SELECT variable, value FROM ${table(config, "settings")}
-      WHERE variable IN ('totalMembers', 'totalMessages', 'totalTopics')`,
+      WHERE variable IN ('totalMembers', 'totalMessages', 'totalTopics', 'lastActive')`,
   );
   const byName = new Map(settings.map((r) => [String(r.variable), Number(r.value)]));
+  const windowMinutes = onlineWindowMinutes(byName.get("lastActive"));
   const [[online]] = await db.query<RowDataPacket[]>(
     `SELECT COALESCE(SUM(id_member > 0), 0) AS members,
             COALESCE(SUM(id_member = 0 AND id_spider = 0), 0) AS guests
        FROM ${table(config, "log_online")}`,
+  );
+  const [[all]] = await db.query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS total,
+            COALESCE(SUM(id_member > 0), 0) AS members,
+            COALESCE(SUM(id_member = 0 AND id_spider = 0), 0) AS guests,
+            COALESCE(SUM(id_member = 0 AND id_spider > 0), 0) AS spiders,
+            COALESCE(SUM(id_member > 0 AND session LIKE 'app%' AND session REGEXP '^app[0-9]+$'), 0) AS app
+       FROM ${table(config, "log_online")}
+      WHERE log_time >= UNIX_TIMESTAMP() - ?`,
+    [windowMinutes * 60],
   );
   return {
     totalMembers: byName.get("totalMembers") ?? 0,
@@ -376,7 +400,22 @@ export const fetchCommunityRaw = async (): Promise<{
     totalTopics: byName.get("totalTopics") ?? 0,
     onlineMembers: Number(online?.members ?? 0),
     onlineGuests: Number(online?.guests ?? 0),
+    forumOnline: {
+      total: Number(all?.total ?? 0),
+      members: Number(all?.members ?? 0),
+      guests: Number(all?.guests ?? 0),
+      spiders: Number(all?.spiders ?? 0),
+      app: Number(all?.app ?? 0),
+      windowMinutes,
+    },
   };
+};
+
+/** Ventana de "conectados" del foro (lastActive, minutos). SMF usa 15 si no está; tope 30 días. */
+export const onlineWindowMinutes = (raw: unknown): number => {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n <= 0) return 15;
+  return Math.min(n, 30 * 24 * 60);
 };
 
 // ---------------------------------------------------------------------------

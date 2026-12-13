@@ -102,6 +102,10 @@ const fakeGateway = (overrides: Partial<ForumBrowseGateway> = {}) => {
       track("listTopics", args);
       return [];
     },
+    async listMemberTopics(...args) {
+      track("listMemberTopics", args);
+      return [];
+    },
     async popularTopicIds(...args) {
       track("popularTopicIds", args);
       return [];
@@ -345,10 +349,88 @@ describe("forumBrowse - listados y tema", () => {
         return [topicRow(1, 10), topicRow(2, 20)];
       },
     });
-    const res = await ForumBrowseService(gateway).topics({ sort: "unanswered", page: "2" });
-    assert.deepEqual(calls.listTopics[0].slice(1), ["unanswered", 20, 21]);
+    const res = await ForumBrowseService(gateway).topics({ sort: "recent", page: "2" });
+    assert.deepEqual(calls.listTopics[0].slice(1), ["recent", 20, 21]);
     assert.deepEqual([...(calls.listTopics[0][0] as number[])].sort(), [10, 11, 12, 13]);
     assert.deepEqual(res.items.map((i) => i.topicId), [1]);
+  });
+
+  it("sin respuesta (inicio): solo secciones de dudas visibles y sin contar al bot", async () => {
+    const seen: unknown[][] = [];
+    const { gateway } = fakeGateway({
+      async listTopics(...args) {
+        seen.push(args);
+        return [topicRow(1, 11), topicRow(2, 13)];
+      },
+    });
+    const service = ForumBrowseService(gateway, { questionsBoardIds: () => [11, 20], botMemberIds: () => [999] });
+    const res = await service.topics({ sort: "unanswered", page: "2" });
+    // 11 + su hija 12; 20 (VIP) no es visible; 13 no es de dudas.
+    assert.deepEqual([...(seen[0][0] as number[])].sort(), [11, 12]);
+    assert.deepEqual(seen[0].slice(1), ["unanswered", 20, 21, { ignoreReplyMemberIds: [999] }]);
+    // Defensa extra: un tema de otra sección que se cuele no sale.
+    assert.deepEqual(res.items.map((i) => i.topicId), [1]);
+  });
+
+  it("sin respuesta: si la sección de dudas no es visible, vacío y sin consultar", async () => {
+    const { gateway, calls } = fakeGateway();
+    const service = ForumBrowseService(gateway, { questionsBoardIds: () => [20, 161], botMemberIds: () => [999] });
+    assert.deepEqual(await service.topics({ sort: "unanswered" }), { items: [], page: 1, hasMore: false });
+    assert.equal(calls.listTopics, undefined);
+  });
+
+  it("sin respuesta dentro de una sección: esa sección; el bot solo se ignora en las de dudas", async () => {
+    const seen: unknown[][] = [];
+    const { gateway } = fakeGateway({
+      async listTopics(...args) {
+        seen.push(args);
+        return [];
+      },
+    });
+    const service = ForumBrowseService(gateway, { questionsBoardIds: () => [11], botMemberIds: () => [999] });
+    await service.topics({ sort: "unanswered", board: "13" });
+    await service.topics({ sort: "unanswered", board: "11" });
+    await service.topics({ sort: "recent" });
+    assert.deepEqual(seen[0][0], [13]);
+    assert.equal(seen[0][4], undefined);
+    assert.deepEqual([...(seen[1][0] as number[])].sort(), [11, 12]);
+    assert.deepEqual(seen[1][4], { ignoreReplyMemberIds: [999] });
+    assert.deepEqual([...(seen[2][0] as number[])].sort(), [10, 11, 12, 13]);
+    assert.equal(seen[2][4], undefined);
+  });
+
+  it("recentListItems excluye las secciones pedidas y sus subsecciones", async () => {
+    const seen: unknown[][] = [];
+    const { gateway } = fakeGateway({
+      async listTopics(...args) {
+        seen.push(args);
+        return [topicRow(1, 10), topicRow(2, 11), topicRow(3, 13)];
+      },
+    });
+    const items = await ForumBrowseService(gateway).recentListItems(50, { excludeBoardIds: [11] });
+    assert.deepEqual([...(seen[0][0] as number[])].sort(), [10, 13]);
+    assert.deepEqual(items.map((i) => i.id_topic), [1, 3]);
+  });
+
+  it("memberTopics: temas del miembro en secciones visibles, por página", async () => {
+    const seen: unknown[][] = [];
+    const rows = Array.from({ length: 21 }, (_, i) => topicRow(100 + i, i === 3 ? 20 : 10));
+    const { gateway } = fakeGateway({
+      async listMemberTopics(...args) {
+        seen.push(args);
+        return rows;
+      },
+    });
+    const res = await ForumBrowseService(gateway).memberTopics(77, { page: "2" });
+    assert.equal(seen[0][0], 77);
+    assert.deepEqual([...(seen[0][1] as number[])].sort(), [10, 11, 12, 13]);
+    assert.deepEqual(seen[0].slice(2), [20, 21]);
+    assert.equal(res.hasMore, true);
+    // El de la sección VIP (20) no sale aunque la base lo devuelva.
+    assert.equal(res.items.length, 19);
+    assert.ok(!res.items.some((i) => i.boardId === 20));
+    await rejects(ForumBrowseService(gateway).memberTopics(77, { page: "0" }), "UC-FRM-005", 400);
+    assert.deepEqual(await ForumBrowseService(gateway).memberTopics(0, {}), { items: [], page: 1, hasMore: false });
   });
 
   it("tema de sección privada, papelera, no aprobado o movido: 404 (mismo error que inexistente)", async () => {

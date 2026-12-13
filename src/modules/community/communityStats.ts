@@ -15,6 +15,28 @@ export interface ForumCommunityRaw {
   totalTopics: number;
   onlineMembers: number;
   onlineGuests: number;
+  /** Todas las filas de smf_log_online en la ventana del foro (ver fetchCommunityRaw). */
+  forumOnline?: {
+    total: number;
+    members: number;
+    guests: number;
+    spiders: number;
+    app: number;
+    windowMinutes: number;
+  };
+}
+
+/**
+ * Conectados como los muestra el foro (TODO: usuarios, invitados, app, buscadores y
+ * bots). `app` es parte de `members`. Campo nuevo: `online` queda igual para la app vieja.
+ */
+export interface ForumOnline {
+  total: number;
+  members: number;
+  guests: number;
+  spiders: number;
+  app: number;
+  windowMinutes: number;
 }
 
 export interface CommunityStats {
@@ -24,6 +46,8 @@ export interface CommunityStats {
   posts: number;
   topics: number;
   online: { total: number; members: number; guests: number };
+  /** null si el foro no lo informó. */
+  onlineForum: ForumOnline | null;
   generatedAt: string;
 }
 
@@ -42,6 +66,23 @@ export const fullYearsBetween = (from: Date, now: Date): number => {
   return Math.max(0, years);
 };
 
+export const buildForumOnline = (raw: ForumCommunityRaw["forumOnline"]): ForumOnline | null => {
+  if (!raw || typeof raw !== "object") return null;
+  const members = nonNegativeInt(raw.members);
+  const guests = nonNegativeInt(raw.guests);
+  const spiders = nonNegativeInt(raw.spiders);
+  // El total es el COUNT(*) del foro; nunca menos que la suma del desglose.
+  const total = Math.max(nonNegativeInt(raw.total), members + guests + spiders);
+  return {
+    total,
+    members,
+    guests,
+    spiders,
+    app: Math.min(nonNegativeInt(raw.app), members),
+    windowMinutes: nonNegativeInt(raw.windowMinutes),
+  };
+};
+
 export const buildCommunityStats = (raw: ForumCommunityRaw, now: Date): CommunityStats => {
   const founded = new Date(`${COMMUNITY_FOUNDED_AT}T00:00:00Z`);
   const members = nonNegativeInt(raw.onlineMembers);
@@ -54,6 +95,7 @@ export const buildCommunityStats = (raw: ForumCommunityRaw, now: Date): Communit
     topics: nonNegativeInt(raw.totalTopics),
     // Sin bots de buscadores: solo personas (usuarios logueados + visitantes).
     online: { total: members + guests, members, guests },
+    onlineForum: buildForumOnline(raw.forumOnline),
     generatedAt: now.toISOString(),
   };
 };

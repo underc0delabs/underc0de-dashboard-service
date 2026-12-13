@@ -14,15 +14,15 @@ export const makeForumListFetcher = (deps: {
   warn?: (message: string) => void;
 }): ForumListFetcher => {
   const warn = deps.warn ?? ((m: string) => console.warn(m));
-  return async (limit) => {
+  return async (limit, options) => {
     if (deps.isForumDbConfigured()) {
       try {
-        return await deps.allBoards(limit);
+        return await deps.allBoards(limit, options);
       } catch (error) {
         const detail = (error as any)?.code ?? (error instanceof Error ? error.message : String(error));
         warn(`[forumLibrary] base del foro no disponible, uso el listado viejo: ${String(detail).slice(0, 200)}`);
       }
     }
-    return deps.legacy(limit);
+    return deps.legacy(limit, options);
   };
 };

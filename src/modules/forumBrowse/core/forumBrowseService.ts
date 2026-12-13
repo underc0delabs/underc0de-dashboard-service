@@ -23,6 +23,7 @@ import {
   TopicSort,
 } from "./domain/browseInput.js";
 import { bbcodeToPlainText, buildSnippet, plainInline, sanitizeBbc, stripUnsafeChars } from "./domain/forumText.js";
+import { botMemberIds, questionsBoardIds } from "./domain/forumQuestions.js";
 
 /** Filas que devuelve la capa de datos (ya con tipos JS, sin convertir texto). */
 export interface TopicRow {
@@ -77,7 +78,20 @@ export interface ForumBrowseGateway {
   searchBodyTopics(boardIds: number[], booleanQuery: string, limit: number): Promise<BodyHit[]>;
   fetchTopicsByIds(topicIds: number[], boardIds: number[]): Promise<TopicRow[]>;
   fetchMessageBodies(msgIds: number[], boardIds: number[]): Promise<Map<number, string>>;
-  listTopics(boardIds: number[], sort: TopicSort, offset: number, limit: number): Promise<TopicRow[]>;
+  /**
+   * Temas por última actividad ("recent") o sin respuesta ("unanswered", por fecha de
+   * creación). En "unanswered", las respuestas de `ignoreReplyMemberIds` (bots) no
+   * cuentan como respuesta.
+   */
+  listTopics(
+    boardIds: number[],
+    sort: TopicSort,
+    offset: number,
+    limit: number,
+    options?: { ignoreReplyMemberIds?: number[] },
+  ): Promise<TopicRow[]>;
+  /** Temas que abrió el miembro (id_member_started), por último mensaje. */
+  listMemberTopics(memberId: number, boardIds: number[], offset: number, limit: number): Promise<TopicRow[]>;
   /** Temas con más respuestas desde `sinceUnix`, de mayor a menor. */
   popularTopicIds(boardIds: number[], sinceUnix: number, limit: number): Promise<number[]>;
   fetchTopic(topicId: number): Promise<TopicRow | null>;
@@ -150,8 +164,16 @@ export interface IForumBrowseService {
   search(query: Record<string, unknown>, viewer?: ForumViewer): Promise<TopicPage>;
   topics(query: Record<string, unknown>, viewer?: ForumViewer): Promise<TopicPage>;
   topic(id: unknown, query: Record<string, unknown>, viewer?: ForumViewer): Promise<TopicDetail>;
-  /** Temas recientes de TODAS las secciones públicas, con el formato de `?action=list`. */
-  recentListItems(limit: number): Promise<Record<string, unknown>[]>;
+  /**
+   * Temas que abrió `forumMemberId` (resuelto por el servidor a partir del token: nunca
+   * llega del cliente), en las secciones que ve el viewer.
+   */
+  memberTopics(forumMemberId: number, query: Record<string, unknown>, viewer?: ForumViewer): Promise<TopicPage>;
+  /**
+   * Temas recientes de TODAS las secciones públicas (menos `excludeBoardIds` y sus
+   * subsecciones), con el formato de `?action=list`.
+   */
+  recentListItems(limit: number, options?: { excludeBoardIds?: number[] }): Promise<Record<string, unknown>[]>;
 }
 
 export const BOARDS_CACHE_MS = 5 * 60_000;
@@ -224,9 +246,19 @@ export const toListItem = (row: TopicRow, boardNameText: string): Record<string,
 
 export const ForumBrowseService = (
   gateway: ForumBrowseGateway,
-  opts: { now?: () => number; cacheMs?: number; proGroupId?: () => number | null } = {},
+  opts: {
+    now?: () => number;
+    cacheMs?: number;
+    proGroupId?: () => number | null;
+    /** Secciones de dudas (FORUM_QUESTIONS_BOARD_IDS). */
+    questionsBoardIds?: () => number[];
+    /** Bots cuyas respuestas no cuentan (FORUM_BOT_MEMBER_IDS). */
+    botMemberIds?: () => number[];
+  } = {},
 ): IForumBrowseService => {
   const now = opts.now ?? Date.now;
+  const questionBoards = opts.questionsBoardIds ?? (() => questionsBoardIds());
+  const bots = opts.botMemberIds ?? (() => botMemberIds());
   const cacheMs = opts.cacheMs ?? BOARDS_CACHE_MS;
   const proGroupId = opts.proGroupId ?? (() => null);
   /** Ids de "populares" por alcance (una entrada por sección pedida + la general: acotado). */
@@ -297,6 +329,36 @@ export const ForumBrowseService = (
     return ids;
   };
 
+  /** Secciones de dudas visibles (con sus subsecciones). */
+  const questionScope = (forum: VisibleForum): Set<number> =>
+    new Set(questionBoards().flatMap((id) => boardWithDescendants(forum, id)));
+
+  /** Secciones visibles salvo `exclude` y sus subsecciones. */
+  const visibleExcept = (forum: VisibleForum, exclude: number[]): number[] => {
+    const out = new Set(forum.visibleIds);
+    for (const id of exclude) for (const sub of boardWithDescendants(forum, id)) out.delete(sub);
+    return [...out];
+  };
+
+  /** Una página de temas ya filtrados (mismo formato para listados y "Mis temas"). */
+  const pageOf = async (
+    forum: VisibleForum,
+    boardIds: number[],
+    page: number,
+    load: (offset: number, limit: number) => Promise<TopicRow[]>,
+  ): Promise<TopicPage> => {
+    const allowed = new Set(boardIds);
+    const rows = await load((page - 1) * PAGE_SIZE, PAGE_SIZE + 1);
+    const hasMore = rows.length > PAGE_SIZE && page < LIST_MAX_PAGE;
+    const pageRows = rows.slice(0, PAGE_SIZE).filter((r) => isShowable(forum, r, allowed));
+    const bodies = await gateway.fetchMessageBodies(
+      pageRows.map((r) => r.firstMsgId).filter((id) => id > 0),
+      boardIds,
+    );
+    const items = pageRows.map((r) => toItem(forum, r, buildSnippet(bodies.get(r.firstMsgId) ?? "", [])));
+    return { items, page, hasMore };
+  };
+
   /** Defensa extra: nada que no sea público, aprobado y real llega a la respuesta. */
   const isShowable = (forum: VisibleForum, row: TopicRow, allowed: Set<number>) =>
     row.approved && !row.isMovedNotice && forum.visibleIds.has(row.boardId) && allowed.has(row.boardId);
@@ -363,7 +425,17 @@ export const ForumBrowseService = (
       const sort = parseSort(query.sort);
       const page = parsePage(query.page, LIST_MAX_PAGE);
       const forum = await visibleForum(viewer);
-      const boardIds = scope(forum, boardId);
+      let boardIds = scope(forum, boardId);
+      let ignoreReplyMemberIds: number[] = [];
+      if (sort === "unanswered") {
+        // Sin sección pedida (inicio del foro): solo las secciones de dudas. Con
+        // sección, esa sección; las respuestas del bot no cuentan solo en las de dudas.
+        const questions = questionScope(forum);
+        if (boardId === undefined) boardIds = boardIds.filter((id) => questions.has(id));
+        if (boardIds.length > 0 && boardIds.every((id) => questions.has(id))) {
+          ignoreReplyMemberIds = bots();
+        }
+      }
       if (boardIds.length === 0) return { items: [], page, hasMore: false };
       const allowed = new Set(boardIds);
 
@@ -389,15 +461,26 @@ export const ForumBrowseService = (
         };
       }
 
-      const rows = await gateway.listTopics(boardIds, sort, (page - 1) * PAGE_SIZE, PAGE_SIZE + 1);
-      const hasMore = rows.length > PAGE_SIZE && page < LIST_MAX_PAGE;
-      const pageRows = rows.slice(0, PAGE_SIZE).filter((r) => isShowable(forum, r, allowed));
-      const bodies = await gateway.fetchMessageBodies(
-        pageRows.map((r) => r.firstMsgId).filter((id) => id > 0),
-        boardIds,
+      return pageOf(forum, boardIds, page, (offset, limit) =>
+        gateway.listTopics(
+          boardIds,
+          sort,
+          offset,
+          limit,
+          ignoreReplyMemberIds.length ? { ignoreReplyMemberIds } : undefined,
+        ),
       );
-      const items = pageRows.map((r) => toItem(forum, r, buildSnippet(bodies.get(r.firstMsgId) ?? "", [])));
-      return { items, page, hasMore };
+    },
+
+    async memberTopics(forumMemberId, query, viewer) {
+      const page = parsePage(query.page, LIST_MAX_PAGE);
+      if (!Number.isSafeInteger(forumMemberId) || forumMemberId <= 0) return { items: [], page, hasMore: false };
+      const forum = await visibleForum(viewer);
+      const boardIds = [...forum.visibleIds];
+      if (boardIds.length === 0) return { items: [], page, hasMore: false };
+      return pageOf(forum, boardIds, page, (offset, limit) =>
+        gateway.listMemberTopics(forumMemberId, boardIds, offset, limit),
+      );
     },
 
     async topic(id, query, viewer) {
@@ -442,13 +525,14 @@ export const ForumBrowseService = (
       };
     },
 
-    async recentListItems(limit) {
+    async recentListItems(limit, options = {}) {
       const n = Math.max(1, Math.min(FEED_MAX_ITEMS, Math.floor(Number(limit) || 0)));
       const forum = await visibleForum();
-      const boardIds = [...forum.visibleIds];
+      const boardIds = visibleExcept(forum, options.excludeBoardIds ?? []);
       if (boardIds.length === 0) return [];
+      const allowed = new Set(boardIds);
       const rows = (await gateway.listTopics(boardIds, "recent", 0, n)).filter((r) =>
-        isShowable(forum, r, forum.visibleIds),
+        isShowable(forum, r, allowed),
       );
       return rows.slice(0, n).map((r) => toListItem(r, boardName(forum, r.boardId)));
     },

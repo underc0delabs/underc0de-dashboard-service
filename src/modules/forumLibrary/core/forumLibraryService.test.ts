@@ -98,6 +98,28 @@ describe("ForumLibraryService", () => {
     assert.equal(clampForYouLimit("x"), 50);
   });
 
+  it("forYou excluye las secciones de dudas (en la consulta y, por las dudas, en lo que vuelve)", async () => {
+    const { repo } = fakeRepo({ skills: ["Docker"] });
+    const asked: unknown[] = [];
+    const items = [
+      { ...forumItems[0], id_board: 121 },
+      { ...forumItems[1], id_board: "121" },
+      { ...forumItems[2], id_board: 7 },
+    ];
+    const service = ForumLibraryService(
+      repo,
+      async (limit, options) => (asked.push([limit, options]), items),
+      { forYouExcludedBoardIds: () => [121] },
+    );
+    const feed = await service.forYou(1, 20);
+    assert.deepEqual(asked, [[20, { excludeBoardIds: [121] }]]);
+    assert.deepEqual(feed.emsg.map((i: any) => i.id_topic), ["3"]);
+    // El hook de push (seguidos) no excluye nada: los temas de dudas también se siguen.
+    asked.length = 0;
+    await service.collectFollowedTopicReplyEvents();
+    assert.deepEqual(asked, [[100, undefined]]);
+  });
+
   it("collectFollowedTopicReplyEvents detecta y, con acknowledge, marca como avisado", async () => {
     const { repo, acks } = fakeRepo();
     const service = ForumLibraryService(repo, async () => forumItems);

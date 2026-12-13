@@ -108,6 +108,10 @@ const gateway = (overrides: Partial<ForumBrowseGateway> = {}) => {
       track("listTopics", a);
       return [];
     },
+    async listMemberTopics(...a) {
+      track("listMemberTopics", a);
+      return [];
+    },
     async popularTopicIds() {
       return [];
     },

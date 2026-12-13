@@ -16,8 +16,14 @@ import type {
   IForumLibraryRepository,
 } from "../infrastructure/repository/ForumLibraryRepository.js";
 
-/** Trae el listado crudo del foro (`?action=list`). */
-export type ForumListFetcher = (limit: number) => Promise<Record<string, unknown>[]>;
+/**
+ * Trae el listado crudo del foro (`?action=list`). `excludeBoardIds`: secciones (y sus
+ * subsecciones) que no tienen que aparecer.
+ */
+export type ForumListFetcher = (
+  limit: number,
+  options?: { excludeBoardIds?: number[] },
+) => Promise<Record<string, unknown>[]>;
 
 export const FOR_YOU_DEFAULT_LIMIT = 50;
 export const FOR_YOU_MAX_LIMIT = 100;
@@ -31,10 +37,21 @@ export const clampForYouLimit = (raw: unknown): number => {
 const toTopics = (items: Record<string, unknown>[]): ForumTopic[] =>
   items.map(toForumTopic).filter((t): t is ForumTopic => t !== null);
 
+/** Sección del item crudo (0 si no la trae). */
+const boardOf = (item: Record<string, unknown>): number => {
+  const n = Number(item.id_board);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+};
+
 export const ForumLibraryService = (
   repo: IForumLibraryRepository,
   fetchForumList: ForumListFetcher,
+  opts: {
+    /** Secciones que "Para vos" no muestra (las de dudas: FORUM_QUESTIONS_BOARD_IDS). */
+    forYouExcludedBoardIds?: () => number[];
+  } = {},
 ) => {
+  const forYouExcluded = opts.forYouExcludedBoardIds ?? (() => []);
   const add = async (kind: ForumLibraryKind, userId: number, body: unknown) => {
     const input = parseForumTopicInput(body);
     const already = await repo.exists(kind, userId, input.topicId);
@@ -90,7 +107,12 @@ export const ForumLibraryService = (
       const limit = clampForYouLimit(rawLimit);
       const userInterests = await interests(userId);
       const terms = buildInterestTerms(userInterests);
-      const items = await fetchForumList(limit);
+      const excluded = forYouExcluded();
+      const excludedSet = new Set(excluded);
+      // La consulta ya las saca (con subsecciones); se vuelve a filtrar por las dudas.
+      const items = (
+        await fetchForumList(limit, excluded.length ? { excludeBoardIds: excluded } : undefined)
+      ).filter((item) => !excludedSet.has(boardOf(item)));
       const ranked = rankTopicsForYou(
         toTopics(items),
         terms,
