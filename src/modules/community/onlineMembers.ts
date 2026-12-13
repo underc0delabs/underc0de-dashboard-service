@@ -47,7 +47,7 @@ export const publicMemberName = (realName: unknown, memberName: unknown): string
   for (const raw of [realName, memberName]) {
     if (typeof raw !== "string") continue;
     // eslint-disable-next-line no-control-regex
-    const clean = raw.replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, "").trim();
+    const clean = raw.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim();
     if (clean) return clean.slice(0, MAX_NAME_LENGTH);
   }
   return null;

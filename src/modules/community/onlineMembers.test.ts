@@ -21,7 +21,7 @@ const now = new Date("2026-12-13T12:00:00Z");
 test("nombre público: real_name, si no member_name; sin caracteres de control", () => {
   assert.equal(publicMemberName("Dinno", "dinno_login"), "Dinno");
   assert.equal(publicMemberName("  ", "dinno_login"), "dinno_login");
-  assert.equal(publicMemberName("a\u0000b‮c", null), "abc");
+  assert.equal(publicMemberName("a\u0000b\u202ec", null), "abc");
   assert.equal(publicMemberName(null, undefined), null);
   assert.equal(publicMemberName("x".repeat(200), null)?.length, 80);
 });
