@@ -5,8 +5,8 @@ import { IRefreshTokenRepository } from "../repository/IRefreshTokenRepository.j
 import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { IHashService } from "../services/IHashService.js";
 import { UserNotActiveException } from "../exceptions/UserNotActiveException.js";
-import { UserNotExistException } from "../exceptions/UserNotExistException.js";
 import { WrongCredentialsException } from "../exceptions/WrongCredentialsException.js";
+import { verifyPasswordNoEnumeration } from "../../../../helpers/credentialCheck.js";
 
 export interface ILoginUserAction {
   execute: (credentials: { username?: string; email?: string; password: string }) => Promise<any>;
@@ -28,21 +28,22 @@ export const LoginUserAction = (
     execute(credentials) {
       return new Promise(async (resolve, reject) => {
         try {
-          const username = (credentials?.username ?? credentials?.email)?.trim?.();
-          if (!username) {
-            throw new WrongCredentialsException();
-          }
-          const user = await userRepository.getOneByUsernameIgnoreCase(
-            username,
-            true
+          // Usuario inexistente y contraseña incorrecta responden IGUAL (401 UC-AUTH-006
+          // "Usuario o contraseña incorrectos") y tardan parecido (siempre un bcrypt):
+          // así no se puede averiguar qué cuentas existen.
+          const rawUsername = credentials?.username ?? credentials?.email;
+          const username = typeof rawUsername === "string" ? rawUsername.trim() : "";
+          const user = username
+            ? await userRepository.getOneByUsernameIgnoreCase(username, true)
+            : null;
+          const validPassword = verifyPasswordNoEnumeration(
+            (plain, hashed) => hashService.compare(plain, hashed),
+            credentials?.password,
+            user?.password,
           );
-          if (!user) throw new UserNotExistException();
+          if (!user || !validPassword) throw new WrongCredentialsException();
+          // "Desactivada" solo se le dice a quien ya probó la contraseña correcta.
           if (!user.status) throw new UserNotActiveException();
-          const validPassword = hashService.compare(
-            credentials.password,
-            user.password
-          );
-          if (!validPassword) throw new WrongCredentialsException();
 
           const expiresInSeconds = (configs as any).access_token_expires_seconds ?? 900;
           const accessToken = await generateJWT(String(user.id), expiresInSeconds);

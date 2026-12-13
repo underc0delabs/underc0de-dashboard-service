@@ -4,6 +4,9 @@ import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtVal
 import { requireAdminRole, requireAdminRoleOrSelf } from "../../../../middlewares/RequireAdminRole.js";
 import { requireDashboardUser } from "../../../../middlewares/RequireDashboardUser.js";
 import { getAdminUserControllers } from "../controllers/controllersProvider.js";
+import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApiRateLimiter.js";
+import { clientIp } from "../../../../middlewares/clientIp.js";
+import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 
 const getAdminUserRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = getJwtValidator(dependencyManager);
@@ -12,7 +15,16 @@ const getAdminUserRoutes = (dependencyManager: DependencyManager) => {
   const userRouter = Router();
   const path = "admin-users";
 
-  userRouter.post(`/${path}/login`, login);
+  userRouter.post(
+    `/${path}/login`,
+    createSimpleWindowRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      max: 30,
+      code: ERROR_CODES.AUTH_RATE_LIMITED,
+      key: (req) => `admin-login-ip:${clientIp(req)}`,
+    }),
+    login,
+  );
   userRouter.post(`/${path}`, [jwtValidator, requireAdminRole], save);
   userRouter.get(`/${path}`, [jwtValidator, requireAdminRole], get);
   userRouter.get(`/${path}/:id`, [jwtValidator, requireAdminRoleOrSelf], getById);

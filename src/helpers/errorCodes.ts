@@ -17,7 +17,8 @@ export const ERROR_CODES = {
   AUTH_INVALID_TOKEN: "UC-AUTH-003", // token inválido (firma, formato, foro lo rechazó)
   AUTH_EXPIRED: "UC-AUTH-004", // token vencido
   AUTH_CLAIM_MISMATCH: "UC-AUTH-005", // X-User-Id no es el dueño del token
-  AUTH_WRONG_CREDENTIALS: "UC-AUTH-006", // usuario o contraseña incorrectos
+  AUTH_WRONG_CREDENTIALS: "UC-AUTH-006", // usuario o contraseña incorrectos (también si el usuario no existe)
+  AUTH_RATE_LIMITED: "UC-AUTH-429", // demasiados intentos de login desde la misma IP
   AUTH_NOT_CONFIGURED: "UC-AUTH-500", // el servidor no tiene secretos de JWT
   // Pedido mal formado
   REQ_INVALID_ID: "UC-REQ-001",
