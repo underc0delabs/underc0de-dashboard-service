@@ -18,7 +18,7 @@ import {
   serializeRaffleDateTime,
   deadlineToInstant,
 } from "../raffleDateTime.js";
-import { formatWinnerDisplayName } from "../raffleWinnerDisplayName.js";
+import { formatWinnerDisplayName, toRaffleWinner, type RaffleWinnerView } from "../raffleWinnerDisplayName.js";
 import {
   createParticipantEntriesResolver,
   isProUser,
@@ -367,8 +367,11 @@ const mapPublicRaffle = async (
       : false;
 
   let winnerDisplay: string | null = null;
+  let winner: RaffleWinnerView | null = null;
   if (raffle.winnerUserId != null) {
-    winnerDisplay = await winnerDisplayName(repo, raffle.winnerUserId);
+    const winnerUser = await repo.findUserById(raffle.winnerUserId);
+    winnerDisplay = winnerUser ? formatWinnerDisplayName(winnerUser) : "Participante";
+    winner = toRaffleWinner(winnerUser);
   }
 
   const participationOpen =
@@ -391,6 +394,7 @@ const mapPublicRaffle = async (
     participantCount,
     hasEntered,
     winnerDisplayName: winnerDisplay,
+    winner,
   };
 };
 

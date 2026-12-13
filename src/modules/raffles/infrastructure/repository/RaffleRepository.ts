@@ -349,6 +349,7 @@ export const RaffleRepository = () => ({
       username: string;
       status: boolean;
       is_pro: boolean;
+      avatar?: string | null;
       country?: string | null;
       province?: string | null;
     };
