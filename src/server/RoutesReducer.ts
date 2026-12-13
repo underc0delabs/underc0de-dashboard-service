@@ -64,7 +64,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getGamificationRoutes(dependencyManager))
     app.use(prefix, getChallengeRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))
-    app.use(prefix, CommunityStatsRoute())
+    app.use(prefix, CommunityStatsRoute(dependencyManager))
     app.use(prefix, ProSummaryRoute())
     app.use(prefix, getEmailCampaignRoutes(dependencyManager))
     app.use(prefix, getForumRoutes())
