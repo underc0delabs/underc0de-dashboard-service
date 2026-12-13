@@ -33,6 +33,8 @@ COPY public/uploads ./public/uploads
 # Credencial en Wallet: íconos del pase de Apple y logo público para Google Wallet.
 COPY assets/wallet ./assets/wallet
 COPY public/wallet ./public/wallet
+# Logo chico (pulpo) de las páginas públicas (/connect/<código>).
+COPY public/brand ./public/brand
 RUN mkdir -p public/uploads
 
 EXPOSE 3002
