@@ -1,10 +1,13 @@
-import { Router } from "express";
+import { Request, Response, Router } from "express";
 import { DependencyManager } from "../../../../dependencyManager.js";
 import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtValidator.js";
 import { jwtOrAppKeyAuth, optionalAuth } from "../../../../middlewares/JwtOrAppKeyAuth.js";
 import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApiRateLimiter.js";
 import { getConnectionControllers } from "../controllers/controllersProvider.js";
 import { clientIp } from "../../../../middlewares/clientIp.js";
+import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
+import { getActorId } from "../controllers/ConnectionControllers.js";
+import { buildFriendProfileService } from "../friendProfileSources.js";
 
 const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = getJwtValidator(dependencyManager);
@@ -35,6 +38,22 @@ const getConnectionRoutes = (dependencyManager: DependencyManager) => {
     key: (req) => `${clientIp(req)}|connections-resolve`,
   });
 
+  // Perfil de amigo: varias fuentes (foro incluido) por pedido → límite por usuario.
+  const profileLimiter = createSimpleWindowRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    key: (req) => {
+      const id = getActorId(req);
+      return `${Number.isSafeInteger(id) && id > 0 ? `u:${id}` : `ip:${clientIp(req)}`}|friend-profile`;
+    },
+  });
+  const profileIpLimiter = createSimpleWindowRateLimiter({
+    windowMs: 60_000,
+    max: 120,
+    key: (req) => `${clientIp(req)}|friend-profile-ip`,
+  });
+  const friendProfile = buildFriendProfileService(dependencyManager);
+
   const router = Router();
   const path = "connections";
 
@@ -53,6 +72,18 @@ const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   router.get(`/${path}/friends`, auth, listFriends);
   router.get(`/${path}/friends/birthdays`, auth, listFriendsBirthdays);
   router.delete(`/${path}/friends/:userId`, auth, removeFriend);
+  router.get(`/${path}/friends/:userId/profile`, profileIpLimiter, auth, profileLimiter, (req: Request, res: Response) => {
+    // Id estricto: "12abc" o "1e3" son 404 como cualquier no-amigo.
+    const raw = String(req.params.userId ?? "");
+    const targetId = /^[0-9]{1,10}$/.test(raw) ? Number(raw) : NaN;
+    friendProfile
+      .get(getActorId(req), targetId)
+      .then((profile) => SuccessResponse(res, 200, "Perfil de amigo obtenido", profile))
+      .catch((error) => {
+        const err = error instanceof Error ? error : new Error(String(error));
+        ErrorResponse(res, err, err.name === "ConnectionNotFoundException" ? 404 : undefined);
+      });
+  });
 
   router.get(`/${path}/follows/following`, auth, listFollowing);
   router.get(`/${path}/follows/followers`, auth, listFollowers);

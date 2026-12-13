@@ -9,6 +9,10 @@ export const NOTIFICATION_TYPES = [
   "forum_reply",
   /** Recordatorio de checkout de PRO sin terminar (jobs/proCheckoutReminder.cron.ts). */
   "pro_checkout_reminder",
+  /** PM nuevo del foro (enviado desde la app o desde la web): jobs/privateMessages.cron.ts. */
+  "private_message",
+  /** Cumpleaños de amigos (jobs/friendBirthdays.cron.ts). */
+  "friend_birthday",
   "generic",
 ] as const;
 
@@ -44,8 +48,12 @@ export const preferenceKeyForType = (
     case "pro_checkout_reminder":
       return "benefits";
     case "event_reminder":
+    // Los cumpleaños están en el calendario: quien apagó "eventos" no recibe este aviso.
+    case "friend_birthday":
       return "events";
     case "forum_reply":
+    // Son mensajes privados del foro: los apaga la categoría "foro".
+    case "private_message":
       return "forum";
     default:
       return null;

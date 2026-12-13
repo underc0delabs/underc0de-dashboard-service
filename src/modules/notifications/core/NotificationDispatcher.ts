@@ -33,6 +33,11 @@ export type DispatchRequest = {
   audience: Audience;
   /** Datos extra que se guardan en la bandeja (no viajan en el push). */
   data?: Record<string, unknown>;
+  /**
+   * Claves extra que SÍ viajan en el push (p. ej. forumMemberId de private_message).
+   * No pueden pisar type, targetId ni notificationId.
+   */
+  pushData?: Record<string, string>;
   source: CampaignSource;
   createdBy?: number | null;
   /** Para disparadores automáticos: si ya se usó, no se envía de nuevo. */
@@ -74,11 +79,19 @@ export const buildPushData = (
   type: NotificationType,
   targetId: string | null | undefined,
   notificationId: number,
-): Record<string, string> => ({
-  type,
-  targetId: targetId == null ? "" : String(targetId),
-  notificationId: String(notificationId),
-});
+  extra?: Record<string, string>,
+): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(extra ?? {})) {
+    if (typeof value === "string") out[key] = value;
+  }
+  return {
+    ...out,
+    type,
+    targetId: targetId == null ? "" : String(targetId),
+    notificationId: String(notificationId),
+  };
+};
 
 export interface INotificationDispatcher {
   dispatch(request: DispatchRequest): Promise<DispatchResult>;
@@ -140,7 +153,7 @@ export const NotificationDispatcher = (
         return { campaignId: campaign.id, ...stats };
       }
 
-      const inboxData = { ...(request.data ?? {}), targetId };
+      const inboxData = { ...(request.data ?? {}), ...(request.pushData ?? {}), targetId };
       const notificationIdByUser = new Map<number, number>();
       for (const part of chunk(recipients, INBOX_CHUNK_SIZE)) {
         const created = await store.createInboxItems(
@@ -168,7 +181,7 @@ export const NotificationDispatcher = (
           userId: r.userId,
           token,
           notification: { title, body },
-          data: buildPushData(request.type, targetId, notificationId),
+          data: buildPushData(request.type, targetId, notificationId, request.pushData),
         });
       }
 

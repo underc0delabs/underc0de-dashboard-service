@@ -18,6 +18,8 @@ import { startNotificationsCron } from "./jobs/notifications.cron.js";
 import { startForumReplyPushCron } from "./jobs/forumReplies.cron.js";
 import { startEmailCampaignsCron } from "./jobs/emailCampaigns.cron.js";
 import { startProCheckoutReminderCron } from "./jobs/proCheckoutReminder.cron.js";
+import { startPrivateMessagePushCron } from "./jobs/privateMessages.cron.js";
+import { startFriendBirthdayPushCron } from "./jobs/friendBirthdays.cron.js";
 import "./modules/modelsRelations.js";
 import { initializeFirebaseAdmin } from "./services/pushNotificationService/service/firebaseAdmin.js";
 
@@ -50,6 +52,8 @@ try {
     startForumReplyPushCron(dependencyManager)
     startEmailCampaignsCron()
     startProCheckoutReminderCron(dependencyManager)
+    startPrivateMessagePushCron(dependencyManager)
+    startFriendBirthdayPushCron(dependencyManager)
 
     app.get("/health", (_req, res) => res.status(200).send("ok"))
     StartServer(app)

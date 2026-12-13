@@ -114,6 +114,10 @@ export interface IGamificationActions {
   getLeaderboard(month: string | undefined, viewerId: number | null): Promise<LeaderboardResult>;
   /** Evalúa y guarda insignias sin datos del foro (job periódico). */
   evaluateBadgesForUser(userId: number): Promise<string[]>;
+  /** Posición en el ranking del mes actual (el de /leaderboard). null si no suma puntos este mes. */
+  getRankPosition(userId: number): Promise<{ position: number; total: number } | null>;
+  /** Racha actual y máxima de un usuario activo. */
+  getStreak(userId: number): Promise<StreakSummary>;
 }
 
 const sameText = (a: unknown, b: unknown) =>
@@ -538,6 +542,18 @@ export const getGamificationActions = (
             }
           : null,
       };
+    },
+
+    async getRankPosition(userId) {
+      const { ranked } = await computeRanking(toArgentinaMonth(now()));
+      const entry = ranked.find((item) => item.userId === userId);
+      return entry ? { position: entry.position, total: ranked.length } : null;
+    },
+
+    async getStreak(userId) {
+      const user = await requireActiveUser(userId);
+      const days = await repository.listActivityDays(user.id);
+      return computeStreaks(days, toArgentinaDay(now()));
     },
 
     async evaluateBadgesForUser(userId) {
