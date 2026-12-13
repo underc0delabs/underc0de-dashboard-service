@@ -20,6 +20,7 @@ import getSocialAuthRoutes from "../modules/socialAuth/infrastructure/routes/Soc
 import getEventRoutes from "../modules/events/infrastructure/routes/EventRoutes.js"
 import getForumRoutes from "../modules/forum/infrastructure/routes/ForumRoutes.js"
 import { ConnectRedirectRoute } from "../routes/ConnectRedirectRoute.js"
+import { WellKnownRoutes } from "../routes/WellKnownRoutes.js"
 import { PublicProfilePageRoute } from "../routes/PublicProfilePageRoute.js"
 import getForumLibraryRoutes from "../modules/forumLibrary/infrastructure/routes/ForumLibraryRoutes.js"
 import getForumBrowseRoutes from "../modules/forumBrowse/infrastructure/routes/ForumBrowseRoutes.js"
@@ -35,7 +36,8 @@ import getEmailCampaignRoutes, { UnsubscribeRoutes } from "../modules/emailCampa
 
 const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
-    app.use(ConnectRedirectRoute())
+    app.use(WellKnownRoutes())
+    app.use(ConnectRedirectRoute(dependencyManager))
     app.use(UnsubscribeRoutes())
     app.use(PublicProfilePageRoute(dependencyManager))
     // Antes que users: /users/me/wallet* no debe caer en otras rutas de /users.
