@@ -8,6 +8,7 @@ import { clientIp } from "../../../../middlewares/clientIp.js";
 import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
 import { getActorId } from "../controllers/ConnectionControllers.js";
 import { buildFriendProfileService } from "../friendProfileSources.js";
+import { buildFriendsPresenceService } from "../friendsPresenceSources.js";
 
 const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = getJwtValidator(dependencyManager);
@@ -54,6 +55,22 @@ const getConnectionRoutes = (dependencyManager: DependencyManager) => {
   });
   const friendProfile = buildFriendProfileService(dependencyManager);
 
+  // Amigos conectados: consulta al foro (cacheada 30 s por usuario) → límite por usuario e IP.
+  const presenceLimiter = createSimpleWindowRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    key: (req) => {
+      const id = getActorId(req);
+      return `${Number.isSafeInteger(id) && id > 0 ? `u:${id}` : `ip:${clientIp(req)}`}|friends-online`;
+    },
+  });
+  const presenceIpLimiter = createSimpleWindowRateLimiter({
+    windowMs: 60_000,
+    max: 120,
+    key: (req) => `${clientIp(req)}|friends-online-ip`,
+  });
+  const friendsPresence = buildFriendsPresenceService(dependencyManager);
+
   const router = Router();
   const path = "connections";
 
@@ -71,6 +88,22 @@ const getConnectionRoutes = (dependencyManager: DependencyManager) => {
 
   router.get(`/${path}/friends`, auth, listFriends);
   router.get(`/${path}/friends/birthdays`, auth, listFriendsBirthdays);
+  /**
+   * Quiénes de MIS amigos están conectados (id del JWT). Respeta "ocultar mi estado" del
+   * foro; ver core/friendsPresence. Ante un error, sin detalles.
+   */
+  router.get(`/${path}/friends/online`, presenceIpLimiter, auth, presenceLimiter, (req: Request, res: Response) => {
+    friendsPresence
+      .get(getActorId(req))
+      .then((result) => {
+        res.set("Cache-Control", "private, no-store");
+        SuccessResponse(res, 200, "Amigos conectados", result);
+      })
+      .catch((error) => {
+        console.warn("[friends-online] error:", error instanceof Error ? error.message : error);
+        ErrorResponse(res, new Error("No se pudo obtener quién está conectado"), 500);
+      });
+  });
   router.delete(`/${path}/friends/:userId`, auth, removeFriend);
   const profileHandler = (friendsOnly: boolean) => (req: Request, res: Response) => {
     // Id estricto: "12abc" o "1e3" son 404 como cualquier usuario inexistente.
