@@ -1,0 +1,427 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { BanRow, CommentRow, IFeedRepository, PostRow, ReportRow, UploadRow, UserLite } from "../infrastructure/feedRepository.js";
+import { FeedService } from "./feedService.js";
+import type { FeedPushEvent } from "./feedNotifier.js";
+
+/**
+ * Repositorio en memoria con la misma semántica que el SQL (visibilidad, bloqueos,
+ * claimUploads condicional, etc.), para probar las reglas del servicio sin base.
+ */
+const makeWorld = () => {
+  const users = new Map<number, UserLite>();
+  const linked = new Set<number>();
+  const blocks: Array<[number, number]> = [];
+  const friends: Array<[number, number]> = [];
+  const posts = new Map<number, PostRow & { hashtags: string[] }>();
+  const comments = new Map<number, CommentRow>();
+  const uploads = new Map<number, UploadRow>();
+  const reports: ReportRow[] = [];
+  const bans: BanRow[] = [];
+  const mentions: Array<{ postId?: number; commentId?: number; userId: number }> = [];
+  const reactions = new Map<string, string>();
+  let seq = 100;
+  let clock = Date.parse("2026-12-13T12:00:00Z");
+  const now = () => new Date((clock += 1000));
+
+  const addUser = (id: number, username: string, opts: { linked?: boolean; active?: boolean } = {}) => {
+    users.set(id, { id, username, name: username, lastname: null, avatar: null, is_pro: false, status: opts.active ?? true });
+    if (opts.linked ?? true) linked.add(id);
+  };
+  const isBlocked = (a: number, b: number) => blocks.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+  const withAuthor = <T extends { authorUserId: number }>(row: T) => ({ ...row, authorActive: users.get(row.authorUserId)?.status === true });
+  const sortDesc = (a: PostRow, b: PostRow) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id;
+
+  const repo = {
+    inTransaction: async (fn: (t: any) => Promise<any>) => fn({}),
+    isActiveUser: async (id: number) => users.get(id)?.status === true,
+    hasForumLink: async (id: number) => linked.has(id),
+    blockedUserIds: async (id: number) =>
+      new Set(blocks.filter(([a, b]) => a === id || b === id).map(([a, b]) => (a === id ? b : a))),
+    isBlockedBetween: async (a: number, b: number) => isBlocked(a, b),
+    findUsers: async (ids: number[]) => new Map(ids.filter((i) => users.has(i)).map((i) => [i, users.get(i)!])),
+    findActiveUsersByLowerUsernames: async (names: string[]) =>
+      [...users.values()].filter((u) => u.status && names.includes(u.username.toLowerCase())).map((u) => ({ userId: u.id, username: u.username })),
+    searchUsersByPrefix: async () => [],
+    activeBan: async (userId: number, at: Date) =>
+      bans.find((b) => b.userId === userId && !b.liftedAt && (b.until === null || b.until > at)) ?? null,
+    findPost: async (id: number) => (posts.has(id) ? withAuthor(posts.get(id)!) : null),
+    findPosts: async (ids: number[]) => new Map(ids.filter((i) => posts.has(i)).map((i) => [i, withAuthor(posts.get(i)!)])),
+    listVisiblePosts: async (q: any) =>
+      [...posts.values()]
+        .map(withAuthor)
+        .filter((p) => p.status === "visible" && p.authorActive && !isBlocked(q.viewerId, p.authorUserId))
+        .filter((p) => q.mode !== "user" || p.authorUserId === q.userId)
+        .filter((p) => q.mode !== "hashtag" || (posts.get(p.id)!.hashtags ?? []).includes(q.tag))
+        .filter(
+          (p) =>
+            q.mode !== "friends" ||
+            p.authorUserId === q.viewerId ||
+            friends.some(([a, b]) => (a === q.viewerId && b === p.authorUserId) || (b === q.viewerId && a === p.authorUserId)),
+        )
+        .filter((p) => !q.excludeIds.includes(p.id))
+        .filter((p) => !q.cursor || p.createdAt < q.cursor.createdAt || (p.createdAt.getTime() === q.cursor.createdAt.getTime() && p.id < q.cursor.id))
+        .sort(sortDesc)
+        .slice(0, q.limit + 1),
+    adminListPosts: async (q: any) => [...posts.values()].map(withAuthor).sort(sortDesc).slice(0, q.limit + 1),
+    findGlobalPinned: async () => [...posts.values()].map(withAuthor).find((p) => p.globalPinnedAt) ?? null,
+    findProfilePinned: async (userId: number) =>
+      [...posts.values()].map(withAuthor).find((p) => p.authorUserId === userId && p.profilePinnedAt) ?? null,
+    insertPost: async (input: any) => {
+      const id = ++seq;
+      posts.set(id, {
+        id,
+        authorUserId: input.authorUserId,
+        body: input.body,
+        imageUploadIds: input.uploadIds,
+        linkPreviewId: input.linkPreviewId,
+        sharedPostId: input.sharedPostId,
+        status: "visible",
+        profilePinnedAt: null,
+        globalPinnedAt: null,
+        editedAt: null,
+        createdAt: input.now,
+        updatedAt: input.now,
+        commentCount: 0,
+        shareCount: 0,
+        authorActive: true,
+        hashtags: [],
+      });
+      return id;
+    },
+    updatePostContent: async (id: number, input: any) => {
+      Object.assign(posts.get(id)!, { body: input.body, imageUploadIds: input.uploadIds, linkPreviewId: input.linkPreviewId, editedAt: input.now });
+    },
+    setPostStatus: async (id: number, status: string, _now: Date, _t: any, onlyIf?: string) => {
+      const p = posts.get(id);
+      if (!p || (onlyIf && p.status !== onlyIf)) return false;
+      p.status = status;
+      if (status !== "visible") Object.assign(p, { profilePinnedAt: null, globalPinnedAt: null });
+      return true;
+    },
+    recomputeShareCount: async (id: number) => {
+      posts.get(id)!.shareCount = [...posts.values()].filter((s) => s.sharedPostId === id && s.status === "visible").length;
+    },
+    recomputeCommentCount: async (id: number) => {
+      posts.get(id)!.commentCount = [...comments.values()].filter((c) => c.postId === id && c.status === "visible").length;
+    },
+    lockPins: async () => undefined,
+    setProfilePin: async (userId: number, postId: number | null, at: Date) => {
+      for (const p of posts.values()) if (p.authorUserId === userId) p.profilePinnedAt = null;
+      if (postId !== null) posts.get(postId)!.profilePinnedAt = at;
+    },
+    clearProfilePin: async (_u: number, postId: number) => {
+      posts.get(postId)!.profilePinnedAt = null;
+    },
+    setGlobalPin: async (postId: number | null, at: Date) => {
+      for (const p of posts.values()) p.globalPinnedAt = null;
+      if (postId !== null) posts.get(postId)!.globalPinnedAt = at;
+    },
+    clearGlobalPin: async (postId: number) => {
+      posts.get(postId)!.globalPinnedAt = null;
+    },
+    insertUpload: async (input: any) => {
+      const id = ++seq;
+      uploads.set(id, { id, userId: input.userId, url: input.url, width: input.width, height: input.height, imgurDeleteHash: input.deleteHash, postId: null });
+      return id;
+    },
+    findUploads: async (ids: number[]) => ids.filter((i) => uploads.has(i)).map((i) => ({ ...uploads.get(i)! })),
+    uploadsOfPost: async (postId: number) => [...uploads.values()].filter((u) => u.postId === postId),
+    claimUploads: async (ids: number[], userId: number, postId: number) => {
+      let n = 0;
+      for (const id of ids) {
+        const u = uploads.get(id);
+        if (u && u.userId === userId && (u.postId === null || u.postId === postId)) {
+          u.postId = postId;
+          n += 1;
+        }
+      }
+      return n;
+    },
+    detachUploads: async (postId: number, keep: number[]) => {
+      const out = [...uploads.values()].filter((u) => u.postId === postId && !keep.includes(u.id));
+      out.forEach((u) => uploads.delete(u.id));
+      return out;
+    },
+    clearDeleteHash: async () => undefined,
+    findPreviews: async () => new Map(),
+    replaceHashtags: async (postId: number, tags: string[]) => {
+      posts.get(postId)!.hashtags = tags;
+    },
+    replaceMentions: async (target: any, ids: number[]) => {
+      const key = target.postId ? "postId" : "commentId";
+      const id = target.postId ?? target.commentId;
+      const prev = mentions.filter((m) => (m as any)[key] === id).map((m) => m.userId);
+      for (let i = mentions.length - 1; i >= 0; i -= 1) if ((mentions[i] as any)[key] === id) mentions.splice(i, 1);
+      ids.forEach((userId) => mentions.push({ [key]: id, userId }));
+      return prev;
+    },
+    mentionsFor: async (kind: string, ids: number[]) => {
+      const key = kind === "post" ? "postId" : "commentId";
+      const out = new Map<number, Array<{ userId: number; username: string }>>();
+      for (const m of mentions) {
+        const id = (m as any)[key];
+        if (!ids.includes(id)) continue;
+        out.set(id, [...(out.get(id) ?? []), { userId: m.userId, username: users.get(m.userId)!.username }]);
+      }
+      return out;
+    },
+    reactionCounts: async (ids: number[]) => {
+      const out = new Map<number, Record<string, number>>();
+      for (const [k, r] of reactions) {
+        const postId = Number(k.split(":")[0]);
+        if (!ids.includes(postId)) continue;
+        const c = out.get(postId) ?? {};
+        c[r] = (c[r] ?? 0) + 1;
+        out.set(postId, c);
+      }
+      return out;
+    },
+    myReactions: async (ids: number[], userId: number) =>
+      new Map(ids.filter((i) => reactions.has(`${i}:${userId}`)).map((i) => [i, reactions.get(`${i}:${userId}`)!])),
+    setReaction: async (postId: number, userId: number, r: string) => {
+      reactions.set(`${postId}:${userId}`, r);
+    },
+    deleteReaction: async (postId: number, userId: number) => {
+      reactions.delete(`${postId}:${userId}`);
+    },
+    findComment: async (id: number) => (comments.has(id) ? withAuthor(comments.get(id)!) : null),
+    findComments: async (ids: number[]) => new Map(ids.filter((i) => comments.has(i)).map((i) => [i, withAuthor(comments.get(i)!)])),
+    insertComment: async (input: any) => {
+      const id = ++seq;
+      comments.set(id, { id, ...input, status: "visible", editedAt: null, createdAt: input.now, updatedAt: input.now, authorActive: true });
+      return id;
+    },
+    updateCommentBody: async (id: number, body: string) => {
+      comments.get(id)!.body = body;
+    },
+    setCommentStatus: async (id: number, status: string, _n: Date, _t: any, onlyIf?: string) => {
+      const c = comments.get(id);
+      if (!c || (onlyIf && c.status !== onlyIf)) return false;
+      c.status = status;
+      return true;
+    },
+    listVisibleComments: async (q: any) =>
+      [...comments.values()]
+        .map(withAuthor)
+        .filter((c) => c.status === "visible" && !isBlocked(q.viewerId, c.authorUserId))
+        .filter((c) => (q.parentCommentId ? c.parentCommentId === q.parentCommentId : c.postId === q.postId && c.parentCommentId === null))
+        .slice(0, q.limit + 1),
+    repliesPreview: async () => ({ replies: [], counts: new Map() }),
+    findReport: async (id: number) => reports.find((r) => r.id === id) ?? null,
+    insertReport: async (input: any) => {
+      if (reports.some((r) => r.reporterUserId === input.reporterUserId && r.targetType === input.targetType && r.targetId === input.targetId)) return false;
+      reports.push({ id: ++seq, ...input, status: "open", resolvedBy: null, resolvedAt: null, createdAt: input.now });
+      return true;
+    },
+    countOpenReporters: async (type: string, id: number) =>
+      new Set(reports.filter((r) => r.targetType === type && r.targetId === id && r.status === "open").map((r) => r.reporterUserId)).size,
+    closeReportsForTarget: async (type: string, id: number, status: string) => {
+      const open = reports.filter((r) => r.targetType === type && r.targetId === id && r.status === "open");
+      open.forEach((r) => (r.status = status));
+      return open.length;
+    },
+    appendAudit: async () => undefined,
+  };
+
+  const pushes: FeedPushEvent[] = [];
+  const service = FeedService({
+    repo: repo as unknown as IFeedRepository,
+    previews: { getStored: async () => null },
+    imgur: { isConfigured: () => true, upload: async () => ({ url: "https://i.imgur.com/AbCdE12.jpg", deleteHash: "abcdefgh", width: 10, height: 10 }), remove: async () => true },
+    notifier: { notify: (events: FeedPushEvent[]) => pushes.push(...events), send: async () => true },
+    now,
+    logger: { warn: () => undefined },
+  });
+  return { service, addUser, users, linked, blocks, friends, posts, comments, uploads, reports, bans, pushes, repo };
+};
+
+const code = (c: string, status?: number) => (e: any) => e.code === c && (status === undefined || e.status === status);
+
+test("escribir exige vínculo con el foro y no estar suspendido (403 con until)", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana", { linked: false });
+  w.addUser(2, "beto");
+  await assert.rejects(w.service.createPost(1, { body: "hola" }), code("UC-FEED-401", 403));
+  const until = new Date("2027-01-01T00:00:00Z");
+  w.bans.push({ id: 1, userId: 2, until, reason: "spam", createdBy: 1, createdAt: new Date(), liftedAt: null });
+  await assert.rejects(w.service.createPost(2, { body: "hola" }), (e: any) => e.code === "UC-FEED-403" && e.extra.until === until.toISOString());
+  // Leer sí puede.
+  assert.deepEqual((await w.service.feed(1, {})).items, []);
+});
+
+test("editar o borrar lo ajeno es 404; lo oculto no lo ve nadie", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const post = await w.service.createPost(1, { body: "mío" });
+  assert.equal(post.canEdit, true);
+  await assert.rejects(w.service.editPost(2, String(post.id), { body: "x" }), code("UC-FEED-404", 404));
+  await assert.rejects(w.service.deletePost(2, String(post.id)), code("UC-FEED-404", 404));
+  await assert.rejects(w.service.pin(2, String(post.id)), code("UC-FEED-404", 404));
+  const asOther = await w.service.getPost(2, String(post.id));
+  assert.equal(asOther.canEdit, false);
+  w.posts.get(post.id)!.status = "hidden_admin";
+  await assert.rejects(w.service.getPost(2, String(post.id)), code("UC-FEED-404"));
+  await assert.rejects(w.service.getPost(1, String(post.id)), code("UC-FEED-404"), "ni el autor");
+});
+
+test("bloqueos: no se ve, no se comenta ni se reacciona", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const post = await w.service.createPost(1, { body: "hola" });
+  w.blocks.push([1, 2]);
+  assert.deepEqual((await w.service.feed(2, {})).items, []);
+  await assert.rejects(w.service.getPost(2, String(post.id)), code("UC-FEED-404"));
+  await assert.rejects(w.service.createComment(2, String(post.id), { body: "x" }), code("UC-FEED-404"));
+  await assert.rejects(w.service.react(2, String(post.id), { reaction: "up" }), code("UC-FEED-404"));
+  assert.deepEqual((await w.service.userPosts(2, "1", {})).items, []);
+});
+
+test("compartir un compartido comparte el original; no se comparte lo propio", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  w.addUser(3, "caro");
+  const original = await w.service.createPost(1, { body: "original" });
+  await assert.rejects(w.service.createPost(1, { body: "", sharedPostId: original.id }), code("UC-FEED-007"));
+  const share = await w.service.createPost(2, { body: "", sharedPostId: original.id });
+  assert.equal((share.sharedPost as any).id, original.id);
+  assert.equal((share.sharedPost as any).sharedPost, null);
+  const shareOfShare = await w.service.createPost(3, { body: "mirá", sharedPostId: share.id });
+  assert.equal((shareOfShare.sharedPost as any).id, original.id);
+  assert.equal(w.posts.get(original.id)!.shareCount, 2);
+  assert.ok(w.pushes.some((p) => p.type === "feed_share" && p.recipientUserId === 1));
+  // Si el original desaparece, el compartido lo muestra como no disponible.
+  w.posts.get(original.id)!.status = "deleted";
+  const after = await w.service.getPost(3, String(share.id));
+  assert.deepEqual(after.sharedPost, { id: original.id, unavailable: true });
+});
+
+test("solo se usan uploads propios y sin usar", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from("IHDR"), Buffer.from([0, 0, 0, 10, 0, 0, 0, 10]), Buffer.alloc(9)]);
+  const up = await w.service.uploadImage(1, { buffer: png, size: png.length });
+  await assert.rejects(w.service.uploadImage(1, { buffer: Buffer.from("<svg/>"), size: 6 }), code("UC-FEED-004"));
+  await assert.rejects(w.service.createPost(2, { body: "robo", uploadIds: [up.uploadId] }), code("UC-FEED-006"));
+  const post = await w.service.createPost(1, { body: "", uploadIds: [up.uploadId] });
+  assert.equal(post.images.length, 1);
+  assert.equal(post.images[0].uploadId, up.uploadId);
+  // Editar sin uploadIds conserva las imágenes; con uploadIds acepta las ya adjuntas + nuevas propias.
+  const kept = await w.service.editPost(1, String(post.id), { body: "con texto" });
+  assert.deepEqual(kept.images.map((i) => i.uploadId), [up.uploadId]);
+  const up2 = await w.service.uploadImage(1, { buffer: png, size: png.length });
+  const both = await w.service.editPost(1, String(post.id), { body: "dos", uploadIds: [up.uploadId, up2.uploadId] });
+  assert.deepEqual(both.images.map((i) => i.uploadId), [up.uploadId, up2.uploadId]);
+  const one = await w.service.editPost(1, String(post.id), { body: "una", uploadIds: [up2.uploadId] });
+  assert.deepEqual(one.images.map((i) => i.uploadId), [up2.uploadId]);
+  assert.equal(w.uploads.has(up.uploadId), false, "la quitada se suelta (y se borra de Imgur en segundo plano)");
+  await assert.rejects(w.service.createPost(1, { body: "otra", uploadIds: [up.uploadId] }), code("UC-FEED-006"), "ya usada");
+});
+
+test("auto-oculto con 3 reportantes distintos; reportar dos veces no suma; no se reporta lo propio", async () => {
+  const w = makeWorld();
+  [1, 2, 3, 4].forEach((id) => w.addUser(id, `u${id}`));
+  const post = await w.service.createPost(1, { body: "spam" });
+  await assert.rejects(w.service.report(1, { targetType: "post", targetId: post.id, reason: "spam" }), code("UC-FEED-010"));
+  assert.equal(await w.service.report(2, { targetType: "post", targetId: post.id, reason: "spam" }), true);
+  assert.equal(await w.service.report(2, { targetType: "post", targetId: post.id, reason: "spam" }), false);
+  await w.service.report(3, { targetType: "post", targetId: post.id, reason: "abuso" });
+  assert.equal(w.posts.get(post.id)!.status, "visible");
+  await w.service.report(4, { targetType: "post", targetId: post.id, reason: "otro", note: "feo" });
+  assert.equal(w.posts.get(post.id)!.status, "hidden_auto");
+  await assert.rejects(w.service.getPost(2, String(post.id)), code("UC-FEED-404"));
+  // El admin lo restaura y los reportes quedan descartados.
+  const restored = await w.service.admin.setPostStatus(9, String(post.id), "restore");
+  assert.equal(restored.status, "visible");
+  assert.ok(w.reports.every((r) => r.status === "dismissed"));
+  await w.service.admin.setPostStatus(9, String(post.id), "delete");
+  await assert.rejects(w.service.admin.setPostStatus(9, String(post.id), "restore"), code("UC-FEED-409", 409));
+});
+
+test("fijar en el perfil: una por autor, va primera en su perfil y fijar otra desfija la anterior", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const a = await w.service.createPost(1, { body: "a" });
+  const b = await w.service.createPost(1, { body: "b" });
+  await w.service.createPost(1, { body: "c" });
+  assert.equal((await w.service.pin(1, String(a.id))).pinned, "profile");
+  let list = await w.service.userPosts(2, "1", {});
+  assert.deepEqual(list.items.map((p) => p.id)[0], a.id);
+  assert.equal(list.items.filter((p) => p.id === a.id).length, 1);
+  await w.service.pin(1, String(b.id));
+  assert.equal(w.posts.get(a.id)!.profilePinnedAt, null);
+  list = await w.service.userPosts(2, "1", {});
+  assert.equal(list.items[0].id, b.id);
+  // Global: primera en el feed, una sola a la vez.
+  await w.service.admin.globalPin(9, String(a.id), true);
+  await w.service.admin.globalPin(9, String(b.id), true);
+  const feed = await w.service.feed(2, {});
+  assert.equal(feed.items[0].id, b.id);
+  assert.equal(feed.items[0].pinned, "global");
+  assert.equal(feed.items.filter((p) => p.id === b.id).length, 1);
+  assert.equal([...w.posts.values()].filter((p) => p.globalPinnedAt).length, 1);
+});
+
+test("comentarios: responder a una respuesta cuelga del primer nivel; borra el autor del post", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  w.addUser(3, "caro");
+  const post = await w.service.createPost(1, { body: "hola" });
+  const c1 = await w.service.createComment(2, String(post.id), { body: "primero @caro" });
+  const r1 = await w.service.createComment(3, String(post.id), { body: "resp", parentCommentId: c1.id });
+  const r2 = await w.service.createComment(1, String(post.id), { body: "resp2", parentCommentId: r1.id });
+  assert.equal(r1.parentCommentId, c1.id);
+  assert.equal(r2.parentCommentId, c1.id);
+  assert.equal(w.posts.get(post.id)!.commentCount, 3);
+  assert.deepEqual(c1.mentions, [{ username: "caro", userId: 3 }]);
+  assert.ok(w.pushes.some((p) => p.type === "feed_comment" && p.recipientUserId === 1));
+  assert.ok(w.pushes.some((p) => p.type === "feed_reply" && p.recipientUserId === 2));
+  assert.ok(w.pushes.some((p) => p.type === "feed_mention" && p.recipientUserId === 3));
+  await assert.rejects(w.service.editComment(1, String(c1.id), { body: "x" }), code("UC-FEED-404"), "editar: solo su autor");
+  await assert.rejects(w.service.deleteComment(3, String(c1.id)), code("UC-FEED-404"));
+  await w.service.deleteComment(1, String(c1.id));
+  assert.equal(w.comments.get(c1.id)!.status, "deleted");
+});
+
+test("menciones al editar: solo se avisa a los nuevos", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  w.addUser(3, "caro");
+  const post = await w.service.createPost(1, { body: "hola @beto @ana" });
+  assert.deepEqual(post.mentions, [{ username: "beto", userId: 2 }], "no se menciona a uno mismo");
+  w.pushes.length = 0;
+  const edited = await w.service.editPost(1, String(post.id), { body: "hola @beto y @caro #CTF" });
+  assert.ok(edited.editedAt);
+  assert.deepEqual(w.pushes.map((p) => p.recipientUserId), [3]);
+  assert.deepEqual(w.posts.get(post.id)!.hashtags, ["ctf"]);
+  assert.equal((await w.service.hashtagPosts(2, "#CTF", {})).items.length, 1);
+});
+
+test("reacciones: una por persona, cambiarla la reemplaza", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const post = await w.service.createPost(1, { body: "hola" });
+  assert.deepEqual(await w.service.react(2, String(post.id), { reaction: "up" }), { counts: { up: 1, fire: 0, wow: 0, ok: 0 }, mine: "up" });
+  assert.deepEqual(await w.service.react(2, String(post.id), { reaction: "fire" }), { counts: { up: 0, fire: 1, wow: 0, ok: 0 }, mine: "fire" });
+  assert.deepEqual(await w.service.unreact(2, String(post.id)), { counts: { up: 0, fire: 0, wow: 0, ok: 0 }, mine: null });
+  await assert.rejects(w.service.react(2, String(post.id), { reaction: "love" }), code("UC-FEED-008"));
+});
+
+test("la API nunca devuelve el deletehash", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from("IHDR"), Buffer.from([0, 0, 0, 10, 0, 0, 0, 10]), Buffer.alloc(9)]);
+  const up = await w.service.uploadImage(1, { buffer: png, size: png.length });
+  const post = await w.service.createPost(1, { body: "x", uploadIds: [up.uploadId] });
+  const json = JSON.stringify([up, post, await w.service.admin.posts({})]);
+  assert.ok(!json.includes("abcdefgh"));
+  assert.ok(!/deletehash/i.test(json));
+});

@@ -9,6 +9,8 @@ export const createSimpleWindowRateLimiter = (opts: {
   key: (req: Request) => string;
   maxKeys?: number;
   now?: () => number;
+  /** Código de error propio para el 429 (si no, el middleware arma uno por la ruta). */
+  code?: string;
 }) => {
   const maxKeys = opts.maxKeys ?? DEFAULT_MAX_KEYS;
   const clock = opts.now ?? Date.now;
@@ -47,6 +49,7 @@ export const createSimpleWindowRateLimiter = (opts: {
         status: 429,
         success: false,
         msg: "Demasiadas solicitudes, probá más tarde",
+        ...(opts.code ? { code: opts.code } : {}),
         result: null,
         pagination: null,
       });
