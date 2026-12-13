@@ -13,6 +13,11 @@ export const NOTIFICATION_TYPES = [
   "private_message",
   /** Cumpleaños de amigos (jobs/friendBirthdays.cron.ts). */
   "friend_birthday",
+  /** Feed social (src/modules/feed/core/feedNotifier.ts): comentario, respuesta, compartido y mención. */
+  "feed_comment",
+  "feed_reply",
+  "feed_share",
+  "feed_mention",
   "generic",
 ] as const;
 
@@ -54,6 +59,11 @@ export const preferenceKeyForType = (
     case "forum_reply":
     // Son mensajes privados del foro: los apaga la categoría "foro".
     case "private_message":
+    // Actividad de la comunidad en el feed: la apaga la misma categoría.
+    case "feed_comment":
+    case "feed_reply":
+    case "feed_share":
+    case "feed_mention":
       return "forum";
     default:
       return null;

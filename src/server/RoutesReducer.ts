@@ -33,6 +33,7 @@ import getWalletRoutes from "../modules/wallet/infrastructure/routes/WalletRoute
 import { CommunityStatsRoute } from "../routes/CommunityStatsRoute.js"
 import { ProSummaryRoute } from "../routes/ProSummaryRoute.js"
 import { ProWhatsappGroupRoute } from "../routes/ProWhatsappGroupRoute.js"
+import getFeedRoutes from "../modules/feed/infrastructure/FeedRoutes.js"
 import getEmailCampaignRoutes, { UnsubscribeRoutes } from "../modules/emailCampaigns/infrastructure/EmailCampaignRoutes.js"
 
 const prefix = '/api/v1'
@@ -58,6 +59,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getCategoryRoutes(dependencyManager))
     app.use(prefix, getConnectionRoutes(dependencyManager))
     app.use(prefix, getMessagesRoutes(dependencyManager))
+    app.use(prefix, getFeedRoutes(dependencyManager))
     app.use(prefix, getRaffleRoutes(dependencyManager))
     app.use(prefix, getReferralRoutes(dependencyManager))
     app.use(prefix, getBingoRoutes(dependencyManager))

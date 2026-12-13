@@ -98,6 +98,27 @@ export const ERROR_CODES = {
   MSG_FORUM_FORBIDDEN: "UC-MSG-006", // la cuenta del foro está baneada o sin permiso pm_send (403)
   MSG_SEND_FAILED: "UC-MSG-502", // api-foro no pudo guardar el PM
   MSG_UNAVAILABLE: "UC-MSG-503", // la base del foro no está configurada o no respondió
+  // Feed social (src/modules/feed, documentacion/contrato-feed.md)
+  FEED_INVALID_INPUT: "UC-FEED-001", // texto vacío, largo de más, caracteres de control o campos mal formados
+  FEED_INVALID_ID: "UC-FEED-002", // :id o userId mal formado
+  FEED_INVALID_CURSOR: "UC-FEED-003", // ?cursor= o ?limit= inválidos
+  FEED_INVALID_IMAGE: "UC-FEED-004", // falta la imagen o no es jpeg/png/gif/webp (magic bytes)
+  FEED_IMAGE_TOO_LARGE: "UC-FEED-005", // la imagen supera 10 MB (413)
+  FEED_INVALID_UPLOADS: "UC-FEED-006", // uploadIds de otro usuario, ya usados, inexistentes o más de 4
+  FEED_SHARE_OWN: "UC-FEED-007", // no se puede compartir una publicación propia
+  FEED_INVALID_REACTION: "UC-FEED-008", // reacción distinta de up | fire | wow | ok
+  FEED_INVALID_REPORT: "UC-FEED-009", // targetType, reason o note inválidos
+  FEED_REPORT_OWN: "UC-FEED-010", // no se puede reportar contenido propio
+  FEED_INVALID_SEARCH: "UC-FEED-011", // ?q= de menos de 2 o más de 50 caracteres
+  FEED_INVALID_URL: "UC-FEED-012", // url de vista previa ausente o de más de 2048 caracteres
+  FEED_INVALID_BAN: "UC-FEED-013", // userId, days o reason de la suspensión inválidos
+  FEED_NOT_FOUND: "UC-FEED-404", // no existe, no es visible para quien pide o no es suyo (no se revela cuál)
+  FEED_NOT_LINKED: "UC-FEED-401", // para escribir hace falta la cuenta del foro vinculada (403)
+  FEED_BANNED: "UC-FEED-403", // suspendido del feed (403, con `until`)
+  FEED_CANNOT_RESTORE: "UC-FEED-409", // restaurar algo borrado (las imágenes de Imgur ya no existen)
+  FEED_RATE_LIMITED: "UC-FEED-429", // límite por usuario
+  FEED_IMAGE_UPLOAD_FAILED: "UC-FEED-502", // Imgur rechazó o no respondió con ningún client id
+  FEED_IMAGE_NOT_CONFIGURED: "UC-FEED-503", // falta IMGUR_CLIENT_IDS
   // Alta desde el panel
   ADM_FORUM_DUPLICATE: "UC-ADM-001", // el usuario o el email ya existen en el foro: confirmar
   // Interno
