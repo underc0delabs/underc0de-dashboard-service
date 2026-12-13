@@ -24,6 +24,8 @@ const setup = (opts: {
   thread?: PmRow[];
   unreadFrom?: boolean;
   sendResult?: Awaited<ReturnType<IForumPmApi["send"]>>;
+  lastSubject?: string | null;
+  blocked?: Array<[number, number]>;
 } = {}) => {
   const links = opts.links ?? { 1: 100, 2: 200, 3: 300 };
   const friends = opts.friends ?? [[1, 2]];
@@ -48,8 +50,14 @@ const setup = (opts: {
     },
     hasUnreadFrom: async () => Boolean(opts.unreadFrom),
     countUnread: async (me) => (me === 100 ? 3 : 0),
-    lastSubjectBetween: async () => "Hola &amp; chau",
-    members: async (ids) => new Map(ids.map((id) => [id, { memberId: id, memberName: `m${id}`, realName: `Real ${id}`, avatar: "http://insecure/a.png" }])),
+    lastSubjectBetween: async () => (opts.lastSubject === undefined ? "Hola &amp; chau" : opts.lastSubject),
+    // El miembro 999 no existe en el foro.
+    members: async (ids) =>
+      new Map(
+        ids
+          .filter((id) => id !== 999)
+          .map((id) => [id, { memberId: id, memberName: `m${id}`, realName: `Real ${id}`, avatar: "http://insecure/a.png" }]),
+      ),
     listNewPms: async () => [],
     maxPmId: async () => 0,
   };
@@ -71,7 +79,8 @@ const setup = (opts: {
     appUsersByMembers: async (ids) => new Map(ids.filter((m) => byMember.has(m)).map((m) => [m, byMember.get(m)!])),
     appUser: async (u) => (links[u] ? card(u, links[u]) : null),
     areFriends: async (a, b) => friends.some(([x, y]) => (x === a && y === b) || (x === b && y === a)),
-    isBlockedBetween: async () => false,
+    isBlockedBetween: async (a, b) =>
+      (opts.blocked ?? []).some(([x, y]) => (x === a && y === b) || (x === b && y === a)),
     friendsAmong: async (u, ids) =>
       new Set(ids.filter((id) => friends.some(([x, y]) => (x === u && y === id) || (x === id && y === u)))),
   };
@@ -140,18 +149,23 @@ test("conversación: orden ascendente, 30 por página, canReply solo con amigos 
   assert.ok(calls.includes("markRead:100:200"));
 
   const other = await setup().service.thread(1, "300", {});
-  assert.equal(other.canReply, false);
+  // No es amigo pero existe en el foro: se le puede responder.
+  assert.equal(other.canReply, true);
   // Tiene cuenta de la app pero no es amigo: no se revela (ni userId ni nombre de la app).
   assert.deepEqual(other.otherUser, { userId: null, forumMemberId: 300, username: "m300", displayName: "Real 300", avatar: null });
-  const unknown = await setup().service.thread(1, "900", {});
-  assert.equal(unknown.canReply, false);
-  assert.equal(unknown.otherUser.userId, null);
+  // Miembro del foro sin cuenta en la app: también se le puede escribir.
+  const forumOnly = await setup().service.thread(1, "900", {});
+  assert.equal(forumOnly.canReply, true);
+  assert.equal(forumOnly.otherUser.userId, null);
+  // No existe en el foro o hay bloqueo en la app: no.
+  assert.equal((await setup().service.thread(1, "999", {})).canReply, false);
+  assert.equal((await setup({ blocked: [[1, 3]] }).service.thread(1, "300", {})).canReply, false);
 });
 
-test("enviar: solo a amigos (403 sin llamar a api-foro), valida el cuerpo y avisa con push", async () => {
-  const a = setup();
-  await assert.rejects(a.service.send(1, "300", "hola"), (e: any) => e.code === "UC-MSG-003" && e.status === 403);
-  await assert.rejects(a.service.send(1, "900", "hola"), code("UC-MSG-003"));
+test("enviar: no existe en el foro o bloqueo → 403 sin llamar a api-foro; valida el cuerpo y avisa con push", async () => {
+  const a = setup({ blocked: [[1, 3]] });
+  await assert.rejects(a.service.send(1, "999", "hola"), (e: any) => e.code === "UC-MSG-003" && e.status === 403);
+  await assert.rejects(a.service.send(1, "300", "hola"), code("UC-MSG-003"));
   await assert.rejects(a.service.send(1, "100", "hola"), code("UC-MSG-002"));
   await assert.rejects(a.service.send(1, "200", "   "), code("UC-MSG-005"));
   assert.equal(a.sent.length, 0);
@@ -223,4 +237,28 @@ test("rutas: 401 sin usuario de la app, y el envío corta en 20 por minuto por u
   } finally {
     server.close();
   }
+});
+
+test("enviar a no amigos: se puede, la push usa el nombre del foro y hay tope de conversaciones nuevas", async () => {
+  // 300 tiene cuenta en la app pero no es amigo; conversación ya existente.
+  const a = setup();
+  await a.service.send(1, "300", "hola");
+  assert.equal(a.sent.length, 1);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(a.pushes[0].audience.userIds, [3]);
+  assert.equal(a.pushes[0].title, "Nuevo mensaje de Real 100");
+
+  // Miembro solo del foro: se envía y no hay push.
+  const b = setup();
+  await b.service.send(1, "900", "hola");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(b.sent.length, 1);
+  assert.equal(b.pushes.length, 0);
+
+  // Conversaciones nuevas con no amigos: 10 por día; con amigos no cuenta.
+  const c = setup({ lastSubject: null });
+  for (let i = 0; i < 10; i++) await c.service.send(1, String(1000 + i), "hola");
+  await assert.rejects(c.service.send(1, "2000", "hola"), (e: any) => e.code === "UC-MSG-007" && e.status === 429);
+  await c.service.send(1, "200", "hola amigo");
+  assert.equal(c.sent.length, 11);
 });

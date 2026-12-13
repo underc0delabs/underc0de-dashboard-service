@@ -91,7 +91,8 @@ export const ERROR_CODES = {
   // Mensajes privados (PMs del foro desde la app)
   MSG_FORUM_NOT_LINKED: "UC-MSG-001", // la cuenta no tiene miembro del foro vinculado (409)
   MSG_INVALID_MEMBER: "UC-MSG-002", // :forumMemberId o ?before= mal formado, o es uno mismo
-  MSG_NOT_FRIENDS: "UC-MSG-003", // solo se puede escribir a amigos aceptados (403)
+  MSG_NOT_FRIENDS: "UC-MSG-003", // no se le puede escribir (no existe en el foro, es uno mismo o hay bloqueo) (403)
+  MSG_NEW_CONVERSATIONS_LIMIT: "UC-MSG-007", // tope diario de conversaciones nuevas con no amigos (429)
   MSG_RECIPIENT_REJECTS: "UC-MSG-004", // el destinatario no recibe PMs de quien escribe (ignorado en el foro)
   MSG_INVALID_BODY: "UC-MSG-005", // mensaje vacío, no es texto o supera 5000 caracteres
   MSG_FORUM_FORBIDDEN: "UC-MSG-006", // la cuenta del foro está baneada o sin permiso pm_send (403)

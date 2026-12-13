@@ -98,6 +98,9 @@ export const toOtherUser = (
   };
 };
 
+export const NEW_CONVERSATIONS_PER_DAY = 10;
+const NEW_CONVERSATIONS_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export const MessagesService = (deps: MessagesServiceDeps): IMessagesService => {
   const log = deps.log ?? console;
 
@@ -119,8 +122,36 @@ export const MessagesService = (deps: MessagesServiceDeps): IMessagesService => 
     }
   };
 
-  const canReplyTo = async (appUserId: number, other: AppUserCard | undefined) =>
+  /**
+   * Se le puede escribir a cualquier miembro del foro que exista (pedido del dueño: si no,
+   * no se podían responder los MP que llegan desde el foro), salvo a uno mismo o si hay
+   * un bloqueo en la app. Las reglas del foro (ignorados, baneos, permiso pm_send) las
+   * aplica api-foro.
+   */
+  const canReplyTo = async (appUserId: number, memberExists: boolean, other: AppUserCard | undefined) => {
+    if (!memberExists) return false;
+    if (!other) return true;
+    if (other.userId === appUserId) return false;
+    return !(await deps.social.isBlockedBetween(appUserId, other.userId));
+  };
+
+  /** Los datos de la cuenta de la app de alguien solo se muestran entre amigos. */
+  const isFriend = async (appUserId: number, other: AppUserCard | undefined) =>
     Boolean(other) && other!.userId !== appUserId && (await deps.social.areFriends(appUserId, other!.userId));
+
+  // Conversaciones NUEVAS con no amigos: tope diario por usuario (anti-spam). Responder
+  // en una conversación que ya existe no cuenta. En memoria: se reinicia con el proceso.
+  const newConversations = new Map<number, number[]>();
+  const takeNewConversationSlot = (appUserId: number, now: number): boolean => {
+    const recent = (newConversations.get(appUserId) ?? []).filter((t) => now - t < NEW_CONVERSATIONS_WINDOW_MS);
+    if (recent.length >= NEW_CONVERSATIONS_PER_DAY) {
+      newConversations.set(appUserId, recent);
+      return false;
+    }
+    recent.push(now);
+    newConversations.set(appUserId, recent);
+    return true;
+  };
 
   return {
     async conversations(appUserId, query) {
@@ -188,10 +219,11 @@ export const MessagesService = (deps: MessagesServiceDeps): IMessagesService => 
         log.warn("[MESSAGES] No se pudieron marcar como leídos:", error instanceof Error ? error.message : error);
       }
 
-      const canReply = await canReplyTo(appUserId, appUser);
+      const canReply = await canReplyTo(appUserId, members.has(other), appUser);
+      const friend = await isFriend(appUserId, appUser);
       return {
         // Datos de la cuenta de la app solo entre amigos (ver conversations).
-        otherUser: toOtherUser(other, canReply ? appUser : undefined, members.get(other)),
+        otherUser: toOtherUser(other, friend ? appUser : undefined, members.get(other)),
         canReply,
         items: page.map((pm) => ({
           id: pm.pmId,
@@ -208,17 +240,32 @@ export const MessagesService = (deps: MessagesServiceDeps): IMessagesService => 
       const other = parseForumMemberId(forumMemberIdRaw, me);
       const body = validateMessageBody(rawBody);
 
-      const appUser = (await deps.social.appUsersByMembers([other])).get(other);
-      if (!(await canReplyTo(appUserId, appUser))) {
-        throw new CodedError(ERROR_CODES.MSG_NOT_FRIENDS, "Solo podés mandar mensajes a tus amigos", 403);
+      const [appUsers, members] = await Promise.all([
+        deps.social.appUsersByMembers([other]),
+        forum(() => deps.pm.members([other, me])),
+      ]);
+      const appUser = appUsers.get(other);
+      if (!(await canReplyTo(appUserId, members.has(other), appUser))) {
+        throw new CodedError(ERROR_CODES.MSG_NOT_FRIENDS, "No podés mandarle mensajes a esta persona", 403);
       }
+      const friend = await isFriend(appUserId, appUser);
 
-      let subject = buildReplySubject(null);
+      let previousSubject: string | null | undefined;
       try {
-        subject = buildReplySubject(await deps.pm.lastSubjectBetween(me, other));
+        previousSubject = await deps.pm.lastSubjectBetween(me, other);
       } catch {
         // Sin el asunto anterior se usa el asunto por defecto.
+        previousSubject = undefined;
       }
+      // Conversación nueva con alguien que no es amigo: cuenta para el tope diario.
+      if (!friend && previousSubject === null && !takeNewConversationSlot(appUserId, Date.now())) {
+        throw new CodedError(
+          ERROR_CODES.MSG_NEW_CONVERSATIONS_LIMIT,
+          `Llegaste al máximo de ${NEW_CONVERSATIONS_PER_DAY} conversaciones nuevas por día con personas que no son tus amigos. Probá mañana.`,
+          429,
+        );
+      }
+      const subject = buildReplySubject(previousSubject ?? null);
 
       const result = await deps.api.send({ fromMember: me, toMember: other, subject, body }).catch((error) => {
         log.error("[MESSAGES] api-foro pm_send falló:", error instanceof Error ? error.message : error);
@@ -240,13 +287,17 @@ export const MessagesService = (deps: MessagesServiceDeps): IMessagesService => 
 
       // Push al destinatario (sin bloquear la respuesta). El cron usa la misma clave: no duplica.
       void (async () => {
+        if (!appUser) return; // sin cuenta en la app: lo ve en el foro
         const sender = await deps.social.appUser(appUserId);
+        const forumName =
+          plainInline(members.get(me)?.realName ?? "", 60) || plainInline(members.get(me)?.memberName ?? "", 60);
         await deps.notify(
           buildPrivateMessagePush({
             pmId: result.pmId,
-            recipientUserId: appUser!.userId,
+            recipientUserId: appUser.userId,
             senderMemberId: me,
-            senderName: sender?.displayName || sender?.username || "",
+            // El nombre de la app solo entre amigos (no se revela quién usa la app).
+            senderName: (friend && (sender?.displayName || sender?.username)) || forumName,
             body,
           }),
         );
