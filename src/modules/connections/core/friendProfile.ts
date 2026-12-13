@@ -5,15 +5,32 @@ import { birthdayParts, type DayMonth } from "./domain/birthdays.js";
 import { isValidUserId } from "./actions/connectionActionsProvider.js";
 
 /**
- * Perfil de un amigo (GET /connections/friends/:userId/profile, contrato §1).
+ * Perfil de un usuario de la app (contrato §1):
+ * - GET /connections/users/:userId/profile: cualquier usuario activo. Amigos (y uno mismo)
+ *   ven el perfil completo; el resto, solo lo básico (FRIENDS_ONLY_BLOCKS en null).
+ * - GET /connections/friends/:userId/profile: versión vieja, solo amigos (apps anteriores).
  *
- * Solo entre amigos aceptados (sin bloqueos): si no lo son, o el usuario no existe,
- * o está inactivo, siempre el mismo 404 (no se puede averiguar si una cuenta existe).
+ * Bloqueo en cualquier sentido, usuario inexistente o inactivo (o quien llama inactivo):
+ * siempre el mismo 404 (no se puede averiguar si una cuenta existe).
  * Cada bloque sale de una fuente distinta con Promise.allSettled: si una falla, ese
  * bloque es null y el resto se muestra igual.
  */
 
+export type ProfileRelationship = "self" | "friend" | "request_sent" | "request_received" | "none";
+
+export interface ConnectionRowLite {
+  id: string;
+  requesterId: number;
+  addresseeId: number;
+  status: string;
+}
+
 export interface FriendProfile {
+  relationship: ProfileRelationship;
+  /** Solicitud pendiente que el otro te mandó (para aceptarla). Solo con request_received. */
+  incomingRequestId: string | null;
+  /** Solicitud pendiente que vos mandaste (para cancelarla). Solo con request_sent. */
+  outgoingRequestId: string | null;
   userId: number;
   username: string;
   displayName: string;
@@ -23,8 +40,10 @@ export interface FriendProfile {
   friendsSince: string | null;
   memberSince: string | null;
   birthday: DayMonth | null;
-  level: { level: number; title: string; xp: number; nextLevelXp: number | null } | null;
-  badges: Array<{ key: string; name: string; icon: string; earnedAt: string }>;
+  /** Para no amigos solo level y title (xp y nextLevelXp en null). */
+  level: { level: number; title: string; xp: number | null; nextLevelXp: number | null } | null;
+  /** null para no amigos. */
+  badges: Array<{ key: string; name: string; icon: string; earnedAt: string }> | null;
   ranking: { position: number; total: number } | null;
   streak: { current: number; best: number } | null;
   mutualFriends: {
@@ -48,7 +67,8 @@ export interface ForumMemberPublicInfo {
 }
 
 export interface FriendProfileDeps {
-  areFriends(a: number, b: number): Promise<boolean>;
+  /** Filas de UserConnections entre los dos (cualquier sentido y estado). */
+  connectionsBetween(a: number, b: number): Promise<ConnectionRowLite[]>;
   /** Cuándo se aceptó la amistad (respondedAt de la fila aceptada). */
   friendsSince(a: number, b: number): Promise<Date | null>;
   /** Fila completa de Users (activo), o null. */
@@ -95,6 +115,27 @@ export const mutualFriends = (mine: any[], theirs: any[], actorId: number, targe
   };
 };
 
+/** Relación vista desde `actorId`. Bloqueo en cualquier sentido → "blocked" (el caller responde 404). */
+export const relationshipFrom = (
+  rows: ConnectionRowLite[],
+  actorId: number,
+  targetId: number,
+): { relationship: Exclude<ProfileRelationship, "self"> | "blocked"; incomingRequestId: string | null; outgoingRequestId: string | null } => {
+  const none = { incomingRequestId: null, outgoingRequestId: null };
+  const between = rows.filter(
+    (r) =>
+      (Number(r.requesterId) === actorId && Number(r.addresseeId) === targetId) ||
+      (Number(r.requesterId) === targetId && Number(r.addresseeId) === actorId),
+  );
+  if (between.some((r) => r.status === "blocked")) return { relationship: "blocked", ...none };
+  if (between.some((r) => r.status === "accepted")) return { relationship: "friend", ...none };
+  const incoming = between.find((r) => r.status === "pending" && Number(r.requesterId) === targetId);
+  if (incoming) return { relationship: "request_received", incomingRequestId: String(incoming.id), outgoingRequestId: null };
+  const outgoing = between.find((r) => r.status === "pending" && Number(r.requesterId) === actorId);
+  if (outgoing) return { relationship: "request_sent", incomingRequestId: null, outgoingRequestId: String(outgoing.id) };
+  return { relationship: "none", ...none };
+};
+
 export const FriendProfileService = (deps: FriendProfileDeps) => {
   const log = deps.log ?? console;
   const notFound = () => new ConnectionNotFoundException("Perfil no encontrado");
@@ -109,11 +150,34 @@ export const FriendProfileService = (deps: FriendProfileDeps) => {
   };
 
   return {
-    async get(actorId: number, targetId: number): Promise<FriendProfile> {
-      if (!isValidUserId(actorId) || !isValidUserId(targetId) || actorId === targetId) throw notFound();
-      if (!(await deps.areFriends(actorId, targetId))) throw notFound();
-      const user = await deps.findUser(targetId);
+    /**
+     * `friendsOnly`: la ruta vieja (/friends/:userId/profile): 404 si no son amigos (ni uno mismo).
+     * Sin `friendsOnly`: cualquier usuario activo; solo amigos y uno mismo ven el perfil completo.
+     */
+    async get(actorId: number, targetId: number, options: { friendsOnly?: boolean } = {}): Promise<FriendProfile> {
+      if (!isValidUserId(actorId) || !isValidUserId(targetId)) throw notFound();
+      const isSelf = actorId === targetId;
+      if (isSelf && options.friendsOnly) throw notFound();
+
+      let rel: ReturnType<typeof relationshipFrom> = { relationship: "none", incomingRequestId: null, outgoingRequestId: null };
+      if (!isSelf) {
+        rel = relationshipFrom(await deps.connectionsBetween(actorId, targetId), actorId, targetId);
+        if (rel.relationship === "blocked") throw notFound();
+        if (options.friendsOnly && rel.relationship !== "friend") throw notFound();
+      }
+      // Las dos cuentas tienen que estar activas (quien llama también).
+      const [user, actor] = await Promise.all([
+        deps.findUser(targetId),
+        isSelf ? null : deps.findUser(actorId),
+      ]);
       if (!user || user.status === false) throw notFound();
+      if (!isSelf && (!actor || actor.status === false)) throw notFound();
+
+      const relationship: ProfileRelationship = isSelf ? "self" : (rel.relationship as ProfileRelationship);
+      const full = relationship === "self" || relationship === "friend";
+      const isFriend = relationship === "friend";
+      // Para no amigos NI se consultan los bloques reservados a amigos.
+      const skip = Promise.resolve(null);
 
       const forumMemberP = deps.forumMemberOf(targetId);
       const forumInfoP = forumMemberP.then((id) => (id ? deps.forumMemberInfo(id) : null));
@@ -131,14 +195,14 @@ export const FriendProfileService = (deps: FriendProfileDeps) => {
       ] = await Promise.allSettled([
         forumMemberP,
         forumInfoP,
-        forumMemberP.then((id) => (id ? deps.forumRecentTopics(id) : [])),
-        deps.friendsSince(actorId, targetId),
+        full ? forumMemberP.then((id) => (id ? deps.forumRecentTopics(id) : [])) : skip,
+        isFriend ? deps.friendsSince(actorId, targetId) : skip,
         deps.level(targetId),
-        deps.badges(targetId),
-        deps.ranking(targetId),
-        deps.streak(targetId),
-        deps.listFriends(actorId),
-        deps.listFriends(targetId),
+        full ? deps.badges(targetId) : skip,
+        full ? deps.ranking(targetId) : skip,
+        full ? deps.streak(targetId) : skip,
+        isFriend ? deps.listFriends(actorId) : skip,
+        isFriend ? deps.listFriends(targetId) : skip,
       ]);
 
       const profile = toPublicProfile(user);
@@ -157,32 +221,38 @@ export const FriendProfileService = (deps: FriendProfileDeps) => {
         log.warn("[FRIEND PROFILE] Perfil profesional ilegible:", error instanceof Error ? error.message : error);
       }
 
+      const badgeList = settledValue(badges, "badges");
       return {
+        relationship,
+        incomingRequestId: rel.incomingRequestId,
+        outgoingRequestId: rel.outgoingRequestId,
         userId: profile.id,
         username: profile.username,
         displayName: profile.displayName || profile.username,
         avatar: profile.avatarUrl,
         isPro: profile.isPro,
         forumMemberId: memberId ?? null,
-        friendsSince: iso(settledValue(since, "friendsSince")),
+        friendsSince: isFriend ? iso(settledValue(since, "friendsSince")) : null,
         memberSince: (info && isoFromUnix(info.registeredAt)) || iso(user.createdAt),
-        birthday: birthdayParts(user.birthday),
+        birthday: full ? birthdayParts(user.birthday) : null,
         level: lvl
-          ? { level: lvl.level, title: lvl.name, xp: lvl.xp, nextLevelXp: lvl.nextLevelXp ?? null }
+          ? full
+            ? { level: lvl.level, title: lvl.name, xp: lvl.xp, nextLevelXp: lvl.nextLevelXp ?? null }
+            : { level: lvl.level, title: lvl.name, xp: null, nextLevelXp: null }
           : null,
-        badges: (settledValue(badges, "badges") ?? []).map((b) => ({
+        badges: !full ? null : (badgeList ?? []).map((b) => ({
           key: b.id,
           name: b.name,
           icon: b.icon,
           earnedAt: b.awardedAt,
         })),
-        ranking: settledValue(ranking, "ranking"),
-        streak: stk ? { current: stk.current, best: stk.max } : null,
+        ranking: full ? settledValue(ranking, "ranking") : null,
+        streak: full && stk ? { current: stk.current, best: stk.max } : null,
         mutualFriends:
-          mineList && theirList ? mutualFriends(mineList, theirList, actorId, targetId) : null,
+          isFriend && mineList && theirList ? mutualFriends(mineList, theirList, actorId, targetId) : null,
         professional,
         forum:
-          memberId && info
+          full && memberId && info
             ? {
                 posts: Math.max(0, Math.floor(Number(info.posts) || 0)),
                 lastActive: isoFromUnix(info.lastLogin),

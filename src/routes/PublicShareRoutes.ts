@@ -20,14 +20,14 @@ import {
 const DEFAULT_PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=org.underc0de`;
 const DEFAULT_APP_STORE_URL = `https://apps.apple.com/app/id1591350156`;
 
-const getStoreLinks = (): StoreLinks => ({
+export const getStoreLinks = (): StoreLinks => ({
   playStoreUrl: process.env.PLAY_STORE_URL?.trim() || DEFAULT_PLAY_STORE_URL,
   // El id de la app en App Store es público (apps.apple.com/app/id1591350156).
   appStoreUrl: process.env.APP_STORE_URL?.trim() || DEFAULT_APP_STORE_URL,
 });
 
 /** Origen público de los links (https://api.underc0de.net). */
-const getPublicOrigin = (req: Request): string => {
+export const getPublicOrigin = (req: Request): string => {
   const configured = process.env.PUBLIC_WEB_BASE_URL?.trim();
   if (configured) {
     return configured.replace(/\/+$/, "");
