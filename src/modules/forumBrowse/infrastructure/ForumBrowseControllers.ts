@@ -3,6 +3,7 @@ import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
 import { ForumViewer, IForumBrowseService } from "../core/forumBrowseService.js";
 import type { MyTopicsAuth, MyTopicsPage } from "../core/myTopics.js";
+import type { MyForumStats } from "../core/myForumStats.js";
 
 /**
  * Errores propios (validación, 404, foro no configurado) salen con su código; cualquier
@@ -28,6 +29,7 @@ export const ForumBrowseControllers = (
     query: Record<string, unknown>,
     viewer?: ForumViewer,
   ) => Promise<MyTopicsPage>,
+  myStatsOf?: (auth: MyTopicsAuth | undefined) => Promise<MyForumStats>,
 ) => ({
   boards(req: Request, res: Response) {
     viewerOf(req)
@@ -63,6 +65,14 @@ export const ForumBrowseControllers = (
     viewerOf(req)
       .then((viewer) => myTopicsOf((req as any).auth, query(req), viewer))
       .then((result) => SuccessResponse(res, 200, "Tus temas del foro", result))
+      .catch((e) => fail(res, e));
+  },
+
+  /** Estadísticas del foro del usuario del token (credencial). Sin parámetros de usuario. */
+  myStats(req: Request, res: Response) {
+    if (!myStatsOf) return fail(res, new CodedError(ERROR_CODES.FRM_UNAVAILABLE, "No disponible", 503));
+    myStatsOf((req as any).auth)
+      .then((result) => SuccessResponse(res, 200, "Tus estadísticas del foro", result))
       .catch((e) => fail(res, e));
   },
 });
