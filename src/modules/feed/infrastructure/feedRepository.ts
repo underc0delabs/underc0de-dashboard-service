@@ -852,6 +852,19 @@ export const FeedRepository = () => ({
     return rows.map((r) => ({ targetType: r.targetType, targetId: Number(r.targetId) }));
   },
 
+  /** Denuncias abiertas: contenidos distintos, total y las últimas `limit` (más nuevas primero). */
+  async openReportsSummary(limit: number): Promise<{ openTargets: number; openReports: number; latest: ReportRow[] }> {
+    const [c] = await select<any>(
+      `SELECT COUNT(*) AS reports, COUNT(DISTINCT ("targetType" || ':' || "targetId")) AS targets FROM "FeedReports" WHERE status = 'open'`,
+      {},
+    );
+    const rows = await select<any>(
+      `SELECT * FROM "FeedReports" WHERE status = 'open' ORDER BY "createdAt" DESC, id DESC LIMIT :limit`,
+      { limit },
+    );
+    return { openTargets: Number(c?.targets ?? 0), openReports: Number(c?.reports ?? 0), latest: rows.map(toReport) };
+  },
+
   async reportsForTargets(status: string, targets: Array<{ targetType: string; targetId: number }>): Promise<ReportRow[]> {
     const postIds = targets.filter((x) => x.targetType === "post").map((x) => x.targetId);
     const commentIds = targets.filter((x) => x.targetType === "comment").map((x) => x.targetId);

@@ -20,6 +20,7 @@ const makeWorld = () => {
   const bans: BanRow[] = [];
   const mentions: Array<{ postId?: number; commentId?: number; userId: number }> = [];
   const reactions = new Map<string, string>();
+  const audits: Array<{ adminId: number; action: string; payload: Record<string, unknown> }> = [];
   let seq = 100;
   let clock = Date.parse("2026-12-13T12:00:00Z");
   const now = () => new Date((clock += 1000));
@@ -221,7 +222,17 @@ const makeWorld = () => {
       open.forEach((r) => (r.status = status));
       return open.length;
     },
-    appendAudit: async () => undefined,
+    appendAudit: async (adminId: number, action: string, payload: Record<string, unknown>) => {
+      audits.push({ adminId, action, payload });
+    },
+    openReportsSummary: async (limit: number) => {
+      const open = reports.filter((r) => r.status === "open");
+      return {
+        openTargets: new Set(open.map((r) => `${r.targetType}:${r.targetId}`)).size,
+        openReports: open.length,
+        latest: [...open].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id).slice(0, limit),
+      };
+    },
   };
 
   const pushes: FeedPushEvent[] = [];
@@ -233,7 +244,7 @@ const makeWorld = () => {
     now,
     logger: { warn: () => undefined },
   });
-  return { service, addUser, users, linked, blocks, friends, posts, comments, uploads, reports, bans, pushes, repo };
+  return { service, addUser, users, linked, blocks, friends, posts, comments, uploads, reports, bans, pushes, repo, audits };
 };
 
 const code = (c: string, status?: number) => (e: any) => e.code === c && (status === undefined || e.status === status);
@@ -424,4 +435,54 @@ test("la API nunca devuelve el deletehash", async () => {
   const json = JSON.stringify([up, post, await w.service.admin.posts({})]);
   assert.ok(!json.includes("abcdefgh"));
   assert.ok(!/deletehash/i.test(json));
+});
+
+test("admin: edita publicaciones y comentarios ajenos, solo quita imágenes, queda auditado y sin push", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from("IHDR"), Buffer.from([0, 0, 0, 10, 0, 0, 0, 10]), Buffer.alloc(9)]);
+  const up = await w.service.uploadImage(1, { buffer: png, size: png.length });
+  const post = await w.service.createPost(1, { body: "texto con insulto", uploadIds: [up.uploadId] });
+  const pushesBefore = w.pushes.length;
+  const edited = await w.service.admin.editPost(9, String(post.id), { body: "texto moderado @beto #tema" });
+  assert.equal(edited.body, "texto moderado @beto #tema");
+  assert.equal(edited.images.length, 1, "si no manda uploadIds, las imágenes quedan");
+  assert.equal(w.pushes.length, pushesBefore, "editar desde el panel no manda push de mención");
+  assert.equal(w.audits.at(-1)!.action, "feed_post_edit");
+  assert.equal(w.audits.at(-1)!.payload.previousBody, "texto con insulto");
+  await assert.rejects(w.service.admin.editPost(9, String(post.id), { body: "x", uploadIds: [999] }), (e: any) => e.status === 400);
+  const noImg = await w.service.admin.editPost(9, String(post.id), { body: "sin imagen", uploadIds: [] });
+  assert.equal(noImg.images.length, 0);
+  await assert.rejects(w.service.admin.editPost(9, String(post.id), { body: "", uploadIds: [] }), (e: any) => e.status === 400);
+
+  const comment = await w.service.createComment(2, String(post.id), { body: "comentario feo" });
+  const ec = await w.service.admin.editComment(9, String(comment.id), { body: "comentario corregido" });
+  assert.equal(ec.body, "comentario corregido");
+  assert.equal(w.audits.at(-1)!.action, "feed_comment_edit");
+  await assert.rejects(w.service.admin.editComment(9, String(comment.id), { body: "" }), (e: any) => e.status === 400);
+
+  await w.service.admin.setPostStatus(9, String(post.id), "delete");
+  await assert.rejects(w.service.admin.editPost(9, String(post.id), { body: "y" }), code("UC-FEED-409", 409));
+  await assert.rejects(w.service.admin.editPost(9, "999999", { body: "y" }), code("UC-FEED-404", 404));
+});
+
+test("admin: resumen de denuncias abiertas para la campana del panel", async () => {
+  const w = makeWorld();
+  [1, 2, 3].forEach((id) => w.addUser(id, `u${id}`));
+  assert.deepEqual(await w.service.admin.reportsSummary(), { openTargets: 0, openReports: 0, lastReportAt: null, latest: [] });
+  const post = await w.service.createPost(1, { body: "x".repeat(200) });
+  const comment = await w.service.createComment(1, String(post.id), { body: "comentario" });
+  await w.service.report(2, { targetType: "post", targetId: post.id, reason: "spam" });
+  await w.service.report(3, { targetType: "post", targetId: post.id, reason: "abuso" });
+  await w.service.report(2, { targetType: "comment", targetId: comment.id, reason: "otro" });
+  const s = await w.service.admin.reportsSummary();
+  assert.equal(s.openTargets, 2);
+  assert.equal(s.openReports, 3);
+  assert.equal(s.latest[0].targetType, "comment");
+  assert.equal(s.latest[0].snippet, "comentario");
+  assert.equal(s.latest[0].reporter?.username, "u2");
+  assert.ok(s.latest[1].snippet.length <= 90 && s.latest[1].snippet.endsWith("…"));
+  await w.service.admin.setPostStatus(9, String(post.id), "hide");
+  assert.equal((await w.service.admin.reportsSummary()).openReports, 1, "al moderar se cierran sus denuncias");
 });
