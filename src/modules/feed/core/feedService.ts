@@ -764,6 +764,104 @@ export const FeedService = (deps: FeedServiceDeps) => {
         return { items: await hydratePosts(page, null), nextCursor };
       },
 
+      /** Resumen para la campana del panel: cuántos contenidos tienen denuncias abiertas y las últimas. */
+      async reportsSummary() {
+        const { openTargets, openReports, latest } = await repo.openReportsSummary(5);
+        const posts = await repo.findPosts(latest.filter((x) => x.targetType === "post").map((x) => x.targetId));
+        const comments = await repo.findComments(latest.filter((x) => x.targetType === "comment").map((x) => x.targetId));
+        const users = await repo.findUsers(latest.map((x) => x.reporterUserId));
+        const snippet = (text: string | undefined) => {
+          const t = (text ?? "").replace(/\s+/g, " ").trim();
+          return t.length > 90 ? `${t.slice(0, 89)}…` : t;
+        };
+        return {
+          openTargets,
+          openReports,
+          lastReportAt: latest[0]?.createdAt.toISOString() ?? null,
+          latest: latest.map((x) => {
+            const u = users.get(x.reporterUserId);
+            return {
+              id: x.id,
+              targetType: x.targetType,
+              targetId: x.targetId,
+              reason: x.reason,
+              createdAt: x.createdAt.toISOString(),
+              reporter: u ? { userId: u.id, username: u.username } : null,
+              snippet: snippet(x.targetType === "post" ? posts.get(x.targetId)?.body : comments.get(x.targetId)?.body),
+            };
+          }),
+        };
+      },
+
+      /**
+       * El admin corrige el texto de una publicación ajena (y puede quitar imágenes, no agregar).
+       * No se avisa a los mencionados: sería un push a nombre del autor que el autor no mandó.
+       */
+      async editPost(adminId: number | null, rawId: unknown, input: unknown) {
+        const id = parseId(rawId);
+        const post = await repo.findPost(id);
+        if (!post) throw feedNotFound();
+        if (post.status === CONTENT_STATUS.DELETED) {
+          throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "La publicación está borrada: no se puede editar", 409);
+        }
+        const b = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+        const body = sanitizeUserText(b.body, { min: 0, max: POST_BODY_MAX, field: "El texto" });
+        const uploadIds = parseUploadIds(b.uploadIds) ?? post.imageUploadIds;
+        if (uploadIds.some((u) => !post.imageUploadIds.includes(u))) throw feedInvalid("Desde el panel solo se pueden quitar imágenes");
+        assertPostHasContent(body, uploadIds.length, post.sharedPostId !== null);
+        const linkPreviewId = await previewIdFor(body);
+        const tags = extractHashtags(body);
+        const mentions = await mentionedUsers(body, post.authorUserId);
+        const at = now();
+        const detached = await repo.inTransaction(async (t) => {
+          const locked = await repo.findPost(id, t, true);
+          if (!locked || locked.status === CONTENT_STATUS.DELETED) {
+            throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "La publicación cambió mientras tanto: recargá", 409);
+          }
+          const out = await repo.detachUploads(id, uploadIds, t);
+          await repo.updatePostContent(id, { body, uploadIds, linkPreviewId, now: at }, t);
+          await repo.replaceHashtags(id, tags, t);
+          await repo.replaceMentions({ postId: id }, mentions.map((m) => m.userId), at, t);
+          if (adminId !== null) {
+            await repo.appendAudit(
+              adminId,
+              "feed_post_edit",
+              { postId: id, authorUserId: post.authorUserId, previousBody: post.body, body, removedUploadIds: out.map((u) => u.id) },
+              t,
+            );
+          }
+          return out;
+        });
+        deleteFromImgurLater(detached);
+        return hydrateOne((await repo.findPost(id)) as PostRow, null);
+      },
+
+      async editComment(adminId: number | null, rawId: unknown, input: unknown) {
+        const id = parseId(rawId);
+        const comment = await repo.findComment(id);
+        if (!comment) throw feedNotFound();
+        if (comment.status === CONTENT_STATUS.DELETED) {
+          throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "El comentario está borrado: no se puede editar", 409);
+        }
+        const body = sanitizeUserText((input as { body?: unknown } | null)?.body, { min: 1, max: COMMENT_BODY_MAX, field: "El comentario" });
+        const mentions = await mentionedUsers(body, comment.authorUserId);
+        const at = now();
+        await repo.inTransaction(async (t) => {
+          await repo.updateCommentBody(id, body, at, t);
+          await repo.replaceMentions({ commentId: id }, mentions.map((m) => m.userId), at, t);
+          if (adminId !== null) {
+            await repo.appendAudit(
+              adminId,
+              "feed_comment_edit",
+              { commentId: id, postId: comment.postId, authorUserId: comment.authorUserId, previousBody: comment.body, body },
+              t,
+            );
+          }
+        });
+        const post = (await repo.findPost(comment.postId)) as PostRow;
+        return (await hydrateComments([(await repo.findComment(id)) as CommentRow], null, post))[0];
+      },
+
       async setPostStatus(adminId: number | null, rawId: unknown, action: "hide" | "restore" | "delete") {
         const id = parseId(rawId);
         const post = await repo.findPost(id);

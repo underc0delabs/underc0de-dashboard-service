@@ -231,6 +231,7 @@ export const buildFeedRouter = (auth: RequestHandler, service: IFeedService, pre
   // ---------- panel ----------
   const admin = [auth, requireAdmin];
   const a = service.admin;
+  router.get("/feed/admin/reports/summary", admin, adminHandler(() => a.reportsSummary(), "Resumen de denuncias"));
   router.get("/feed/admin/reports", admin, adminHandler((_, req) => a.reports(req.query), "Reportes"));
   router.post("/feed/admin/reports/dismiss-target", admin, adminHandler((adminId, req) => a.dismissTarget(adminId, req.body), "Reportes descartados"));
   router.post("/feed/admin/reports/:id/dismiss", admin, adminHandler((adminId, req) => a.dismissReport(adminId, req.params.id), "Reporte descartado"));
@@ -243,6 +244,8 @@ export const buildFeedRouter = (auth: RequestHandler, service: IFeedService, pre
       adminHandler((adminId, req) => a.setCommentStatus(adminId, req.params.id, action), "Comentario actualizado"),
     );
   }
+  router.patch("/feed/admin/posts/:id", admin, adminHandler((adminId, req) => a.editPost(adminId, req.params.id, req.body), "Publicación editada"));
+  router.patch("/feed/admin/comments/:id", admin, adminHandler((adminId, req) => a.editComment(adminId, req.params.id, req.body), "Comentario editado"));
   router.post("/feed/admin/posts/:id/global-pin", admin, adminHandler((adminId, req) => a.globalPin(adminId, req.params.id, true), "Fijada arriba del feed"));
   router.delete("/feed/admin/posts/:id/global-pin", admin, adminHandler((adminId, req) => a.globalPin(adminId, req.params.id, false), "Desfijada"));
   router.get("/feed/admin/bans", admin, adminHandler((_, req) => a.bans(req.query), "Suspensiones"));
