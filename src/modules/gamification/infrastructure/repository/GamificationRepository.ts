@@ -105,6 +105,8 @@ export interface IGamificationRepository {
   latestForumLevels(ids: number[]): Promise<Map<number, number>>;
   /** Usuarios activos cuyo username o email (sin mayúsculas) está en las listas. */
   findUsersByForumIdentity(names: string[], emails: string[]): Promise<AppUserIdentityRow[]>;
+  /** Nivel ya alcanzado con los umbrales anteriores (solo quien tiene fila en "UserLevelFloors"). */
+  levelFloors(ids: number[]): Promise<Map<number, number>>;
 }
 
 const toCountMap = (rows: Array<{ userId: unknown; n: unknown }>): UserCountMap => {
@@ -328,6 +330,22 @@ export const GamificationRepository = (): IGamificationRepository => ({
       email: String(row.email ?? ""),
       avatar: row.avatar ?? null,
     }));
+  },
+
+  async levelFloors(ids) {
+    const map = new Map<number, number>();
+    const clean = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))];
+    if (clean.length === 0) return map;
+    const rows = await select<{ userId: unknown; level: unknown }>(
+      `SELECT "userId", level FROM "UserLevelFloors" WHERE "userId" IN (:ids)`,
+      { ids: clean },
+    );
+    for (const row of rows) {
+      const userId = num(row.userId);
+      const level = num(row.level);
+      if (userId > 0 && level > 0) map.set(userId, level);
+    }
+    return map;
   },
 
   async latestForumLevels(ids) {
