@@ -11,10 +11,19 @@ Envío por FCM: `src/services/pushNotificationService/service/firebasePushMessen
 | `UserNotificationPreferences` | Preferencias por categoría. Sin fila = todo activado. |
 | `PushNotifications` | Historial de envíos (campañas manuales y automáticas) con contadores y `dedupeKey` única. |
 
-`type` ∈ `raffle_new | raffle_closing | raffle_result | benefit_new | event_reminder | forum_reply | generic`.
+`type`: ver `NOTIFICATION_TYPES` en `core/notificationTypes.ts` (sorteos, `benefit_new`, `event_reminder`,
+`forum_reply`, `pro_checkout_reminder`, `private_message`, `friend_birthday`, `feed_*`, `friend_request`,
+`friend_accepted`, `generic`). Todo lo que entra a la bandeja pasa por `NotificationDispatcher`, que en el
+mismo envío manda la push (respetando preferencias).
 
-Categorías de preferencias: `raffles` (raffle_*), `benefits` (benefit_new), `events` (event_reminder),
-`forum` (forum_reply). `generic` no tiene categoría: siempre se entrega.
+Categorías de preferencias: `raffles` (raffle_*), `benefits` (benefit_new, pro_checkout_reminder),
+`events` (event_reminder, friend_birthday), `forum` (forum_reply, private_message, feed_*, friend_request,
+friend_accepted). `generic` no tiene categoría: siempre se entrega.
+
+Amistades: `friend_request` (al destinatario, `targetId` = id de quien la mandó) y `friend_accepted` (a quien
+la mandó, `targetId` = id de quien aceptó); los dos llevan además `data.userId`. Salen de los eventos de
+dominio `friend.requested` / `friend.accepted` (módulo connections). Dedupe por par y ventana de 7 días
+(mandar, cancelar y volver a mandar no repite el aviso) y tope de 20 avisos de solicitud por remitente y día.
 
 Migraciones:
 - `20261208120000-extend-push-notifications-for-campaigns.cjs`
@@ -38,9 +47,21 @@ Se envía con `messaging.sendEach` en lotes de 500 (mismo límite que `sendEachF
 destinatario lleva su propio `notificationId`, un multicast (mismo payload para todos) no sirve.
 Android sale con prioridad alta (y `FCM_ANDROID_CHANNEL_ID` si está definido); iOS con sonido por defecto.
 
+Dispositivos: desde el 2026-12-15 cada token vive en `UserPushTokens` (uno por dispositivo, hasta 5 por
+cuenta; migración `20261215100000-create-user-push-tokens.cjs`). La push sale a **todos** los dispositivos
+del usuario; antes solo al último que había abierto la app (`Users.fcmToken`, que se sigue llenando con el
+último token por compatibilidad). Un token es de una sola cuenta: si otra cuenta se loguea en el mismo
+dispositivo, el token pasa a ella y la anterior deja de recibir push ahí.
+
+- `POST /api/v1/users/fcm-token` `{ token }`: registra el dispositivo. Solo acepta tokens con forma de FCM
+  (`[A-Za-z0-9:_-]`, hasta 4096): un JWT responde 400 `UC-FCM-002`.
+- `POST /api/v1/users/fcm-token/remove` `{ token }`: lo quita de la cuenta (logout).
+
 Tokens inválidos: si FCM responde `messaging/registration-token-not-registered` o
-`messaging/invalid-registration-token`, se pone `Users.fcmToken = NULL` (solo si el token sigue siendo
-el mismo). Otros errores (cuota, red, credenciales) no borran el token.
+`messaging/invalid-registration-token`, el token se borra de `UserPushTokens` y de `Users.fcmToken`.
+Otros errores (cuota, red, credenciales) no borran el token. **Ojo:** la conexión de Sequelize usa
+`omitNull`, así que `Model.update({ campo: null })` no pone NULL; hasta el 2026-12-15 los tokens muertos
+nunca se borraban por eso. Los borrados van en SQL directo (`PushTokenRepository`).
 
 Si Firebase no está inicializado (sin credenciales o `FIREBASE_DISABLED=true`), la bandeja se guarda
 igual y el envío queda en estado `inbox_only`.

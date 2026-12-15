@@ -242,7 +242,7 @@ describe("SocialLoginAction: reglas de vínculo", () => {
     assert.equal(links.length, 0);
     // Con la sesión de un login con contraseña recién hecho, sí.
     const withSession = build({ verification: null, session: { idMember: 77 } });
-    const result = await run(withSession.action, { forumSession: "forum-jwt" });
+    const result = await run(withSession.action, { mode: "link", forumSession: "forum-jwt" });
     assert.equal(result.linkedVia, "password");
   });
 
@@ -323,7 +323,7 @@ describe("SocialLoginAction: reglas de vínculo", () => {
       verification: { email: "x@x.com", verified: false },
       id: identity({ email: "otra@gmail.com" }),
     });
-    const result = await run(action, { forumSession: "forum-jwt" });
+    const result = await run(action, { mode: "link", forumSession: "forum-jwt" });
     assert.equal(result.idMember, 123);
     assert.deepEqual(sessionsChecked, ["forum-jwt"]);
     assert.equal(links[0].linkedVia, "password");
@@ -332,11 +332,55 @@ describe("SocialLoginAction: reglas de vínculo", () => {
 
   it("con sesión del foro inválida o vieja: 401 UC-SSO-009, no cae al email", async () => {
     const { action, links } = build({ session: null });
-    await assert.rejects(run(action, { forumSession: "viejo" }), (e: any) => e.code === "UC-SSO-009" && e.status === 401);
+    await assert.rejects(
+      run(action, { mode: "link", forumSession: "viejo" }),
+      (e: any) => e.code === "UC-SSO-009" && e.status === 401,
+    );
     assert.equal(links.length, 0);
   });
 
-  it("vínculo existente gana sobre la sesión que mande la app", async () => {
+  it("modo link sin sesión: 401 UC-SSO-009, no entra por email ni por vínculo", async () => {
+    const { action, links } = build({ link: { forumMemberId: 77 } });
+    await assert.rejects(run(action, { mode: "link" }), (e: any) => e.code === "UC-SSO-009");
+    assert.equal(links.length, 0);
+  });
+
+  it("login (sin modo link): ignora la sesión del foro aunque venga, no vincula de costado", async () => {
+    const { action, links, sessionsChecked } = build({
+      verification: null,
+      session: { idMember: 123 },
+    });
+    await assert.rejects(
+      run(action, { forumSession: "forum-jwt" }),
+      (e: any) => e.code === "UC-SSO-007" && e.status === 409,
+    );
+    assert.equal(sessionsChecked.length, 0);
+    assert.equal(links.length, 0);
+    // Tampoco con mode "login" explícito.
+    const explicit = build({ verification: null, session: { idMember: 123 } });
+    await assert.rejects(run(explicit.action, { mode: "login", forumSession: "forum-jwt" }));
+    assert.equal(explicit.sessionsChecked.length, 0);
+  });
+
+  it("modo link con la cuenta ya vinculada a OTRO miembro: 409 UC-SSO-010, no entra ni re-vincula", async () => {
+    const { action, links } = build({ link: { forumMemberId: 90 }, session: { idMember: 123 } });
+    await assert.rejects(
+      run(action, { mode: "link", forumSession: "forum-jwt" }),
+      (e: any) => e.code === "UC-SSO-010" && e.status === 409,
+    );
+    assert.equal(links.length, 0);
+  });
+
+  it("modo link con la cuenta ya vinculada al MISMO miembro: ok, sin re-vincular", async () => {
+    const { action, links, touches } = build({ link: { forumMemberId: 90 }, session: { idMember: 90 } });
+    const result = await run(action, { mode: "link", forumSession: "forum-jwt" });
+    assert.equal(result.idMember, 90);
+    assert.equal(result.linkedVia, null);
+    assert.equal(links.length, 0);
+    assert.equal(touches.length, 1);
+  });
+
+  it("login con vínculo existente: entra por el vínculo y no mira la sesión", async () => {
     const { action, sessionsChecked } = build({ link: { forumMemberId: 90 }, session: { idMember: 123 } });
     const result = await run(action, { forumSession: "forum-jwt" });
     assert.equal(result.idMember, 90);
@@ -349,7 +393,7 @@ describe("SocialLoginAction: reglas de vínculo", () => {
       id: identity({ email: "otra@gmail.com" }),
       appUser: { id: 1, username: "ana_h4x", avatar: "a" },
     });
-    const result = await run(action, { forumSession: "t" });
+    const result = await run(action, { mode: "link", forumSession: "t" });
     assert.equal(result.email, "ana@gmail.com");
     assert.deepEqual(lookups, ["ana@gmail.com"]);
   });

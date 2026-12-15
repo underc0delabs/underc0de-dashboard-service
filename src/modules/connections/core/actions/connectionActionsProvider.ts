@@ -1,3 +1,4 @@
+import { emitDomainEvent } from "../../../../helpers/domainEvents.js";
 import { UserNotActiveException } from "../../../users/core/exceptions/UserNotActiveException.js";
 import { UserNotExistException } from "../../../users/core/exceptions/UserNotExistException.js";
 import {
@@ -284,6 +285,8 @@ export const getConnectionActions = (
         actorId,
         targetUserId,
       );
+      // Push al destinatario (notificaciones: friend_request, con dedupe y tope por remitente).
+      emitDomainEvent({ type: "friend.requested", requesterId: actorId, addresseeId: targetUserId });
       return { id: connection.id, status: connection.status };
     },
 
@@ -313,6 +316,12 @@ export const getConnectionActions = (
         connectionId,
         CONNECTION_STATUS.ACCEPTED,
       );
+      // Push a quien mandó la solicitud (friend_accepted).
+      emitDomainEvent({
+        type: "friend.accepted",
+        requesterId: connection.requesterId,
+        addresseeId: actorId,
+      });
       return { id: updated!.id, status: updated!.status };
     },
 

@@ -53,6 +53,8 @@ export interface NotificationSources {
   findMerchant(id: string): Promise<MerchantInfo | null>;
   /** Eventos visibles en la app que empiezan en esa fecha (YYYY-MM-DD). */
   listVisibleEventsStartingOn(date: string): Promise<EventInfo[]>;
+  /** Nombre público (nombre y apellido, o usuario) de una cuenta activa; null si no existe. */
+  findActiveUserDisplayName(userId: number): Promise<string | null>;
   /** Usuario activo de la app que corresponde a un usuario del foro (email o nombre). */
   findAppUserIdByForumIdentity(identity: {
     email?: string | null;
@@ -213,6 +215,51 @@ export const buildBenefitNewRequest = (merchant: MerchantInfo): DispatchRequest 
   };
 };
 
+/** Ventana de deduplicación de amistades: el mismo par no recibe otro aviso igual en 7 días. */
+export const FRIEND_PUSH_WINDOW_DAYS = 7;
+/** Tope de avisos de solicitud por remitente y día (contra spam de solicitudes masivas). */
+export const FRIEND_REQUEST_PUSHES_PER_SENDER_PER_DAY = 20;
+
+const friendWindow = (now: Date) =>
+  Math.floor(now.getTime() / (FRIEND_PUSH_WINDOW_DAYS * 24 * 60 * 60 * 1000));
+
+/**
+ * Solicitud de amistad: aviso al destinatario. Mandar, cancelar y volver a mandar no
+ * repite el aviso dentro de la ventana (dedupeKey por par y ventana de 7 días).
+ */
+export const buildFriendRequestRequest = (input: {
+  requesterId: number;
+  addresseeId: number;
+  requesterName: string;
+  now: Date;
+}): DispatchRequest => ({
+  type: "friend_request",
+  title: "Nueva solicitud de amistad",
+  body: truncate(`${input.requesterName} quiere ser tu amigo en Underc0de.`, 200),
+  targetId: String(input.requesterId),
+  audience: { kind: "users", userIds: [input.addresseeId] },
+  pushData: { userId: String(input.requesterId) },
+  source: "auto",
+  dedupeKey: `friend_request:${input.requesterId}:${input.addresseeId}:${friendWindow(input.now)}`,
+});
+
+/** Solicitud aceptada: aviso a quien la mandó. */
+export const buildFriendAcceptedRequest = (input: {
+  requesterId: number;
+  addresseeId: number;
+  addresseeName: string;
+  now: Date;
+}): DispatchRequest => ({
+  type: "friend_accepted",
+  title: "Solicitud de amistad aceptada",
+  body: truncate(`${input.addresseeName} aceptó tu solicitud. Ya son amigos.`, 200),
+  targetId: String(input.addresseeId),
+  audience: { kind: "users", userIds: [input.requesterId] },
+  pushData: { userId: String(input.addresseeId) },
+  source: "auto",
+  dedupeKey: `friend_accepted:${input.requesterId}:${input.addresseeId}:${friendWindow(input.now)}`,
+});
+
 export const buildForumReplyRequest = (
   input: ForumReplyInput,
   recipientUserId: number,
@@ -327,6 +374,42 @@ export const NotificationTriggers = (
     return run([buildBenefitNewRequest(merchant)]);
   };
 
+  // Avisos de solicitud por remitente en el día (en memoria: hay una sola instancia).
+  const friendRequestCounts = new Map<string, number>();
+  const takeFriendRequestSlot = (requesterId: number) => {
+    const day = now().toISOString().slice(0, 10);
+    for (const key of friendRequestCounts.keys()) {
+      if (!key.endsWith(`:${day}`)) friendRequestCounts.delete(key);
+    }
+    const key = `${requesterId}:${day}`;
+    const used = friendRequestCounts.get(key) ?? 0;
+    if (used >= FRIEND_REQUEST_PUSHES_PER_SENDER_PER_DAY) return false;
+    friendRequestCounts.set(key, used + 1);
+    return true;
+  };
+
+  const onFriendRequested = async (event: { requesterId: number; addresseeId: number }) => {
+    if (event.requesterId === event.addresseeId) return 0;
+    const name = await sources.findActiveUserDisplayName(event.requesterId);
+    if (!name) return 0;
+    if (!takeFriendRequestSlot(event.requesterId)) {
+      logger.warn(`[NOTIFICATIONS] friend_request: tope diario del usuario ${event.requesterId}`);
+      return 0;
+    }
+    return run([
+      buildFriendRequestRequest({ ...event, requesterName: name, now: now() }),
+    ]);
+  };
+
+  const onFriendAccepted = async (event: { requesterId: number; addresseeId: number }) => {
+    if (event.requesterId === event.addresseeId) return 0;
+    const name = await sources.findActiveUserDisplayName(event.addresseeId);
+    if (!name) return 0;
+    return run([
+      buildFriendAcceptedRequest({ ...event, addresseeName: name, now: now() }),
+    ]);
+  };
+
   const onForumReply = async (input: ForumReplyInput) => {
     const recipient = await sources.findAppUserIdByForumIdentity({
       email: input.recipientEmail,
@@ -370,6 +453,8 @@ export const NotificationTriggers = (
     onRaffleDrawn,
     onMerchantActivated,
     onForumReply,
+    onFriendRequested,
+    onFriendAccepted,
     scanRaffleClosing,
     scanEventReminders,
 
@@ -381,6 +466,10 @@ export const NotificationTriggers = (
           return onRaffleDrawn(event);
         case "merchant.activated":
           return onMerchantActivated(String(event.merchantId));
+        case "friend.requested":
+          return onFriendRequested(event);
+        case "friend.accepted":
+          return onFriendAccepted(event);
         default:
           return 0;
       }
