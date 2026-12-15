@@ -39,6 +39,7 @@ export const ERROR_CODES = {
   SSO_FORUM_EMAIL_UNVERIFIED: "UC-SSO-007", // la cuenta del foro con ese email no tiene el email probado: vincular con contraseña
   SSO_PROVIDER_UNAVAILABLE: "UC-SSO-008", // no se pudieron leer las claves públicas de Google/Apple
   SSO_LINK_SESSION_INVALID: "UC-SSO-009", // la sesión del foro para vincular no es válida o no es reciente
+  SSO_ALREADY_LINKED: "UC-SSO-010", // la cuenta de Google/Apple ya está vinculada a otra cuenta del foro
   // Notificaciones
   NTF_NOT_FOUND: "UC-NTF-001", // la notificación no existe o no es del usuario
   NTF_INVALID_PAYLOAD: "UC-NTF-002", // título/cuerpo/tipo/targetId inválidos
@@ -80,6 +81,7 @@ export const ERROR_CODES = {
   WAL_SIGNING_FAILED: "UC-WAL-003", // certificado/clave ilegible o la firma del pase falló
   WAL_DOWNLOAD_LINK_INVALID: "UC-WAL-004", // link de descarga del pase vencido o ya usado
   WAL_UPDATES_DISABLED: "UC-WAL-005", // web service de actualizaciones de PassKit apagado
+  WAL_MEMBER_ONLY: "UC-WAL-006", // la credencial es de cuentas de la app: no aplica a tokens del panel
   // Vínculo manual cuenta de la app ↔ miembro del foro (panel / CLI)
   LNK_INVALID_ID: "UC-LNK-001", // id de la cuenta o id_member mal formado
   LNK_USER_NOT_FOUND: "UC-LNK-002", // no existe la cuenta de la app

@@ -117,3 +117,110 @@ test("el push tiene texto acotado, va a un solo usuario y se deduplica por mensa
   assert.ok(req.body.length <= 200);
   assert.equal(req.targetId, "10");
 });
+
+// ---- Secciones privadas/PRO (board 288, grupo 36) ----
+import { toBoardAccessRule, type ForumMemberAccess } from "./forumBoardAccess.js";
+
+const PUBLIC_BOARD = 1;
+const PRO_BOARD = 288;
+const boardRules = new Map([
+  [PUBLIC_BOARD, toBoardAccessRule("-1,0,4", "")],
+  [PRO_BOARD, toBoardAccessRule("36,18", "")],
+]);
+const access = (memberId: number, groups: number[], isActivated = 1): ForumMemberAccess => ({
+  memberId,
+  groups,
+  isActivated,
+  registeredAt: 1_600_000_000,
+});
+
+test("PRO: solo avisa a destinatarios vinculados cuyo miembro está en el grupo 36", () => {
+  const out = planForumActivityNotifications({
+    ...base,
+    messages: [msg({ boardId: PRO_BOARD, quotedMessageIds: [55] })],
+    quotedAuthors: new Map([[55, 3]]),
+    mentions: new Map([[100, [4, 5]]]),
+    followersByTopic: new Map([[10, [60, 70]]]),
+    boardRules,
+    // usuario N*10 ↔ miembro N; 60 sigue el tema y es PRO; 70 sigue pero no es PRO.
+    linkedMemberByUser: new Map([
+      [20, 2],
+      [30, 3],
+      [40, 4],
+      [50, 5],
+      [60, 6],
+      [70, 7],
+    ]),
+    memberAccess: new Map([
+      [2, access(2, [0, 36])], // autor del tema, PRO
+      [3, access(3, [0])], // citado, sin PRO
+      [4, access(4, [1])], // mencionado, admin
+      [5, access(5, [36], 11)], // mencionado, PRO pero baneado
+      [6, access(6, [0, 18])], // seguidor, VIP
+      [7, access(7, [0])], // seguidor común
+    ]),
+  });
+  const byUser = Object.fromEntries(out.map((n) => [n.userId, n.kind]));
+  assert.deepEqual(byUser, { 20: "reply", 40: "mention", 60: "follow" });
+});
+
+test("PRO: sin vínculo en ForumAccountLinks no hay aviso aunque el email/nombre coincida", () => {
+  const out = planForumActivityNotifications({
+    ...base,
+    messages: [msg({ boardId: PRO_BOARD })],
+    boardRules,
+    linkedMemberByUser: new Map(),
+    memberAccess: new Map([[2, access(2, [36])]]),
+  });
+  assert.deepEqual(out, []);
+});
+
+test("PRO: el vínculo tiene que ser el MISMO miembro mencionado/citado/autor", () => {
+  // El usuario 20 coincide por email con el miembro 2 (autor), pero está vinculado al 9 (PRO).
+  const out = planForumActivityNotifications({
+    ...base,
+    messages: [msg({ boardId: PRO_BOARD })],
+    boardRules,
+    linkedMemberByUser: new Map([[20, 9]]),
+    memberAccess: new Map([[9, access(9, [36])]]),
+  });
+  assert.deepEqual(out, []);
+});
+
+test("sección sin regla conocida: no se avisa a nadie (falla cerrado)", () => {
+  const out = planForumActivityNotifications({
+    ...base,
+    messages: [msg({ boardId: 999 })],
+    followersByTopic: new Map([[10, [30]]]),
+    boardRules,
+    linkedMemberByUser: new Map([[20, 2], [30, 3]]),
+    memberAccess: new Map([[2, access(2, [1])], [3, access(3, [1])]]),
+  });
+  assert.deepEqual(out, []);
+});
+
+test("sección pública con reglas: igual que siempre (sin exigir vínculo ni grupos)", () => {
+  const out = planForumActivityNotifications({
+    ...base,
+    messages: [msg({ boardId: PUBLIC_BOARD })],
+    followersByTopic: new Map([[10, [30]]]),
+    boardRules,
+  });
+  const byUser = Object.fromEntries(out.map((n) => [n.userId, n.kind]));
+  assert.deepEqual(byUser, { 20: "reply", 30: "follow" });
+});
+
+test("PRO: el texto del push solo lo recibe quien tiene acceso", () => {
+  const out = planForumActivityNotifications({
+    ...base,
+    messages: [msg({ boardId: PRO_BOARD, topicTitle: "Secreto PRO" })],
+    followersByTopic: new Map([[10, [70]]]),
+    boardRules,
+    linkedMemberByUser: new Map([[20, 2], [70, 7]]),
+    memberAccess: new Map([[2, access(2, [36])], [7, access(7, [0])]]),
+  });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].userId, 20);
+  const pushes = out.map(buildForumActivityRequest);
+  assert.ok(pushes.every((p) => (p.audience as any).userIds.every((id: number) => id === 20)));
+});
