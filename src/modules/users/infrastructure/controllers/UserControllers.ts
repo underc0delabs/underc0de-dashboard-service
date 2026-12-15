@@ -154,9 +154,20 @@ export const UserControllers = ({
           ErrorResponse(res, error instanceof Error ? error : new Error("Refresh token no válido o expirado"), 401);
         });
     },
+    removeFcmToken(req: Request, res: Response) {
+      const auth = (req as any).auth as { id: string; isDashboardUser?: boolean } | undefined;
+      // Los ids del panel son de AdminUsers: nunca tocan tokens de Users.
+      if (!auth?.id || auth.isDashboardUser) {
+        return ErrorResponse(res, new Error("No autorizado"), 401);
+      }
+      saveFcmToken
+        .remove({ token: req.body?.token, userId: auth.id })
+        .then((result) => SuccessResponse(res, 200, "Token de notificaciones quitado", result))
+        .catch((error) => errorResponses[error.name](res, error));
+    },
     saveFcmToken(req: Request, res: Response) {
-      const auth = (req as any).auth as { id: string } | undefined;
-      if (!auth?.id) {
+      const auth = (req as any).auth as { id: string; isDashboardUser?: boolean } | undefined;
+      if (!auth?.id || auth.isDashboardUser) {
         return ErrorResponse(res, new Error("No autorizado"), 401);
       }
       const body = { ...req.body, userId: auth.id };

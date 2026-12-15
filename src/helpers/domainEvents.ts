@@ -15,7 +15,11 @@ export type DomainEvent =
       drawNumber: number;
       redraw: boolean;
     }
-  | { type: "merchant.activated"; merchantId: string | number };
+  | { type: "merchant.activated"; merchantId: string | number }
+  /** Solicitud de amistad nueva (requester → addressee). */
+  | { type: "friend.requested"; requesterId: number; addresseeId: number }
+  /** El addressee aceptó la solicitud del requester. */
+  | { type: "friend.accepted"; requesterId: number; addresseeId: number };
 
 type Listener = (event: DomainEvent) => unknown | Promise<unknown>;
 

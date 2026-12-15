@@ -27,6 +27,7 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-USR-002 | El usuario no está activo |
 | UC-USR-003 | Se intentó crear un miembro desde el panel con `POST /users` (hay que usar Alta miembro) |
 | UC-FCM-001 | Token de notificaciones enviado antes de que exista el usuario |
+| UC-FCM-002 | Lo enviado como token de notificaciones no tiene forma de token FCM (p. ej. un JWT) |
 | UC-NTF-001 | La notificación no existe o no es del usuario |
 | UC-NTF-002 | Envío de notificación inválido (título, cuerpo, tipo o `targetId`) |
 | UC-NTF-003 | Audiencia de notificación inválida |

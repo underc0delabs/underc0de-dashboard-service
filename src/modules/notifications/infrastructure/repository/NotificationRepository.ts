@@ -18,6 +18,8 @@ import type {
 } from "../../core/ports.js";
 import UserNotification from "../models/UserNotificationModel.js";
 import UserNotificationPreference from "../models/UserNotificationPreferenceModel.js";
+import type { PushTokenStore } from "../../core/pushTokens.js";
+import { PushTokenRepository } from "./PushTokenRepository.js";
 
 const ID_CHUNK = 5000;
 
@@ -89,6 +91,7 @@ const loadProUserIds = async (userRepository: IUserRepository): Promise<number[]
 
 export const NotificationRepository = (
   userRepository: IUserRepository,
+  pushTokens: PushTokenStore = PushTokenRepository(),
 ): NotificationStore & InboxStore => ({
   async createCampaign(input) {
     try {
@@ -155,9 +158,21 @@ export const NotificationRepository = (
       for (const row of rows) prefsByUser.set(Number(row.userId), row);
     }
 
+    // Todos los dispositivos de cada usuario. Si la tabla falla, al menos el último token.
+    let tokensByUser = new Map<number, string[]>();
+    try {
+      tokensByUser = await pushTokens.tokensByUser(users.map((u) => Number(u.id)));
+    } catch (error) {
+      console.error(
+        "[NOTIFICATIONS] No se pudieron leer los dispositivos (UserPushTokens):",
+        error instanceof Error ? error.message : error,
+      );
+    }
+
     return users.map((u) => ({
       userId: Number(u.id),
       fcmToken: u.fcmToken ?? null,
+      extraTokens: tokensByUser.get(Number(u.id)) ?? [],
       preferences: prefsByUser.get(Number(u.id)) ?? null,
     }));
   },
@@ -172,15 +187,8 @@ export const NotificationRepository = (
   },
 
   async clearInvalidTokens(pairs) {
-    let cleared = 0;
-    for (const { userId, token } of pairs) {
-      const [count] = await User.update(
-        { fcmToken: null } as any,
-        { where: { id: userId, fcmToken: token } },
-      );
-      cleared += count;
-    }
-    return cleared;
+    // SQL directo: con omitNull, User.update({ fcmToken: null }) no borraba nada.
+    return pushTokens.removeInvalid(pairs.map((p) => p.token));
   },
 
   async listForUser(userId, offset, limit) {

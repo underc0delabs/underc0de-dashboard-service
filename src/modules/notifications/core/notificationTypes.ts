@@ -18,6 +18,9 @@ export const NOTIFICATION_TYPES = [
   "feed_reply",
   "feed_share",
   "feed_mention",
+  /** Amistades (src/modules/connections → eventos friend.requested / friend.accepted). */
+  "friend_request",
+  "friend_accepted",
   "generic",
 ] as const;
 
@@ -64,6 +67,9 @@ export const preferenceKeyForType = (
     case "feed_reply":
     case "feed_share":
     case "feed_mention":
+    // Solicitudes de amistad: también son actividad de la comunidad.
+    case "friend_request":
+    case "friend_accepted":
       return "forum";
     default:
       return null;

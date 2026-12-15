@@ -37,6 +37,7 @@ const sources = (overrides: Partial<NotificationSources> = {}): NotificationSour
   findMerchant: async () => ({ id: 7, name: "Café", status: true, usersDisccount: 10 }),
   listVisibleEventsStartingOn: async () => [],
   findAppUserIdByForumIdentity: async () => 2,
+  findActiveUserDisplayName: async (id) => (id === 404 ? null : `Persona ${id}`),
   ...overrides,
 });
 
@@ -176,4 +177,54 @@ test("forum_reply: no se notifica a uno mismo", async () => {
   assert.equal(await triggers.onForumReply({ ...base, authorName: "Beto" }), 0, "mismo messageId");
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].type, "forum_reply");
+});
+
+test("friend.requested: avisa al destinatario una vez por par y semana", async () => {
+  const { triggers, inbox, batches } = setup(sources());
+  await triggers.handleDomainEvent({ type: "friend.requested", requesterId: 1, addresseeId: 2 });
+  // Cancela y vuelve a mandar: no repite el aviso.
+  await triggers.handleDomainEvent({ type: "friend.requested", requesterId: 1, addresseeId: 2 });
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].userId, 2);
+  assert.equal(inbox[0].type, "friend_request");
+  assert.match(inbox[0].body, /Persona 1/);
+  assert.equal(batches[0][0].token, "tok-2");
+  assert.equal(batches[0][0].data.type, "friend_request");
+  assert.equal(batches[0][0].data.targetId, "1");
+  assert.equal(batches[0][0].data.userId, "1");
+});
+
+test("friend.requested: tope diario por remitente y nada si el remitente no existe", async () => {
+  const many = Array.from({ length: 30 }, (_, i) => i + 10);
+  const { triggers, inbox } = setup(sources(), [1, ...many]);
+  for (const id of many) {
+    await triggers.handleDomainEvent({ type: "friend.requested", requesterId: 1, addresseeId: id });
+  }
+  assert.equal(inbox.length, 20);
+  await triggers.handleDomainEvent({ type: "friend.requested", requesterId: 404, addresseeId: 1 });
+  assert.equal(inbox.length, 20);
+});
+
+test("friend.accepted: avisa a quien mandó la solicitud", async () => {
+  const { triggers, inbox } = setup(sources());
+  await triggers.handleDomainEvent({ type: "friend.accepted", requesterId: 1, addresseeId: 3 });
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].userId, 1);
+  assert.equal(inbox[0].type, "friend_accepted");
+  assert.match(inbox[0].body, /Persona 3 aceptó/);
+});
+
+test("friend_request respeta la preferencia de foro/comunidad", async () => {
+  const mem = createMemoryStore([
+    { userId: 2, fcmToken: "tok-2", preferences: { forum: false } },
+  ]);
+  const fake = createFakeMessenger();
+  const triggers = NotificationTriggers(
+    NotificationDispatcher(mem.store, fake.messenger, silentLogger),
+    sources(),
+    { now: () => NOW, logger: silentLogger },
+  );
+  await triggers.handleDomainEvent({ type: "friend.requested", requesterId: 1, addresseeId: 2 });
+  assert.equal(mem.inbox.length, 0);
+  assert.equal(fake.batches.length, 0);
 });

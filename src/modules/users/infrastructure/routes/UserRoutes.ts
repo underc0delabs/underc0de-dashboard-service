@@ -24,6 +24,7 @@ const getUserRoutes = (dependencyManager: DependencyManager) => {
     login,
     refreshToken,
     saveFcmToken,
+    removeFcmToken,
     getMetrics,
     getByUsername,
     getMe,
@@ -56,6 +57,7 @@ const getUserRoutes = (dependencyManager: DependencyManager) => {
   );
   userRouter.get(`/${path}/metrics`, [jwtValidator, requireDashboardUser], getMetrics);
   userRouter.post(`/${path}/fcm-token`, [jwtOrAppKeyAuth(jwtValidator)], saveFcmToken);
+  userRouter.post(`/${path}/fcm-token/remove`, [jwtOrAppKeyAuth(jwtValidator)], removeFcmToken);
   userRouter.post(
     `/${path}/link-subscription`,
     [

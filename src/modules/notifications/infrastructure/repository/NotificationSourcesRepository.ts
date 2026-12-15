@@ -4,6 +4,7 @@ import EventModel from "../../../events/infrastructure/models/EventModel.js";
 import MerchantModel from "../../../merchants/infrastructure/models/MerchantModel.js";
 import Raffle from "../../../raffles/infrastructure/models/RaffleModel.js";
 import RaffleParticipant from "../../../raffles/infrastructure/models/RaffleParticipantModel.js";
+import { toPublicProfile } from "../../../connections/core/helpers/publicProfile.js";
 import { deadlineToInstant } from "../../../raffles/core/raffleDateTime.js";
 import type {
   EventInfo,
@@ -110,5 +111,17 @@ export const NotificationSourcesRepository = (): NotificationSources => ({
       return row ? Number(row.id) : null;
     };
     return (await byLower("email", email)) ?? (await byLower("username", username));
+  },
+
+  async findActiveUserDisplayName(userId) {
+    if (!Number.isSafeInteger(userId) || userId <= 0 || userId > 2147483647) return null;
+    const row: any = await User.findOne({
+      where: { id: userId, status: true },
+      attributes: ["id", "username", "name", "lastname"],
+      raw: true,
+    });
+    if (!row) return null;
+    const profile = toPublicProfile(row);
+    return profile.displayName || profile.username || null;
   },
 });

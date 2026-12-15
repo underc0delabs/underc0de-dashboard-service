@@ -43,6 +43,7 @@ export const createMemoryStore = (
         .map((u) => ({
           userId: u.userId,
           fcmToken: tokens.get(u.userId) ?? null,
+          extraTokens: u.extraTokens,
           preferences: u.preferences,
         }));
     },

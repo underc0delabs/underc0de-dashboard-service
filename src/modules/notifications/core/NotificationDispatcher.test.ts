@@ -170,3 +170,27 @@ test("sin destinatarios queda no_recipients", async () => {
   });
   assert.equal(result.status, "no_recipients");
 });
+
+test("manda a todos los dispositivos del usuario, sin repetir el último token", async () => {
+  const { store } = createMemoryStore([
+    { ...user(1), extraTokens: ["tok-1", "tok-1-tablet", "tok-1-iphone"] },
+  ]);
+  const { messenger, batches } = createFakeMessenger();
+  const result = await NotificationDispatcher(store, messenger, silentLogger).dispatch({
+    type: "generic", title: "t", body: "b", audience: { kind: "all" }, source: "manual",
+  });
+  assert.deepEqual(batches[0].map((m) => m.token).sort(), ["tok-1", "tok-1-iphone", "tok-1-tablet"]);
+  assert.equal(result.pushSentCount, 3);
+  assert.equal(new Set(batches[0].map((m) => m.data.notificationId)).size, 1);
+});
+
+test("no manda a valores que no son tokens de FCM (p. ej. un JWT guardado por error)", async () => {
+  const { store, inbox } = createMemoryStore([user(1, { fcmToken: "eyJhbGciOi.eyJzdWIi.c2lnbmF0dXJl" })]);
+  const { messenger, batches } = createFakeMessenger();
+  const result = await NotificationDispatcher(store, messenger, silentLogger).dispatch({
+    type: "generic", title: "t", body: "b", audience: { kind: "all" }, source: "manual",
+  });
+  assert.equal(inbox.length, 1);
+  assert.equal(batches.length, 0);
+  assert.equal(result.status, "inbox_only");
+});
