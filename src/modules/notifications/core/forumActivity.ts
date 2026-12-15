@@ -1,4 +1,10 @@
 import type { DispatchRequest } from "./NotificationDispatcher.js";
+import {
+  BoardAccessRule,
+  canMemberSeeBoard,
+  ForumMemberAccess,
+  isPublicBoard,
+} from "./forumBoardAccess.js";
 
 /**
  * Avisos del foro leídos de su base: "te mencionaron", "te citaron", "te respondieron
@@ -15,6 +21,8 @@ const PRIORITY: Record<ForumActivityKind, number> = { mention: 4, quote: 3, repl
 export interface ForumMessageForScan {
   messageId: number;
   topicId: number;
+  /** Sección del mensaje (para los permisos de tableros privados/PRO). */
+  boardId?: number;
   posterId: number;
   posterName: string;
   /** Unix (segundos). */
@@ -79,12 +87,65 @@ export interface PlanInput {
   nowUnix: number;
   /** Mensajes más viejos que esto no se avisan (p. ej. si el job estuvo caído). */
   maxAgeSeconds: number;
+  /**
+   * Permisos de las secciones de este lote. Las públicas (member_groups con 0) se
+   * avisan como siempre; las privadas/PRO, solo a quien las puede ver. Un mensaje
+   * de una sección sin regla conocida no se avisa a nadie (falla cerrado). Sin
+   * este mapa se asume que el lote ya viene filtrado a secciones públicas.
+   */
+  boardRules?: Map<number, BoardAccessRule>;
+  /**
+   * Secciones privadas/PRO: miembro del foro vinculado a cada usuario de la app
+   * (SOLO ForumAccountLinks, ya validado contra date_registered) y sus grupos.
+   */
+  linkedMemberByUser?: Map<number, number>;
+  memberAccess?: Map<number, ForumMemberAccess>;
 }
+
+/**
+ * ¿Se le puede avisar a `userId` de un mensaje de una sección privada?
+ * - Tiene que tener cuenta del foro vinculada (ForumAccountLinks; nunca por email o nombre).
+ * - Si el aviso sale de un miembro puntual (mención, cita, autor del tema), el
+ *   vínculo tiene que ser exactamente ese miembro.
+ * - Ese miembro tiene que poder ver la sección con sus grupos reales.
+ */
+export const canNotifyPrivate = (
+  input: Pick<PlanInput, "linkedMemberByUser" | "memberAccess">,
+  userId: number,
+  viaMemberId: number | null,
+  rule: BoardAccessRule,
+): boolean => {
+  const linked = input.linkedMemberByUser?.get(userId);
+  if (!linked || linked <= 0) return false;
+  if (viaMemberId != null && linked !== viaMemberId) return false;
+  return canMemberSeeBoard(input.memberAccess?.get(linked), rule);
+};
 
 export const planForumActivityNotifications = (input: PlanInput): ForumActivityNotification[] => {
   const best = new Map<string, ForumActivityNotification>();
-  const consider = (userId: number | undefined, kind: ForumActivityKind, msg: ForumMessageForScan, posterUserId: number | undefined) => {
+  /**
+   * "public": sección pública (se avisa como siempre). Sin reglas (llamada vieja)
+   * se asume que el lote ya viene filtrado a secciones públicas. "unknown": con
+   * reglas, una sección sin regla conocida no se avisa a nadie (ni a admins).
+   */
+  const ruleOf = (msg: ForumMessageForScan): "public" | "unknown" | BoardAccessRule => {
+    if (!input.boardRules) return "public";
+    const rule = msg.boardId != null ? input.boardRules.get(msg.boardId) : undefined;
+    if (!rule) return "unknown";
+    return isPublicBoard(rule) ? "public" : rule;
+  };
+  const consider = (
+    userId: number | undefined,
+    kind: ForumActivityKind,
+    msg: ForumMessageForScan,
+    posterUserId: number | undefined,
+    viaMemberId: number | null,
+  ) => {
     if (!userId || userId <= 0 || userId === posterUserId) return;
+    // Sección privada/PRO: solo a quien la puede ver con su cuenta real del foro.
+    const rule = ruleOf(msg);
+    if (rule === "unknown") return;
+    if (rule !== "public" && !canNotifyPrivate(input, userId, viaMemberId, rule)) return;
     const key = `${userId}:${msg.topicId}`;
     const current = best.get(key);
     const candidate: ForumActivityNotification = {
@@ -108,18 +169,18 @@ export const planForumActivityNotifications = (input: PlanInput): ForumActivityN
     if (input.nowUnix - msg.posterTime > input.maxAgeSeconds) continue;
     const posterUserId = msg.posterId > 0 ? input.memberToUser.get(msg.posterId) : undefined;
     for (const memberId of input.mentions.get(msg.messageId) ?? []) {
-      if (memberId !== msg.posterId) consider(input.memberToUser.get(memberId), "mention", msg, posterUserId);
+      if (memberId !== msg.posterId) consider(input.memberToUser.get(memberId), "mention", msg, posterUserId, memberId);
     }
     for (const quotedId of msg.quotedMessageIds) {
       const author = input.quotedAuthors.get(quotedId);
-      if (author && author !== msg.posterId) consider(input.memberToUser.get(author), "quote", msg, posterUserId);
+      if (author && author !== msg.posterId) consider(input.memberToUser.get(author), "quote", msg, posterUserId, author);
     }
     if (!msg.isFirst) {
       if (msg.topicStarterId > 0 && msg.topicStarterId !== msg.posterId) {
-        consider(input.memberToUser.get(msg.topicStarterId), "reply", msg, posterUserId);
+        consider(input.memberToUser.get(msg.topicStarterId), "reply", msg, posterUserId, msg.topicStarterId);
       }
       for (const userId of input.followersByTopic.get(msg.topicId) ?? []) {
-        consider(userId, "follow", msg, posterUserId);
+        consider(userId, "follow", msg, posterUserId, null);
       }
     }
   }

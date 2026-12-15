@@ -11,6 +11,7 @@ import { MyTopics } from "../../core/myTopics.js";
 import { boardIdsOfTree, MyForumStatsHandler } from "../../core/myForumStats.js";
 import { fetchForumStatsRaw } from "../forumStatsSmf.js";
 import { ForumLinkRepository } from "../../../forumLink/infrastructure/forumLinkRepository.js";
+import { createConcurrencyGate, forumSearchLimitsFromEnv } from "../searchLimits.js";
 
 /**
  * Secciones, búsqueda y lectura del foro (solo lectura). Contenido público para
@@ -58,7 +59,10 @@ const getForumBrowseRoutes = (dependencyManager: DependencyManager) => {
   const c = ForumBrowseControllers(service, ForumViewerResolver(userRepository), myTopics, myStats);
   const auth = optionalAuth(jwtValidator);
   const [listIp, listUser] = limiters("browse", 30, 120);
-  const [searchIp, searchUser] = limiters("search", 10, 40);
+  // Búsqueda: la consulta más cara contra la base del foro (ver searchLimits.ts).
+  const searchLimits = forumSearchLimitsFromEnv();
+  const [searchIp, searchUser] = limiters("search", searchLimits.perUser, searchLimits.perIp);
+  const searchGate = createConcurrencyGate(searchLimits.maxConcurrent);
 
   const [mineIp, mineUser] = limiters("my-topics", 30, 120);
   const [statsIp, statsUser] = limiters("my-stats", 20, 120);
@@ -68,7 +72,7 @@ const getForumBrowseRoutes = (dependencyManager: DependencyManager) => {
   router.get("/forum/my-topics", mineIp, jwtOrAppKeyAuth(jwtValidator), mineUser, c.myTopics);
   router.get("/users/me/forum-stats", statsIp, jwtOrAppKeyAuth(jwtValidator), statsUser, c.myStats);
   router.get("/forum/boards", listIp, auth, listUser, c.boards);
-  router.get("/forum/search", searchIp, auth, searchUser, c.search);
+  router.get("/forum/search", searchIp, auth, searchUser, searchGate, c.search);
   router.get("/forum/topics", listIp, auth, listUser, c.topics);
   // Un solo segmento: no pisa /forum/topics/:topicId/status (forumLibrary).
   router.get("/forum/topics/:topicId", listIp, auth, listUser, c.topic);

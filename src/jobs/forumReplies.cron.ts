@@ -5,6 +5,7 @@ import { DependencyManager } from "../dependencyManager.js";
 import {
   fetchForumMembersByIds,
   fetchMaxForumMessageId,
+  fetchForumMembersAccess,
   fetchMessageAuthors,
   fetchMessageMentions,
   fetchNewForumMessages,
@@ -19,6 +20,15 @@ import {
 } from "../modules/notifications/core/forumActivity.js";
 import type { IGamificationRepository } from "../modules/gamification/infrastructure/repository/GamificationRepository.js";
 import { matchUsersToMembers } from "../modules/gamification/infrastructure/gateways/forumDbGateway.js";
+import {
+  BoardAccessRule,
+  ForumMemberAccess,
+  isPublicBoard,
+  linkedMembersByUser,
+  memberGroupsOf,
+  toBoardAccessRule,
+} from "../modules/notifications/core/forumBoardAccess.js";
+import { ForumLinkRepository } from "../modules/forumLink/infrastructure/forumLinkRepository.js";
 
 /**
  * Avisos push del foro ("te mencionaron", "te citaron", "te respondieron", "temas que
@@ -27,7 +37,12 @@ import { matchUsersToMembers } from "../modules/gamification/infrastructure/gate
  *
  * - Cursor en "JobCursors": la primera vez arranca en el último mensaje (no avisa el
  *   historial). Avanza aunque un mensaje no genere avisos.
- * - Solo secciones visibles para miembros comunes (ver fetchNewForumMessages).
+ * - Secciones públicas: como siempre. Secciones privadas/PRO (p. ej. la 288 del
+ *   grupo 36): solo a destinatarios con cuenta del foro vinculada
+ *   (ForumAccountLinks) cuyos grupos reales (id_group + additional_groups, contra
+ *   member_groups / deny_member_groups; el grupo 1 ve todo) pueden ver la sección.
+ *   Quien no tiene acceso no recibe nada (ni título ni autor). Se apaga con
+ *   FORUM_REPLY_PUSH_PRIVATE_BOARDS=false (vuelve a solo públicas).
  * - Respeta las preferencias del usuario (tipo forum_reply → preferencia "forum").
  * - Enfriamiento por usuario y tema para no mandar un push por cada respuesta.
  *
@@ -89,12 +104,14 @@ export const runForumReplyScan = async (dependencyManager: DependencyManager) =>
     return { scanned: 0, sent: 0, cursor: start, initialized: true };
   }
 
-  const rows = await fetchNewForumMessages(cursor, BATCH);
+  const includePrivate = process.env.FORUM_REPLY_PUSH_PRIVATE_BOARDS !== "false";
+  const rows = await fetchNewForumMessages(cursor, BATCH, { includePrivate });
   if (rows.length === 0) return { scanned: 0, sent: 0, cursor, initialized: false };
 
   const messages: ForumMessageForScan[] = rows.map((r) => ({
     messageId: r.messageId,
     topicId: r.topicId,
+    boardId: r.boardId,
     posterId: r.posterId,
     posterName: r.posterName,
     posterTime: r.posterTime,
@@ -128,6 +145,34 @@ export const runForumReplyScan = async (dependencyManager: DependencyManager) =>
     memberToUser.set(member.memberId, userId);
   }
 
+  // Permisos de las secciones del lote y, si hay alguna privada, el miembro
+  // vinculado de cada posible destinatario con sus grupos.
+  const boardRules = new Map<number, BoardAccessRule>();
+  for (const r of rows) {
+    if (!boardRules.has(r.boardId)) boardRules.set(r.boardId, toBoardAccessRule(r.boardMemberGroups, r.boardDenyGroups));
+  }
+  let linkedMemberByUser = new Map<number, number>();
+  const memberAccess = new Map<number, ForumMemberAccess>();
+  const hasPrivate = [...boardRules.values()].some((rule) => !isPublicBoard(rule));
+  if (hasPrivate) {
+    const privateTopics = new Set(
+      messages.filter((m) => !isPublicBoard(boardRules.get(m.boardId ?? 0)!)).map((m) => m.topicId),
+    );
+    const candidates = new Set<number>(memberToUser.values());
+    for (const topicId of privateTopics) for (const userId of followers.get(topicId) ?? []) candidates.add(userId);
+    const links = await ForumLinkRepository().findByUsers([...candidates]);
+    const access = await fetchForumMembersAccess([...links.values()].map((l) => l.forumMemberId));
+    for (const m of access) {
+      memberAccess.set(m.memberId, {
+        memberId: m.memberId,
+        groups: memberGroupsOf(m.idGroup, m.additionalGroups),
+        isActivated: m.isActivated,
+        registeredAt: m.registeredAt,
+      });
+    }
+    linkedMemberByUser = linkedMembersByUser(links.values(), memberAccess);
+  }
+
   const plan = planForumActivityNotifications({
     messages,
     quotedAuthors,
@@ -136,6 +181,9 @@ export const runForumReplyScan = async (dependencyManager: DependencyManager) =>
     memberToUser,
     nowUnix: Math.floor(Date.now() / 1000),
     maxAgeSeconds: MAX_AGE_SECONDS,
+    boardRules,
+    linkedMemberByUser,
+    memberAccess,
   });
 
   const dispatcher = dependencyManager.resolve("notificationDispatcher") as INotificationDispatcher;
