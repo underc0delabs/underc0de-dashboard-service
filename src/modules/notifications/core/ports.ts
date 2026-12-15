@@ -35,7 +35,10 @@ export type CampaignStats = {
 
 export type RecipientRow = {
   userId: number;
+  /** Último token registrado (Users.fcmToken). */
   fcmToken: string | null;
+  /** Tokens de todos los dispositivos (UserPushTokens); puede repetir fcmToken. */
+  extraTokens?: string[];
   preferences: Partial<NotificationPreferences> | null;
 };
 
@@ -68,7 +71,7 @@ export interface NotificationStore {
   findRecipients(audience: Audience): Promise<RecipientRow[]>;
   /** Crea los ítems de bandeja y devuelve sus ids (en cualquier orden). */
   createInboxItems(items: NewInboxItem[]): Promise<Array<{ id: number; userId: number }>>;
-  /** Borra fcmToken solo si sigue siendo el mismo (evita pisar un token nuevo). */
+  /** Borra los tokens que FCM dio por muertos (todos los dispositivos y Users.fcmToken). */
   clearInvalidTokens(pairs: Array<{ userId: number; token: string }>): Promise<number>;
 }
 

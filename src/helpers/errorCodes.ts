@@ -28,6 +28,7 @@ export const ERROR_CODES = {
   USR_CREATE_FROM_PANEL: "UC-USR-003", // el panel debe usar Alta miembro
   USR_SIGNUP_MISSING_FIELDS: "UC-USR-004", // alta sin nombre o apellido
   FCM_USER_NOT_FOUND: "UC-FCM-001", // token push antes de que exista el usuario
+  FCM_INVALID_TOKEN: "UC-FCM-002", // lo que llegó no tiene forma de token FCM (p. ej. un JWT)
   // Login con Google / Apple
   SSO_DISABLED: "UC-SSO-001", // proveedor apagado o sin configurar en el servidor
   SSO_INVALID_TOKEN: "UC-SSO-002", // el ID token no es válido (firma, audiencia, vencido)

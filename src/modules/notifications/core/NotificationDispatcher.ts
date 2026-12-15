@@ -11,6 +11,7 @@ import type {
   PushMessenger,
   RecipientRow,
 } from "./ports.js";
+import { isValidPushToken } from "./pushTokens.js";
 
 /** Límite de FCM por llamada (sendEach / sendEachForMulticast). */
 export const FCM_BATCH_SIZE = 500;
@@ -55,9 +56,10 @@ const chunk = <T>(items: T[], size: number): T[][] => {
   return out;
 };
 
-const cleanToken = (token: string | null): string | null => {
+/** Solo tokens con forma de FCM: un JWT u otra basura guardada en fcmToken no se manda. */
+const cleanToken = (token: string | null | undefined): string | null => {
   const t = typeof token === "string" ? token.trim() : "";
-  return t ? t : null;
+  return isValidPushToken(t) ? t : null;
 };
 
 /** Destinatarios que aceptan este tipo según sus preferencias (sin repetir usuario). */
@@ -173,16 +175,16 @@ export const NotificationDispatcher = (
       const messages: Array<PushMessage & { userId: number }> = [];
       const usedTokens = new Set<string>();
       for (const r of recipients) {
-        const token = cleanToken(r.fcmToken);
         const notificationId = notificationIdByUser.get(r.userId);
-        if (!token || notificationId == null || usedTokens.has(token)) continue;
-        usedTokens.add(token);
-        messages.push({
-          userId: r.userId,
-          token,
-          notification: { title, body },
-          data: buildPushData(request.type, targetId, notificationId, request.pushData),
-        });
+        if (notificationId == null) continue;
+        const data = buildPushData(request.type, targetId, notificationId, request.pushData);
+        // Todos los dispositivos del usuario (antes solo el último que abrió la app).
+        for (const raw of [r.fcmToken, ...(r.extraTokens ?? [])]) {
+          const token = cleanToken(raw);
+          if (!token || usedTokens.has(token)) continue;
+          usedTokens.add(token);
+          messages.push({ userId: r.userId, token, notification: { title, body }, data });
+        }
       }
 
       if (messages.length === 0) {
