@@ -4,8 +4,10 @@ import type {
   AttemptRow,
   ChallengeRow,
   FlagData,
+  HintUnlockRow,
   HistoryRow,
   IChallengeRepository,
+  UnlockOutcome,
 } from "../core/actions/challengeActions.js";
 import type { PreparedChallenge } from "../core/domain/challengeBank.js";
 
@@ -37,7 +39,7 @@ const num = (value: unknown): number => {
 const toDay = (value: unknown): string =>
   value instanceof Date ? value.toISOString().slice(0, 10) : String(value ?? "").slice(0, 10);
 
-const CHALLENGE_COLUMNS = `c.id, c.slug, c.title, c.statement, c.category, c.difficulty, c.hint, c.explanation`;
+const CHALLENGE_COLUMNS = `c.id, c.slug, c.title, c.statement, c.category, c.difficulty, c.hint, c.hint2, c.explanation`;
 
 const toChallenge = (row: any): ChallengeRow => ({
   id: num(row.id),
@@ -47,6 +49,7 @@ const toChallenge = (row: any): ChallengeRow => ({
   category: String(row.category),
   difficulty: String(row.difficulty),
   hint: row.hint == null ? null : String(row.hint),
+  hint2: row.hint2 == null ? null : String(row.hint2),
   explanation: String(row.explanation),
 });
 
@@ -217,6 +220,58 @@ export const ChallengeRepository = (): IChallengeRepository => {
       );
     },
 
+    async listHintUnlocks(userId, day) {
+      const rows = await select<{ hintIndex: unknown; cost: unknown }>(
+        `SELECT "hintIndex", cost FROM "ChallengeHintUnlocks"
+          WHERE "userId" = :userId AND "day" = CAST(:day AS date) ORDER BY "hintIndex"`,
+        { userId, day },
+      );
+      return rows.map((r): HintUnlockRow => ({ hintIndex: num(r.hintIndex), cost: num(r.cost) }));
+    },
+
+    async unlockHint({ userId, challengeId, day, hintIndex, cost }): Promise<UnlockOutcome> {
+      const replacements = { userId, challengeId, day, hintIndex, cost, previous: hintIndex - 1 };
+      try {
+        return await sequelize.transaction(async (transaction) => {
+          // Un solo INSERT condicional: no cobra si ya estaba, si falta la anterior o si ya
+          // lo resolvió. Dos pedidos a la vez: el índice único deja pasar a uno solo.
+          const [inserted] = (await sequelize.query(
+            `INSERT INTO "ChallengeHintUnlocks" ("userId", "challengeId", "day", "hintIndex", cost, "createdAt")
+             SELECT CAST(:userId AS integer), CAST(:challengeId AS integer), CAST(:day AS date),
+                    CAST(:hintIndex AS integer), CAST(:cost AS integer), now()
+              WHERE NOT EXISTS (
+                      SELECT 1 FROM "ChallengeHintUnlocks"
+                       WHERE "userId" = :userId AND "day" = CAST(:day AS date) AND "hintIndex" = :hintIndex)
+                AND (:previous < 1 OR EXISTS (
+                      SELECT 1 FROM "ChallengeHintUnlocks"
+                       WHERE "userId" = :userId AND "day" = CAST(:day AS date) AND "hintIndex" = :previous))
+                AND NOT EXISTS (
+                      SELECT 1 FROM "ChallengeAttempts"
+                       WHERE "userId" = :userId AND "day" = CAST(:day AS date) AND correct = true)
+             RETURNING id`,
+            { replacements, transaction },
+          )) as [unknown[], unknown];
+          if (Array.isArray(inserted) && inserted.length > 0) return "unlocked";
+          const [state] = await select<{ has: unknown; prev: unknown; solved: unknown }>(
+            `SELECT
+               (SELECT COUNT(*) FROM "ChallengeHintUnlocks"
+                 WHERE "userId" = :userId AND "day" = CAST(:day AS date) AND "hintIndex" = :hintIndex) AS has,
+               (SELECT COUNT(*) FROM "ChallengeHintUnlocks"
+                 WHERE "userId" = :userId AND "day" = CAST(:day AS date) AND "hintIndex" = :previous) AS prev,
+               (SELECT COUNT(*) FROM "ChallengeAttempts"
+                 WHERE "userId" = :userId AND "day" = CAST(:day AS date) AND correct = true) AS solved`,
+            replacements,
+          );
+          if (num(state?.has) > 0) return "already";
+          if (num(state?.solved) > 0) return "solved";
+          return "needsPrevious";
+        });
+      } catch (error) {
+        if (isUniqueViolation(error)) return "already";
+        throw error;
+      }
+    },
+
     async isActiveUser(userId) {
       const rows = await select<{ status: unknown }>(
         `SELECT status FROM "Users" WHERE id = :userId LIMIT 1`,
@@ -235,11 +290,11 @@ export const upsertChallenges = async (
   let updated = 0;
   await sequelize.transaction(async (transaction) => {
     for (const c of bank) {
-      const replacements = { ...c, hint: c.hint ?? null };
+      const replacements = { ...c, hint: c.hint ?? null, hint2: c.hint2 ?? null };
       const [rows] = (await sequelize.query(
         `UPDATE "Challenges"
             SET title = :title, statement = :statement, category = :category,
-                difficulty = :difficulty, hint = :hint, explanation = :explanation,
+                difficulty = :difficulty, hint = :hint, hint2 = :hint2, explanation = :explanation,
                 "flagHash" = :flagHash, "caseInsensitive" = :caseInsensitive,
                 active = :active, "rotationOrder" = :rotationOrder, "updatedAt" = now()
           WHERE slug = :slug
@@ -252,9 +307,9 @@ export const upsertChallenges = async (
       }
       await sequelize.query(
         `INSERT INTO "Challenges"
-           (slug, title, statement, category, difficulty, hint, explanation, "flagHash",
+           (slug, title, statement, category, difficulty, hint, hint2, explanation, "flagHash",
             "caseInsensitive", active, "rotationOrder", "createdAt", "updatedAt")
-         VALUES (:slug, :title, :statement, :category, :difficulty, :hint, :explanation,
+         VALUES (:slug, :title, :statement, :category, :difficulty, :hint, :hint2, :explanation,
                  :flagHash, :caseInsensitive, :active, :rotationOrder, now(), now())`,
         { replacements, transaction },
       );

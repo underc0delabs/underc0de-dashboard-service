@@ -13,6 +13,8 @@ export const CHALLENGE_CATEGORIES = [
   "logica",
   "linux",
   "redes",
+  "reversing",
+  "programacion",
 ] as const;
 export type ChallengeCategory = (typeof CHALLENGE_CATEGORIES)[number];
 
@@ -26,6 +28,8 @@ export interface BankEntryInput {
   category?: unknown;
   difficulty?: unknown;
   hint?: unknown;
+  /** Segunda pista (más directa). Opcional; requiere la primera. */
+  hint2?: unknown;
   explanation?: unknown;
   flag?: unknown;
   caseInsensitive?: unknown;
@@ -41,6 +45,7 @@ export interface PreparedChallenge {
   category: ChallengeCategory;
   difficulty: ChallengeDifficulty;
   hint: string | null;
+  hint2: string | null;
   explanation: string;
   flagHash: string;
   caseInsensitive: boolean;
@@ -83,6 +88,9 @@ export const prepareBank = (entries: unknown, secret: string): PreparedChallenge
     if (!explanation) problems.push(`${label}: falta la explicación (máx. 8000)`);
     const hint = raw?.hint == null || raw.hint === "" ? null : text(raw.hint, 1000);
     if (raw?.hint != null && raw.hint !== "" && !hint) problems.push(`${label}: pista inválida (máx. 1000)`);
+    const hint2 = raw?.hint2 == null || raw.hint2 === "" ? null : text(raw.hint2, 1000);
+    if (raw?.hint2 != null && raw.hint2 !== "" && !hint2) problems.push(`${label}: pista 2 inválida (máx. 1000)`);
+    if (hint2 && !hint) problems.push(`${label}: la pista 2 requiere la pista 1`);
 
     const category = CHALLENGE_CATEGORIES.find((c) => c === raw?.category);
     if (!category) problems.push(`${label}: categoría inválida (${CHALLENGE_CATEGORIES.join(", ")})`);
@@ -105,8 +113,8 @@ export const prepareBank = (entries: unknown, secret: string): PreparedChallenge
       // "encontrá el dato", marcados con answerInStatement; igual nunca en la pista).
       const inner = normalized.slice(3, -1).toLowerCase();
       const fields = raw?.answerInStatement === true
-        ? ([["pista", hint]] as const)
-        : ([["enunciado", statement], ["pista", hint]] as const);
+        ? ([["pista", hint], ["pista 2", hint2]] as const)
+        : ([["enunciado", statement], ["pista", hint], ["pista 2", hint2]] as const);
       for (const [field, value] of fields) {
         if (value && inner.length >= 4 && value.toLowerCase().includes(inner)) {
           problems.push(`${label}: el ${field} contiene el flag`);
@@ -122,6 +130,7 @@ export const prepareBank = (entries: unknown, secret: string): PreparedChallenge
         category,
         difficulty,
         hint,
+        hint2,
         explanation,
         flagHash,
         caseInsensitive,

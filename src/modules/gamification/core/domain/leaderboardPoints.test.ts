@@ -103,3 +103,10 @@ test("reto del día: cada reto resuelto suma lo mismo para FREE y PRO, y menos q
   assert.ok(LEADERBOARD_POINTS.challengeSolved < LEADERBOARD_POINTS.forumReply);
   assert.equal(computeMonthlyPoints({ challengesSolved: -2 }).total, 0);
 });
+
+test("ranking: las pistas del mes se descuentan sin bajar de 0", () => {
+  const r = computeMonthlyPoints({ challengesSolved: 1, challengeHintXp: 3 });
+  assert.equal(r.challengeHints, 3);
+  assert.equal(r.total, 12);
+  assert.equal(computeMonthlyPoints({ challengeHintXp: 5 }).total, 0);
+});

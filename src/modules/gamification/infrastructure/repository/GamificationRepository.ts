@@ -67,6 +67,8 @@ export interface MonthlyRawData {
   activeDays: Map<number, string[]>;
   /** Retos del día distintos resueltos en el rango (opcional para no romper dobles de test). */
   challengesSolved?: UserCountMap;
+  /** XP gastado en pistas del reto en el rango. */
+  challengeHintXp?: UserCountMap;
 }
 
 export interface PublicLeaderboardUser {
@@ -230,7 +232,7 @@ export const GamificationRepository = (): IGamificationRepository => ({
 
   async getMonthlyRawData({ start, end, firstDay, nextMonthFirstDay }) {
     const replacements = { start, end, firstDay, nextMonthFirstDay };
-    const [raffles, connections, events, badges, days, challenges] = await Promise.all([
+    const [raffles, connections, events, badges, days, challenges, hintXp] = await Promise.all([
       select<{ userId: unknown; n: unknown }>(
         `SELECT "userId", COUNT(*) AS n FROM "RaffleParticipants"
           WHERE "enteredAt" >= :start AND "enteredAt" < :end
@@ -282,6 +284,16 @@ export const GamificationRepository = (): IGamificationRepository => ({
         console.warn("[GAMIFICATION] Sin datos del reto del día:", error instanceof Error ? error.message : error);
         return [] as { userId: unknown; n: unknown }[];
       }),
+      // XP gastado en pistas del reto (se descuenta del total).
+      select<{ userId: unknown; n: unknown }>(
+        `SELECT "userId", SUM(cost) AS n FROM "ChallengeHintUnlocks"
+          WHERE "createdAt" >= :start AND "createdAt" < :end
+          GROUP BY "userId"`,
+        replacements,
+      ).catch((error) => {
+        console.warn("[GAMIFICATION] Sin datos de pistas del reto:", error instanceof Error ? error.message : error);
+        return [] as { userId: unknown; n: unknown }[];
+      }),
     ]);
 
     const activeDays = new Map<number, string[]>();
@@ -300,6 +312,7 @@ export const GamificationRepository = (): IGamificationRepository => ({
       badges: toCountMap(badges),
       activeDays,
       challengesSolved: toCountMap(challenges),
+      challengeHintXp: toCountMap(hintXp),
     };
   },
 
