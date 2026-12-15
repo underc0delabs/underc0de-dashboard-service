@@ -3,18 +3,31 @@ import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
 import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import { IWalletActions, ApplePassFile } from "../../core/actions/walletActionsProvider.js";
 
+/** Máximo de un INTEGER de Postgres: un id mayor haría fallar la consulta (500). */
+const MAX_DB_INT = 2_147_483_647;
+
 /**
- * Id de Users de quien llama. Sin cuenta de la app (token del foro sin cuenta
- * vinculada) o con token del panel (ids de AdminUsers) no hay usuario: se
- * responde 404 sin consultar la base con un id inválido.
+ * Id de Users de quien llama, sin consultar la base con un id inválido (antes un
+ * id NaN llegaba a Postgres y respondía 500):
+ * - token del panel (ids de AdminUsers): 403 UC-WAL-006, la credencial es de miembros;
+ * - sin cuenta de la app (token del foro sin cuenta vinculada) o id fuera de
+ *   rango: 404 UC-USR-001.
  */
-const getActorId = (req: Request): number => {
+export const getActorId = (req: Request): number => {
   const auth = (req as { auth?: { id?: string | number; isDashboardUser?: boolean } }).auth;
-  if (!auth || auth.isDashboardUser || auth.id == null) {
+  if (auth?.isDashboardUser) {
+    throw new CodedError(
+      ERROR_CODES.WAL_MEMBER_ONLY,
+      "La credencial en Wallet es para cuentas de la app, no del panel.",
+      403
+    );
+  }
+  if (!auth || auth.id == null) {
     throw new CodedError(ERROR_CODES.USR_NOT_FOUND, "No encontramos tu cuenta de la app.", 404);
   }
-  const id = Number(auth.id);
-  if (!Number.isSafeInteger(id) || id <= 0) {
+  const raw = typeof auth.id === "string" ? auth.id.trim() : auth.id;
+  const id = typeof raw === "string" && !/^\d+$/.test(raw) ? NaN : Number(raw);
+  if (!Number.isSafeInteger(id) || id <= 0 || id > MAX_DB_INT) {
     throw new CodedError(ERROR_CODES.USR_NOT_FOUND, "No encontramos tu cuenta de la app.", 404);
   }
   return id;

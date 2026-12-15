@@ -78,7 +78,7 @@ const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
     });
   });
 
-  router.post("/auth/sso/:provider", [limiter], async (req: Request, res: Response) => {
+  const handle = (mode: "login" | "link") => async (req: Request, res: Response) => {
     const provider = String(req.params.provider ?? "").toLowerCase();
     if (!isSocialProvider(provider)) {
       return ErrorResponse(
@@ -91,11 +91,16 @@ const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
       body.fullName && typeof body.fullName === "object"
         ? (body.fullName as Record<string, unknown>)
         : {};
-    // Opcional: sesión del foro de un login con contraseña recién hecho, para vincular.
-    const authHeader = req.header("authorization") ?? "";
-    const forumSession = /^Bearer\s+\S+$/i.test(authHeader)
-      ? authHeader.replace(/^Bearer\s+/i, "").trim()
-      : null;
+    // La sesión del foro (Authorization) solo se lee en el flujo explícito de
+    // vincular. En el login se ignora: un cliente que mande su sesión en todo
+    // pedido no puede atar sin querer una cuenta de Google/Apple ajena.
+    let forumSession: string | null = null;
+    if (mode === "link") {
+      const authHeader = req.header("authorization") ?? "";
+      forumSession = /^Bearer\s+\S+$/i.test(authHeader)
+        ? authHeader.replace(/^Bearer\s+/i, "").trim()
+        : null;
+    }
     try {
       const result = await socialLogin.execute({
         provider,
@@ -108,9 +113,15 @@ const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
         nonce: typeof body.nonce === "string" ? body.nonce : null,
         givenName: typeof fullName.givenName === "string" ? fullName.givenName : null,
         familyName: typeof fullName.familyName === "string" ? fullName.familyName : null,
+        mode,
         forumSession,
       });
-      return SuccessResponse(res, 200, "Inicio de sesión exitoso", result);
+      return SuccessResponse(
+        res,
+        200,
+        mode === "link" ? "Cuenta vinculada" : "Inicio de sesión exitoso",
+        result,
+      );
     } catch (error: any) {
       if (error instanceof SocialAuthError) {
         // Igual que ErrorResponse, pero con `result` (prellenado del alta del foro).
@@ -125,7 +136,10 @@ const getSocialAuthRoutes = (dependencyManager: DependencyManager) => {
       }
       return ErrorResponse(res, error instanceof Error ? error : new Error(String(error)));
     }
-  });
+  };
+
+  router.post("/auth/sso/:provider", [limiter], handle("login"));
+  router.post("/auth/sso/:provider/link", [limiter], handle("link"));
 
   return router;
 };

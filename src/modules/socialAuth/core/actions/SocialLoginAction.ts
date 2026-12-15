@@ -24,9 +24,16 @@ export type SocialLoginInput = {
   givenName?: string | null;
   familyName?: string | null;
   /**
-   * Sesión del foro de un login con contraseña recién hecho (Authorization).
-   * Sirve para vincular la cuenta de Google/Apple a esa cuenta del foro cuando
-   * no se puede por email (email del foro sin verificar, otro email, relay de Apple).
+   * "login" (por defecto): entrar con Google/Apple. Nunca usa una sesión del
+   * foro, aunque el cliente la mande: vincular no puede pasar de costado.
+   * "link": flujo explícito de vincular (POST /auth/sso/:provider/link), justo
+   * después de entrar con usuario y contraseña. Exige `forumSession`.
+   */
+  mode?: "login" | "link";
+  /**
+   * Solo en modo "link": sesión del foro de un login con contraseña recién
+   * hecho (Authorization). Vincula la cuenta de Google/Apple a esa cuenta del
+   * foro cuando no se puede por email (email sin verificar, otro email, relay de Apple).
    */
   forumSession?: string | null;
 };
@@ -106,9 +113,12 @@ const blocked = () =>
  * la cuenta del foro vinculada:
  *   1. Se verifica el ID token (firma, emisor, audiencia, vencimiento, nonce).
  *   2. Vínculo ya hecho (provider + sub, en "SocialIdentities"): se entra a ese miembro.
- *   3. Si no, y la app manda una sesión del foro recién hecha (login con
- *      contraseña): se vincula a ese miembro. Tener la contraseña y la cuenta
- *      de Google/Apple a la vez prueba que es la misma persona.
+ *   3. Modo "link" (flujo explícito de vincular, con la sesión del foro de un
+ *      login con contraseña recién hecho): se vincula a ese miembro. Tener la
+ *      contraseña y la cuenta de Google/Apple a la vez prueba que es la misma
+ *      persona. Si la cuenta de Google/Apple ya está vinculada a OTRO miembro:
+ *      409 UC-SSO-010 (no se cambia ni se entra a la otra). En modo "login"
+ *      la sesión del foro se ignora siempre.
  *   4. Si no, por email: solo con email verificado por el proveedor, que
  *      coincida con el de un único miembro y que ese email del foro esté probado
  *      por nosotros (alta con la prueba del login social; ver
@@ -155,6 +165,20 @@ export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction =>
     let member: ForumMemberRow | null = null;
     let linkedVia: SocialIdentityLink["linkedVia"] | null = null;
 
+    // Modo "link": la sesión se valida antes que nada; sin ella no hay vínculo.
+    const linking = input.mode === "link";
+    let linkSession: { idMember: number } | null = null;
+    if (linking) {
+      linkSession = input.forumSession ? deps.verifyForumSession(input.forumSession) : null;
+      if (!linkSession) {
+        throw new SocialAuthError(
+          ERROR_CODES.SSO_LINK_SESSION_INVALID,
+          "Para vincular, volvé a entrar con tu usuario y contraseña del foro.",
+          401,
+        );
+      }
+    }
+
     // 2. Vínculo existente.
     let existing: Awaited<ReturnType<ISocialIdentityRepository["findBySubject"]>> = null;
     try {
@@ -173,22 +197,25 @@ export const SocialLoginAction = (deps: ISocialLoginDeps): ISocialLoginAction =>
     }
 
     // 3. Vincular con la sesión de un login con contraseña recién hecho.
-    if (!member && input.forumSession) {
-      const session = deps.verifyForumSession(input.forumSession);
-      if (!session) {
-        throw new SocialAuthError(
-          ERROR_CODES.SSO_LINK_SESSION_INVALID,
-          "Para vincular, volvé a entrar con tu usuario y contraseña del foro.",
-          401,
-        );
+    if (linking && linkSession) {
+      if (member) {
+        if (member.idMember !== linkSession.idMember) {
+          throw new SocialAuthError(
+            ERROR_CODES.SSO_ALREADY_LINKED,
+            "Esta cuenta ya está vinculada a otra cuenta del foro.",
+            409,
+          );
+        }
+        // Ya estaba vinculada a esta misma cuenta: nada que cambiar.
+      } else {
+        try {
+          member = await deps.forumMembers.findById(linkSession.idMember);
+        } catch (error) {
+          throw forumUnavailable(error);
+        }
+        if (!member) throw blocked();
+        linkedVia = "password";
       }
-      try {
-        member = await deps.forumMembers.findById(session.idMember);
-      } catch (error) {
-        throw forumUnavailable(error);
-      }
-      if (!member) throw blocked();
-      linkedVia = "password";
     }
 
     // 4. Por email.

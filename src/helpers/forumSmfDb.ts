@@ -682,6 +682,9 @@ export interface ForumNewMessageRow {
   topicTitle: string;
   replyCount: number;
   body: string;
+  /** member_groups / deny_member_groups de la sección (texto de SMF, "36,18"). */
+  boardMemberGroups?: string;
+  boardDenyGroups?: string;
 }
 
 /** Último id de mensaje (para arrancar el cursor sin avisar el historial). */
@@ -696,28 +699,34 @@ export const fetchMaxForumMessageId = async (): Promise<number> => {
 };
 
 /**
- * Mensajes nuevos (id > afterId), aprobados y SOLO de secciones visibles para
- * miembros comunes (member_groups incluye 0): así un aviso nunca filtra títulos de
- * secciones privadas o de staff. Excluye la papelera.
+ * Mensajes nuevos (id > afterId), aprobados, sin la papelera.
+ *
+ * Por defecto SOLO de secciones visibles para miembros comunes (member_groups
+ * incluye 0). Con `includePrivate` trae también las privadas/PRO, con los
+ * member_groups / deny_member_groups de la sección: quien llama TIENE que
+ * verificar los permisos de cada destinatario antes de avisar (forumBoardAccess).
  */
 export const fetchNewForumMessages = async (
   afterId: number,
   limit: number,
+  opts: { includePrivate?: boolean } = {},
 ): Promise<ForumNewMessageRow[]> => {
   const config = getForumDbConfig();
   const db = getPool();
   if (!config || !db) throw new Error("Base del foro no configurada (FORUM_DB_*)");
   const recycle = await getRecycleBoardId();
+  const publicOnly = opts.includePrivate ? "" : "AND FIND_IN_SET('0', b.member_groups) > 0";
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT m.id_msg, m.id_topic, m.id_board, m.id_member, m.poster_name, m.poster_time,
             (m.id_msg = t.id_first_msg) AS is_first, t.id_member_started, t.num_replies,
-            mf.subject AS topic_title, LEFT(m.body, 20000) AS body
+            mf.subject AS topic_title, LEFT(m.body, 20000) AS body,
+            b.member_groups AS board_member_groups, b.deny_member_groups AS board_deny_groups
        FROM ${table(config, "messages")} m
        JOIN ${table(config, "topics")} t ON t.id_topic = m.id_topic
        JOIN ${table(config, "boards")} b ON b.id_board = m.id_board
        LEFT JOIN ${table(config, "messages")} mf ON mf.id_msg = t.id_first_msg
       WHERE m.id_msg > ? AND m.approved = 1 AND m.id_board <> ?
-        AND FIND_IN_SET('0', b.member_groups) > 0
+        ${publicOnly}
       ORDER BY m.id_msg ASC
       LIMIT ?`,
     [Math.max(0, Math.floor(afterId)), recycle, Math.max(1, Math.min(500, Math.floor(limit)))],
@@ -734,7 +743,51 @@ export const fetchNewForumMessages = async (
     topicTitle: String(r.topic_title ?? ""),
     replyCount: Number(r.num_replies) || 0,
     body: String(r.body ?? ""),
+    boardMemberGroups: String(r.board_member_groups ?? ""),
+    boardDenyGroups: String(r.board_deny_groups ?? ""),
   }));
+};
+
+/**
+ * Grupos y estado de cada miembro, para los permisos de secciones privadas:
+ * id_group + additional_groups (sin el grupo por mensajes), is_activated y
+ * date_registered (para descartar vínculos a ids de miembro reusados).
+ */
+export const fetchForumMembersAccess = async (
+  ids: number[],
+): Promise<
+  Array<{ memberId: number; idGroup: number; additionalGroups: string; isActivated: number; registeredAt: number }>
+> => {
+  const config = getForumDbConfig();
+  const db = getPool();
+  const unique = positiveIds(ids);
+  if (!config || !db || unique.length === 0) return [];
+  const out: Array<{
+    memberId: number;
+    idGroup: number;
+    additionalGroups: string;
+    isActivated: number;
+    registeredAt: number;
+  }> = [];
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500);
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT id_member, id_group, additional_groups, is_activated, date_registered
+         FROM ${table(config, "members")}
+        WHERE id_member IN (${chunk.map(() => "?").join(", ")})`,
+      chunk,
+    );
+    for (const r of rows) {
+      out.push({
+        memberId: Number(r.id_member),
+        idGroup: Number(r.id_group) || 0,
+        additionalGroups: String(r.additional_groups ?? ""),
+        isActivated: Number(r.is_activated),
+        registeredAt: Number(r.date_registered) || 0,
+      });
+    }
+  }
+  return out;
 };
 
 /** Autor (id_member) de cada mensaje citado. */
