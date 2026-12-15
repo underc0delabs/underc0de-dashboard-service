@@ -46,18 +46,38 @@ export interface LevelDefinition {
   minXp: number;
 }
 
+/**
+ * Umbrales de XP (2026-12-15, más exigentes: llenar la barra de cada nivel cuesta más,
+ * sobre todo en los niveles medios y altos). Los de antes están en LEGACY_LEVEL_MIN_XP:
+ * quien ya había llegado a un nivel con esa tabla lo conserva (ver UserLevelFloors).
+ */
 export const LEVELS: readonly LevelDefinition[] = [
   { level: 1, key: "script_kiddie", name: "Script Kiddie", minXp: 0 },
-  { level: 2, key: "newbie", name: "Newbie", minXp: 150 },
-  { level: 3, key: "apprentice", name: "Aprendiz", minXp: 500 },
-  { level: 4, key: "explorer", name: "Explorer", minXp: 1_200 },
-  { level: 5, key: "bug_hunter", name: "Bug Hunter", minXp: 2_500 },
-  { level: 6, key: "pentester", name: "Pentester", minXp: 5_000 },
-  { level: 7, key: "exploit_dev", name: "Exploit Dev", minXp: 10_000 },
-  { level: 8, key: "red_teamer", name: "Red Teamer", minXp: 20_000 },
-  { level: 9, key: "elite", name: "Elite", minXp: 40_000 },
-  { level: 10, key: "legend", name: "Leyenda", minXp: 80_000 },
+  { level: 2, key: "newbie", name: "Newbie", minXp: 200 },
+  { level: 3, key: "apprentice", name: "Aprendiz", minXp: 700 },
+  { level: 4, key: "explorer", name: "Explorer", minXp: 1_800 },
+  { level: 5, key: "bug_hunter", name: "Bug Hunter", minXp: 4_000 },
+  { level: 6, key: "pentester", name: "Pentester", minXp: 8_500 },
+  { level: 7, key: "exploit_dev", name: "Exploit Dev", minXp: 18_000 },
+  { level: 8, key: "red_teamer", name: "Red Teamer", minXp: 36_000 },
+  { level: 9, key: "elite", name: "Elite", minXp: 72_000 },
+  { level: 10, key: "legend", name: "Leyenda", minXp: 150_000 },
 ] as const;
+
+/** Umbrales anteriores (hasta 2026-12-15), solo para calcular el nivel ya alcanzado. */
+export const LEGACY_LEVEL_MIN_XP: readonly number[] = [
+  0, 150, 500, 1_200, 2_500, 5_000, 10_000, 20_000, 40_000, 80_000,
+] as const;
+
+/** Nivel (1–10) que daba la tabla anterior para ese XP. */
+export const legacyLevelFromXp = (xpValue: unknown): number => {
+  const xp = count(xpValue);
+  let level = 1;
+  for (let i = 0; i < LEGACY_LEVEL_MIN_XP.length; i++) {
+    if (xp >= LEGACY_LEVEL_MIN_XP[i]) level = i + 1;
+  }
+  return level;
+};
 
 export interface LevelInfo {
   level: number;
@@ -104,16 +124,23 @@ export const computeLifetimeXp = (activity: Partial<LifetimeActivity>): XpBreakd
   };
 };
 
-export const levelFromXp = (xpValue: unknown): LevelInfo => {
+/**
+ * Nivel para un XP. `floorLevel` es el nivel ya alcanzado con la tabla anterior: si es
+ * mayor, se muestra ese nivel (nadie baja por el cambio de umbrales) con el avance en 0
+ * hasta que el XP alcance el umbral nuevo.
+ */
+export const levelFromXp = (xpValue: unknown, floorLevel?: number | null): LevelInfo => {
   const xp = count(xpValue);
   let index = 0;
   for (let i = 0; i < LEVELS.length; i++) {
     if (xp >= LEVELS[i].minXp) index = i;
   }
+  const floor = Math.min(LEVELS.length, count(floorLevel));
+  if (floor - 1 > index) index = floor - 1;
   const current = LEVELS[index];
   const next = LEVELS[index + 1] ?? null;
   const progress = next
-    ? Math.min(100, Math.floor(((xp - current.minXp) * 100) / (next.minXp - current.minXp)))
+    ? Math.max(0, Math.min(100, Math.floor(((xp - current.minXp) * 100) / (next.minXp - current.minXp))))
     : 100;
   return {
     level: current.level,

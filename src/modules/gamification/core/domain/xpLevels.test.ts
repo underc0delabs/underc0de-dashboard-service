@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { computeLifetimeXp, LEVELS, levelFromXp } from "./xpLevels.js";
+import { computeLifetimeXp, LEGACY_LEVEL_MIN_XP, legacyLevelFromXp, LEVELS, levelFromXp } from "./xpLevels.js";
 import { computeMonthlyPoints, FORUM_DAILY_CAP, forumPoints, rankUsers } from "./leaderboardPoints.js";
 
 test("XP: el foro pesa más que todo lo demás", () => {
@@ -26,18 +26,48 @@ test("XP: suma por fuente y no acepta basura ni más temas que mensajes", () => 
 
 test("niveles: bordes, progreso y máximo", () => {
   assert.equal(levelFromXp(0).level, 1);
-  assert.equal(levelFromXp(149).level, 1);
-  assert.equal(levelFromXp(150).level, 2);
-  assert.equal(levelFromXp(150).progress, 0);
-  const mid = levelFromXp(325); // Newbie 150 → Aprendiz 500
+  assert.equal(levelFromXp(199).level, 1);
+  assert.equal(levelFromXp(200).level, 2);
+  assert.equal(levelFromXp(200).progress, 0);
+  const mid = levelFromXp(450); // Newbie 200 → Aprendiz 700
   assert.equal(mid.level, 2);
   assert.equal(mid.progress, 50);
-  assert.equal(mid.nextLevelXp, 500);
+  assert.equal(mid.nextLevelXp, 700);
   const max = levelFromXp(10_000_000);
   assert.equal(max.level, LEVELS.length);
   assert.equal(max.nextLevelXp, null);
   assert.equal(max.progress, 100);
   assert.equal(levelFromXp("x").level, 1);
+});
+
+test("niveles: más exigentes que antes, mismos nombres y cantidad", () => {
+  assert.equal(LEVELS.length, LEGACY_LEVEL_MIN_XP.length);
+  assert.deepEqual(LEVELS.map((l) => l.key), [
+    "script_kiddie", "newbie", "apprentice", "explorer", "bug_hunter",
+    "pentester", "exploit_dev", "red_teamer", "elite", "legend",
+  ]);
+  for (let i = 1; i < LEVELS.length; i++) {
+    assert.ok(LEVELS[i].minXp > LEVELS[i - 1].minXp);
+    const ratio = LEVELS[i].minXp / LEGACY_LEVEL_MIN_XP[i];
+    assert.ok(ratio >= 1.3 && ratio <= 2, `nivel ${i + 1}: x${ratio}`);
+  }
+});
+
+test("niveles: el piso (nivel ya alcanzado) se respeta sin pasar el máximo", () => {
+  assert.equal(legacyLevelFromXp(150), 2);
+  assert.equal(legacyLevelFromXp(1_563), 4);
+  assert.equal(legacyLevelFromXp(80_000), 10);
+  assert.equal(levelFromXp(1_563).level, 3);
+  const kept = levelFromXp(1_563, legacyLevelFromXp(1_563));
+  assert.equal(kept.level, 4);
+  assert.equal(kept.progress, 0);
+  assert.equal(kept.levelXp, 1_800);
+  assert.equal(kept.nextLevelXp, 4_000);
+  // Un piso menor al nivel actual no cambia nada; uno fuera de rango se recorta.
+  assert.deepEqual(levelFromXp(5_000, 2), levelFromXp(5_000));
+  assert.equal(levelFromXp(0, 99).level, LEVELS.length);
+  assert.equal(levelFromXp(0, -3).level, 1);
+  assert.equal(levelFromXp(0, Number.NaN).level, 1);
 });
 
 test("ranking: el foro cuenta hasta el tope diario, primero los temas", () => {

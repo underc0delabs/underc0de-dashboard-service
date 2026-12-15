@@ -202,7 +202,15 @@ export const getGamificationActions = (
   const levelsFor = async (
     users: AppUserIdentity[],
   ): Promise<{ levels: Map<number, { info: LevelInfo; breakdown: XpBreakdown }>; forumOk: boolean }> => {
-    const [app, forum] = await Promise.all([lifetimeApp(), forumLifetime(users)]);
+    const [app, forum, floors] = await Promise.all([
+      lifetimeApp(),
+      forumLifetime(users),
+      // Si la tabla no está (o falla), se calcula sin piso: nunca rompe el nivel.
+      repository.levelFloors(users.map((u) => u.id)).catch((error) => {
+        console.warn("[GAMIFICATION] Sin pisos de nivel:", error instanceof Error ? error.message : error);
+        return new Map<number, number>();
+      }),
+    ]);
     const levels = new Map<number, { info: LevelInfo; breakdown: XpBreakdown }>();
     for (const u of users) {
       const f = forum?.get(u.id) ?? null;
@@ -217,7 +225,7 @@ export const getGamificationActions = (
         challengesSolved: app.challengesSolved?.get(u.id) ?? 0,
         challengeHintXp: app.challengeHintXp?.get(u.id) ?? 0,
       });
-      levels.set(u.id, { info: levelFromXp(breakdown.total), breakdown });
+      levels.set(u.id, { info: levelFromXp(breakdown.total, floors.get(u.id)), breakdown });
     }
     return { levels, forumOk: forum != null };
   };

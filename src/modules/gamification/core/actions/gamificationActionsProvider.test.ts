@@ -36,6 +36,7 @@ const makeRepo = (
 ) => {
   const badges = new Map<number, Map<string, Date>>();
   const days = new Map<number, Map<string, number | null>>();
+  const floors = new Map<number, number>();
   const repo: IGamificationRepository = {
     async findUser(id) {
       return users.find((u) => u.id === id) ?? null;
@@ -95,6 +96,9 @@ const makeRepo = (
         .filter((u) => u.status && (names.map((n) => n.toLowerCase()).includes(u.username.toLowerCase()) || emails.map((e) => e.toLowerCase()).includes(u.email.toLowerCase())))
         .map((u) => ({ id: u.id, username: u.username, email: u.email }));
     },
+    async levelFloors(ids) {
+      return new Map([...floors].filter(([id]) => ids.includes(id)));
+    },
     async latestForumLevels(ids) {
       const map = new Map<number, number>();
       for (const id of ids) {
@@ -107,7 +111,7 @@ const makeRepo = (
       return map;
     },
   };
-  return { repo, badges, days };
+  return { repo, badges, days, floors };
 };
 
 const makeForum = (
@@ -274,7 +278,8 @@ test("foro: suma en el ranking (con prioridad) y en el nivel; si el foro falla, 
   const level = await actions.getMyLevel(2);
   assert.equal(level.breakdown.forum, 5 * 40 + 15 * 30);
   assert.equal(level.forumDataAvailable, true);
-  assert.ok(level.level >= 3);
+  assert.equal(level.xp, 650);
+  assert.equal(level.level, 2); // umbrales nuevos: Aprendiz pide 700
 
   const broken = getGamificationActions(repo, makeForum(null).gateway, () => NOW, {
     isAvailable: () => true,
@@ -286,4 +291,23 @@ test("foro: suma en el ranking (con prioridad) y en el nivel; si el foro falla, 
   const noForum = await broken.getMyLevel(2);
   assert.equal(noForum.forumDataAvailable, false);
   assert.equal(noForum.breakdown.forum, 0);
+});
+
+test("nivel: quien ya había llegado a un nivel con los umbrales viejos no baja", async () => {
+  const users = [makeUser(1), makeUser(2)];
+  const { repo, floors } = makeRepo(users, {}, { raffleEntries: new Map([[1, 60], [2, 60]]) });
+  floors.set(1, 3); // 600 XP: Aprendiz con la tabla vieja, Newbie con la nueva
+  const actions = getGamificationActions(repo, makeForum(null).gateway, () => NOW);
+  const kept = await actions.getMyLevel(1);
+  assert.equal(kept.xp, 600);
+  assert.equal(kept.level, 3);
+  assert.equal(kept.progress, 0);
+  assert.equal(kept.nextLevelXp, 1_800);
+  const fresh = await actions.getMyLevel(2);
+  assert.equal(fresh.level, 2);
+
+  // Si la tabla de pisos falla, el nivel se calcula igual (sin piso).
+  const failing = { ...repo, levelFloors: async () => { throw new Error("sin tabla"); } };
+  const fallback = await getGamificationActions(failing, makeForum(null).gateway, () => NOW).getMyLevel(1);
+  assert.equal(fallback.level, 2);
 });
