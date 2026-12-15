@@ -7,6 +7,12 @@ import { nextDayStartsAt, pickChallengeForDay, ScheduleCandidate } from "../doma
 /** Intentos por usuario por día (por reto: hay un reto por día). */
 export const MAX_ATTEMPTS_PER_DAY = 10;
 export const HISTORY_DAYS = 7;
+/**
+ * XP que cuesta desbloquear cada pista (la 1 y después la 2). El premio por resolver no
+ * cambia (15 XP): lo gastado en pistas se descuenta del total de XP, que nunca baja de 0.
+ * Resolver con una pista deja 12 XP netos; con las dos, 7.
+ */
+export const HINT_COSTS = [3, 5] as const;
 const SOLVED_COUNT_TTL_MS = 30_000;
 const TODAY_CACHE_TTL_MS = 60_000;
 
@@ -18,8 +24,16 @@ export interface ChallengeRow {
   category: string;
   difficulty: string;
   hint: string | null;
+  hint2: string | null;
   explanation: string;
 }
+
+export interface HintUnlockRow {
+  hintIndex: number;
+  cost: number;
+}
+
+export type UnlockOutcome = "unlocked" | "already" | "needsPrevious" | "solved";
 
 export interface FlagData {
   flagHash: string;
@@ -75,6 +89,28 @@ export interface IChallengeRepository {
   countSolved(day: string): Promise<number>;
   userHistory(userId: number, fromDay: string, toDay: string): Promise<HistoryRow[]>;
   isActiveUser(userId: number): Promise<boolean>;
+  /** Pistas desbloqueadas por el usuario en el día. */
+  listHintUnlocks(userId: number, day: string): Promise<HintUnlockRow[]>;
+  /**
+   * Desbloquea una pista de forma atómica e idempotente: la fila única (userId, day,
+   * hintIndex) evita cobrar dos veces; la 2 requiere la 1; si ya resolvió no cobra.
+   */
+  unlockHint(input: {
+    userId: number;
+    challengeId: number;
+    day: string;
+    hintIndex: number;
+    cost: number;
+  }): Promise<UnlockOutcome>;
+}
+
+export interface HintView {
+  index: number;
+  /** XP que cuesta (0 si ya está desbloqueada o si ya resolviste el reto). */
+  cost: number;
+  unlocked: boolean;
+  /** Solo si está desbloqueada o ya resolviste el reto. */
+  text: string | null;
 }
 
 export interface PublicChallengeView {
@@ -88,7 +124,11 @@ export interface PublicChallengeView {
 export interface TodayResult {
   day: string;
   nextChallengeAt: string;
+  /** Compatibilidad con versiones viejas: la pista 1 solo si ya está desbloqueada. */
   challenge: PublicChallengeView & { hint: string | null };
+  hints: HintView[];
+  /** XP gastado hoy en pistas. */
+  hintXpSpent: number;
   me: {
     solved: boolean;
     solvedAt: string | null;
@@ -110,7 +150,33 @@ export interface AttemptResult {
   explanation?: string;
   /** XP que sumó este intento (0 si el reto ya lo habías resuelto otro día). */
   xpAwarded?: number;
+  /** XP gastado hoy en pistas (se descuenta del total aparte). */
+  hintXpSpent?: number;
   solvedCount?: number;
+}
+
+export interface UnlockHintResult {
+  index: number;
+  text: string;
+  /** true si este pedido cobró el XP (false si ya estaba desbloqueada). */
+  charged: boolean;
+  cost: number;
+  hintXpSpent: number;
+  hints: HintView[];
+}
+
+export interface PublicAttemptResult {
+  correct: boolean;
+  /** Solo si es correcto. */
+  explanation?: string;
+}
+
+export interface PublicTodayResult {
+  day: string;
+  nextChallengeAt: string;
+  challenge: PublicChallengeView;
+  solvedCount: number;
+  xpPerSolve: number;
 }
 
 export interface HistoryEntry {
@@ -130,7 +196,10 @@ export interface IChallengeActions {
   getToday(userId: number): Promise<TodayResult>;
   attempt(userId: number, rawFlag: unknown, clientDay?: unknown): Promise<AttemptResult>;
   history(userId: number): Promise<HistoryEntry[]>;
-  getPublicToday(): Promise<{ day: string; challenge: PublicChallengeView; solvedCount: number }>;
+  unlockHint(userId: number, rawIndex: unknown, clientDay?: unknown): Promise<UnlockHintResult>;
+  getPublicToday(): Promise<PublicTodayResult>;
+  /** Web sin cuenta: valida el flag sin guardar nada (sin XP ni racha). */
+  publicAttempt(rawFlag: unknown, clientDay?: unknown): Promise<PublicAttemptResult>;
 }
 
 export const challengeError = {
@@ -158,6 +227,10 @@ export const challengeError = {
     new CodedError(ERROR_CODES.CHL_NOT_AVAILABLE, "Todavía no hay retos cargados.", 404),
   notConfigured: () =>
     new CodedError(ERROR_CODES.CHL_NOT_CONFIGURED, "El reto del día no está disponible.", 503),
+  invalidHint: () =>
+    new CodedError(ERROR_CODES.CHL_INVALID_HINT, "Esa pista no existe para el reto de hoy.", 400),
+  hintNeedsPrevious: () =>
+    new CodedError(ERROR_CODES.CHL_HINT_ORDER, "Primero desbloqueá la pista anterior.", 409),
   userNotFound: () =>
     new CodedError(ERROR_CODES.USR_NOT_FOUND, "Usuario no encontrado.", 404, "UserNotExistException"),
 };
@@ -176,6 +249,7 @@ export const getChallengeActions = (deps: {
   const today = () => toArgentinaDay(now());
 
   let todayCache: { day: string; at: number; promise: Promise<ChallengeRow> } | null = null;
+  let flagCache: { challengeId: number; at: number; value: FlagData } | null = null;
   const solvedCountCache = new Map<string, { at: number; value: number }>();
 
   const resolveDay = async (day: string): Promise<ChallengeRow> => {
@@ -218,6 +292,42 @@ export const getChallengeActions = (deps: {
     return value;
   };
 
+  /** Datos del flag del reto (cacheados un minuto: la web sin cuenta no pega a la base). */
+  const flagData = async (challengeId: number): Promise<FlagData> => {
+    if (flagCache && flagCache.challengeId === challengeId && Date.now() - flagCache.at < TODAY_CACHE_TTL_MS) {
+      return flagCache.value;
+    }
+    const value = await repository.findFlagData(challengeId);
+    if (!value) throw challengeError.notAvailable();
+    flagCache = { challengeId, at: Date.now(), value };
+    return value;
+  };
+
+  const hintTexts = (c: ChallengeRow): string[] =>
+    [c.hint, c.hint ? c.hint2 : null].filter((h): h is string => typeof h === "string" && h.length > 0);
+
+  const hintsView = (c: ChallengeRow, unlocks: HintUnlockRow[], solved: boolean): HintView[] => {
+    const owned = new Set(unlocks.map((u) => u.hintIndex));
+    return hintTexts(c).map((text, i) => {
+      const index = i + 1;
+      const unlocked = owned.has(index);
+      return {
+        index,
+        cost: unlocked || solved ? 0 : HINT_COSTS[i],
+        unlocked,
+        text: unlocked || solved ? text : null,
+      };
+    });
+  };
+
+  const spent = (unlocks: HintUnlockRow[]) => unlocks.reduce((sum, u) => sum + Math.max(0, u.cost), 0);
+
+  const checkDay = (clientDay: unknown, day: string) => {
+    if (clientDay != null && (typeof clientDay !== "string" || !DAY.test(clientDay) || clientDay !== day)) {
+      throw challengeError.dayChanged();
+    }
+  };
+
   const requireUser = async (userId: number) => {
     if (!Number.isInteger(userId) || userId <= 0) throw challengeError.userNotFound();
     if (!(await repository.isActiveUser(userId))) throw challengeError.userNotFound();
@@ -245,16 +355,20 @@ export const getChallengeActions = (deps: {
       await requireUser(userId);
       const day = today();
       const challenge = await todayChallenge(day);
-      const [row, count] = await Promise.all([
+      const [row, count, unlocks] = await Promise.all([
         repository.findUserDay(userId, day),
         solvedCount(day),
+        repository.listHintUnlocks(userId, day),
       ]);
       const solved = Boolean(row?.correct && row.challengeId === challenge.id);
       const used = row && row.challengeId === challenge.id ? row.attempts : 0;
+      const hints = hintsView(challenge, unlocks, solved);
       return {
         day,
         nextChallengeAt: nextDayStartsAt(day).toISOString(),
-        challenge: { ...publicView(challenge), hint: challenge.hint },
+        challenge: { ...publicView(challenge), hint: hints[0]?.text ?? null },
+        hints,
+        hintXpSpent: spent(unlocks),
         me: {
           solved,
           solvedAt: solved && row?.solvedAt ? new Date(row.solvedAt).toISOString() : null,
@@ -277,12 +391,9 @@ export const getChallengeActions = (deps: {
       await requireUser(userId);
       const day = today();
       // La app manda el día que mostró: si ya cambió, no gastamos un intento en el reto nuevo.
-      if (clientDay != null && (typeof clientDay !== "string" || !DAY.test(clientDay) || clientDay !== day)) {
-        throw challengeError.dayChanged();
-      }
+      checkDay(clientDay, day);
       const challenge = await todayChallenge(day);
-      const flag = await repository.findFlagData(challenge.id);
-      if (!flag) throw challengeError.notAvailable();
+      const flag = await flagData(challenge.id);
 
       const { reserved, row } = await repository.reserveAttempt(
         userId,
@@ -311,13 +422,17 @@ export const getChallengeActions = (deps: {
 
       const first = await repository.markSolved(row.id, now());
       if (!first) throw challengeError.alreadySolved();
-      const repeated = await repository.solvedBefore(userId, challenge.id, day);
+      const [repeated, unlocks] = await Promise.all([
+        repository.solvedBefore(userId, challenge.id, day),
+        repository.listHintUnlocks(userId, day),
+      ]);
       return {
         correct: true,
         attemptsUsed,
         attemptsLeft: 0,
         explanation: challenge.explanation,
         xpAwarded: repeated ? 0 : LEADERBOARD_POINTS.challengeSolved,
+        hintXpSpent: spent(unlocks),
         solvedCount: await solvedCount(day, true),
       };
     },
@@ -345,10 +460,71 @@ export const getChallengeActions = (deps: {
         });
     },
 
+    async unlockHint(userId, rawIndex, clientDay) {
+      const index = typeof rawIndex === "number" ? rawIndex : typeof rawIndex === "string" ? Number(rawIndex) : NaN;
+      if (!Number.isInteger(index) || index < 1 || index > HINT_COSTS.length) throw challengeError.invalidHint();
+      await requireUser(userId);
+      const day = today();
+      checkDay(clientDay, day);
+      const challenge = await todayChallenge(day);
+      const texts = hintTexts(challenge);
+      if (index > texts.length) throw challengeError.invalidHint();
+
+      const row = await repository.findUserDay(userId, day);
+      const solved = Boolean(row?.correct && row.challengeId === challenge.id);
+      let charged = false;
+      let nowSolved = solved;
+      if (!solved) {
+        // Sin intentos no tiene sentido pagar una pista: no se cobra.
+        const used = row && row.challengeId === challenge.id ? row.attempts : 0;
+        if (used >= MAX_ATTEMPTS_PER_DAY) throw challengeError.noAttemptsLeft();
+        const outcome = await repository.unlockHint({
+          userId,
+          challengeId: challenge.id,
+          day,
+          hintIndex: index,
+          cost: HINT_COSTS[index - 1],
+        });
+        if (outcome === "needsPrevious") throw challengeError.hintNeedsPrevious();
+        charged = outcome === "unlocked";
+        nowSolved = outcome === "solved";
+      }
+      const unlocks = await repository.listHintUnlocks(userId, day);
+      const hints = hintsView(challenge, unlocks, nowSolved);
+      return {
+        index,
+        text: texts[index - 1],
+        charged,
+        cost: charged ? HINT_COSTS[index - 1] : 0,
+        hintXpSpent: spent(unlocks),
+        hints,
+      };
+    },
+
     async getPublicToday() {
       const day = today();
       const challenge = await todayChallenge(day);
-      return { day, challenge: publicView(challenge), solvedCount: await solvedCount(day) };
+      return {
+        day,
+        nextChallengeAt: nextDayStartsAt(day).toISOString(),
+        challenge: publicView(challenge),
+        solvedCount: await solvedCount(day),
+        xpPerSolve: LEADERBOARD_POINTS.challengeSolved,
+      };
+    },
+
+    async publicAttempt(rawFlag, clientDay) {
+      if (typeof rawFlag !== "string" || !rawFlag.trim() || rawFlag.length > FLAG_MAX_LENGTH) {
+        throw challengeError.invalidFlag();
+      }
+      const secret = deps.flagSecret();
+      if (!secret) throw challengeError.notConfigured();
+      const day = today();
+      checkDay(clientDay, day);
+      const challenge = await todayChallenge(day);
+      const flag = await flagData(challenge.id);
+      const correct = flagMatches(secret, flag.flagHash, rawFlag, { caseInsensitive: flag.caseInsensitive });
+      return correct ? { correct: true, explanation: challenge.explanation } : { correct: false };
     },
   };
 };

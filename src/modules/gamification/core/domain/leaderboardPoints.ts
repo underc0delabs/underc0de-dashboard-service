@@ -51,6 +51,8 @@ export interface MonthlyActivity {
   forumDays: ForumDayActivity[];
   /** Retos del día resueltos en el mes (distintos). */
   challengesSolved: number;
+  /** XP gastado en pistas del reto en el mes (se descuenta). */
+  challengeHintXp?: number;
 }
 
 export interface PointsBreakdown {
@@ -62,6 +64,8 @@ export interface PointsBreakdown {
   activeDays: number;
   streakBonus: number;
   challenges: number;
+  /** Puntos gastados en pistas (positivo; ya está restado del total). */
+  challengeHints: number;
   total: number;
 }
 
@@ -111,6 +115,8 @@ export const computeMonthlyPoints = (
   const activeDays = days.length * LEADERBOARD_POINTS.activeDay;
   const streakBonus = streakBonusPoints(days);
   const challenges = safeCount(activity.challengesSolved) * LEADERBOARD_POINTS.challengeSolved;
+  const challengeHints = safeCount(activity.challengeHintXp);
+  const gross = forum + raffles + connections + events + badges + activeDays + streakBonus + challenges;
   return {
     forum,
     raffles,
@@ -120,7 +126,9 @@ export const computeMonthlyPoints = (
     activeDays,
     streakBonus,
     challenges,
-    total: forum + raffles + connections + events + badges + activeDays + streakBonus + challenges,
+    challengeHints,
+    // Las pistas nunca dejan los puntos en negativo.
+    total: Math.max(0, gross - challengeHints),
   };
 };
 

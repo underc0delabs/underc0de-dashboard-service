@@ -74,6 +74,9 @@ export const ERROR_CODES = {
   CHL_ALREADY_SOLVED: "UC-CHL-003", // ya resolvió el reto de hoy
   CHL_DAY_CHANGED: "UC-CHL-004", // la app mandó un día que ya no es hoy
   CHL_NOT_AVAILABLE: "UC-CHL-005", // no hay retos cargados
+  CHL_INVALID_HINT: "UC-CHL-006", // la pista pedida no existe
+  CHL_HINT_ORDER: "UC-CHL-007", // la pista 2 requiere la 1
+  CHL_PUBLIC_ORIGIN: "UC-CHL-008", // intento web desde un origen no permitido
   CHL_NOT_CONFIGURED: "UC-CHL-503", // falta CHALLENGE_FLAG_SECRET en el servidor
   // Credencial en Wallet
   WAL_APPLE_NOT_CONFIGURED: "UC-WAL-001", // faltan variables de entorno de Apple Wallet

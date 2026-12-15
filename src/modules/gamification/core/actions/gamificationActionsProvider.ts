@@ -215,6 +215,7 @@ export const getGamificationActions = (
         badges: app.badges.get(u.id) ?? 0,
         activeDays: app.activeDays.get(u.id)?.length ?? 0,
         challengesSolved: app.challengesSolved?.get(u.id) ?? 0,
+        challengeHintXp: app.challengeHintXp?.get(u.id) ?? 0,
       });
       levels.set(u.id, { info: levelFromXp(breakdown.total), breakdown });
     }
@@ -350,6 +351,7 @@ export const getGamificationActions = (
         activeDays: raw.activeDays.get(user.id) ?? [],
         forumDays: forumByUser.get(user.id) ?? [],
         challengesSolved: raw.challengesSolved?.get(user.id) ?? 0,
+        challengeHintXp: raw.challengeHintXp?.get(user.id) ?? 0,
       });
       breakdowns.set(user.id, breakdown);
       return {

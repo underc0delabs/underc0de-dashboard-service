@@ -67,3 +67,12 @@ test("XP: los retos del día resueltos suman al nivel", () => {
   assert.equal(xp.total, 60);
   assert.ok(computeLifetimeXp({ forumPosts: 1 }).total > computeLifetimeXp({ challengesSolved: 1 }).total);
 });
+
+test("XP: las pistas del reto se descuentan y el total nunca es negativo", () => {
+  const xp = computeLifetimeXp({ challengesSolved: 2, challengeHintXp: 8 });
+  assert.equal(xp.challenges, 30);
+  assert.equal(xp.challengeHints, 8);
+  assert.equal(xp.total, 22);
+  assert.equal(computeLifetimeXp({ challengeHintXp: 8 }).total, 0);
+  assert.equal(computeLifetimeXp({ activeDays: 1, challengeHintXp: -5 }).total, computeLifetimeXp({ activeDays: 1 }).total);
+});

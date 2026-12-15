@@ -20,6 +20,8 @@ export interface LifetimeActivity {
   activeDays: number;
   /** Retos del día resueltos (distintos). */
   challengesSolved?: number;
+  /** XP gastado en pistas del reto del día (se descuenta). */
+  challengeHintXp?: number;
 }
 
 export interface XpBreakdown {
@@ -30,6 +32,8 @@ export interface XpBreakdown {
   badges: number;
   activeDays: number;
   challenges: number;
+  /** XP gastado en pistas (positivo; ya está restado del total). */
+  challengeHints: number;
   total: number;
 }
 
@@ -84,6 +88,8 @@ export const computeLifetimeXp = (activity: Partial<LifetimeActivity>): XpBreakd
   const badges = count(activity.badges) * LEADERBOARD_POINTS.badge;
   const activeDays = count(activity.activeDays) * LEADERBOARD_POINTS.activeDay;
   const challenges = count(activity.challengesSolved) * LEADERBOARD_POINTS.challengeSolved;
+  const challengeHints = count(activity.challengeHintXp);
+  const gross = forum + raffles + connections + events + badges + activeDays + challenges;
   return {
     forum,
     raffles,
@@ -92,7 +98,9 @@ export const computeLifetimeXp = (activity: Partial<LifetimeActivity>): XpBreakd
     badges,
     activeDays,
     challenges,
-    total: forum + raffles + connections + events + badges + activeDays + challenges,
+    challengeHints,
+    // Las pistas nunca dejan el XP en negativo.
+    total: Math.max(0, gross - challengeHints),
   };
 };
 

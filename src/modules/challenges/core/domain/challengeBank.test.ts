@@ -58,3 +58,20 @@ test("el JSON de ejemplo del repo es válido y no trae flags reales", () => {
   assert.equal(bank.length, 2);
   assert.ok(bank.every((c) => c.slug.startsWith("ejemplo-")));
 });
+
+test("prepareBank: pista 2 opcional, requiere la 1 y no puede tener el flag", () => {
+  const [c] = prepareBank([valid({ hint2: "más directa" })], SECRET);
+  assert.equal(c.hint2, "más directa");
+  assert.equal(prepareBank([valid()], SECRET)[0].hint2, null);
+  assert.throws(() => prepareBank([valid({ hint: "", hint2: "sola" })], SECRET), /requiere la pista 1/);
+  assert.throws(() => prepareBank([valid({ hint2: "es abc_123" })], SECRET), /pista 2 contiene el flag/);
+  assert.throws(
+    () => prepareBank([valid({ hint2: "es abc_123", answerInStatement: true })], SECRET),
+    /pista 2 contiene el flag/,
+  );
+});
+
+test("prepareBank: categorías nuevas reversing y programacion", () => {
+  assert.equal(prepareBank([valid({ category: "reversing" })], SECRET)[0].category, "reversing");
+  assert.equal(prepareBank([valid({ category: "programacion" })], SECRET)[0].category, "programacion");
+});
