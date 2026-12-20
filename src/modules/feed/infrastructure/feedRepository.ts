@@ -987,7 +987,103 @@ export const FeedRepository = () => ({
       t,
     );
   },
+
+  // ---------- moderadores del feed (usuarios de la app) ----------
+
+  /** El rol se lee siempre de la base (FeedModerators), nunca del token ni de datos del usuario. */
+  async isFeedModerator(userId: number, t?: Tx): Promise<boolean> {
+    if (!Number.isSafeInteger(userId) || userId <= 0) return false;
+    const rows = await select<any>(`SELECT 1 AS x FROM "FeedModerators" WHERE "appUserId" = :id LIMIT 1`, { id: userId }, t);
+    return rows.length > 0;
+  },
+
+  async listFeedModerators(): Promise<ModeratorRow[]> {
+    const rows = await select<any>(`SELECT * FROM "FeedModerators" ORDER BY "createdAt" ASC, id ASC LIMIT 500`);
+    return rows.map(toModerator);
+  },
+
+  /** Alta idempotente (sin ON CONFLICT en PG 9.2: INSERT … WHERE NOT EXISTS + índice único). */
+  async addFeedModerator(input: { userId: number; createdBy: number | null; now: Date }, t: Tx): Promise<boolean> {
+    const rows = await select<any>(
+      `INSERT INTO "FeedModerators" ("appUserId", "createdBy", "createdAt")
+        SELECT :userId, :createdBy, :now WHERE NOT EXISTS (SELECT 1 FROM "FeedModerators" WHERE "appUserId" = :userId)
+        RETURNING id`,
+      { userId: input.userId, createdBy: input.createdBy, now: input.now },
+      t,
+    );
+    return rows.length > 0;
+  },
+
+  async removeFeedModerator(userId: number, t: Tx): Promise<boolean> {
+    const rows = await select<any>(`DELETE FROM "FeedModerators" WHERE "appUserId" = :userId RETURNING id`, { userId }, t);
+    return rows.length > 0;
+  },
+
+  /** Exacto (sin comodines): el panel busca a quién nombrar moderador por su username. */
+  async findUserIdByUsername(username: string): Promise<number | null> {
+    const rows = await select<any>(`SELECT id FROM "Users" WHERE lower(username) = :name ORDER BY id ASC LIMIT 2`, {
+      name: username.toLowerCase(),
+    });
+    return rows.length === 1 ? Number(rows[0].id) : null;
+  },
+
+  /** Auditoría de lo que hace un moderador desde la app (AdminMemberAudits exige un AdminUser). */
+  async appendModerationLog(
+    input: { moderatorUserId: number; action: string; targetType: "post" | "comment"; targetId: number; authorUserId: number; payload: Record<string, unknown>; now: Date },
+    t: Tx,
+  ) {
+    await select<any>(
+      `INSERT INTO "FeedModerationLogs" ("moderatorUserId", source, action, "targetType", "targetId", "authorUserId", "payloadJson", "createdAt")
+        VALUES (:moderatorUserId, 'app', :action, :targetType, :targetId, :authorUserId, :payload, :now) RETURNING id`,
+      { ...input, payload: JSON.stringify(input.payload) },
+      t,
+    );
+  },
+
+  async listModerationLog(limit: number, offset: number): Promise<ModerationLogRow[]> {
+    const rows = await select<any>(`SELECT * FROM "FeedModerationLogs" ORDER BY "createdAt" DESC, id DESC LIMIT :limit OFFSET :offset`, { limit, offset });
+    return rows.map((r) => ({
+      id: Number(r.id),
+      moderatorUserId: Number(r.moderatorUserId),
+      source: String(r.source),
+      action: String(r.action),
+      targetType: String(r.targetType),
+      targetId: Number(r.targetId),
+      authorUserId: r.authorUserId === null ? null : Number(r.authorUserId),
+      payload: typeof r.payloadJson === "string" ? safeJson(r.payloadJson) : (r.payloadJson ?? null),
+      createdAt: toDate(r.createdAt) as Date,
+    }));
+  },
 });
+
+export type ModeratorRow = { id: number; userId: number; createdBy: number | null; createdAt: Date };
+
+export type ModerationLogRow = {
+  id: number;
+  moderatorUserId: number;
+  source: string;
+  action: string;
+  targetType: string;
+  targetId: number;
+  authorUserId: number | null;
+  payload: unknown;
+  createdAt: Date;
+};
+
+const toModerator = (r: any): ModeratorRow => ({
+  id: Number(r.id),
+  userId: Number(r.appUserId),
+  createdBy: r.createdBy === null || r.createdBy === undefined ? null : Number(r.createdBy),
+  createdAt: toDate(r.createdAt) as Date,
+});
+
+const safeJson = (s: string): unknown => {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return null;
+  }
+};
 
 const toPreview = (r: any): StoredPreview => ({
   id: Number(r.id),

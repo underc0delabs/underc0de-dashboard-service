@@ -119,6 +119,8 @@ export const ERROR_CODES = {
   FEED_INVALID_SEARCH: "UC-FEED-011", // ?q= de menos de 2 o más de 50 caracteres
   FEED_INVALID_URL: "UC-FEED-012", // url de vista previa ausente o de más de 2048 caracteres
   FEED_INVALID_BAN: "UC-FEED-013", // userId, days o reason de la suspensión inválidos
+  FEED_NOT_MODERATOR: "UC-FEED-014", // la ruta /feed/mod/* exige ser moderador del feed (403)
+  FEED_MOD_PROTECTED: "UC-FEED-015", // un moderador no modera a otro moderador desde la app (403; lo hace un admin del panel)
   FEED_NOT_FOUND: "UC-FEED-404", // no existe, no es visible para quien pide o no es suyo (no se revela cuál)
   FEED_NOT_LINKED: "UC-FEED-401", // para escribir hace falta la cuenta del foro vinculada (403)
   FEED_BANNED: "UC-FEED-403", // suspendido del feed (403, con `until`)

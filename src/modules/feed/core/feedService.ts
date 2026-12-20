@@ -39,7 +39,7 @@ import {
   resolveMentions,
   sanitizeUserText,
 } from "./domain/text.js";
-import { FeedError, feedBanned, feedInvalid, feedNotFound, feedNotLinked } from "./feedErrors.js";
+import { FeedError, feedBanned, feedInvalid, feedNotFound, feedNotLinked, feedNotModerator } from "./feedErrors.js";
 import type { FeedPushEvent, IFeedNotifier } from "./feedNotifier.js";
 import type { IImgurClient } from "./images/imgurClient.js";
 import { ImgurError } from "./images/imgurClient.js";
@@ -48,6 +48,12 @@ import { toPublicPreview, type ILinkPreviewService, type LinkPreview } from "./l
 import { MAX_URL_LENGTH } from "./linkPreview/urlPolicy.js";
 
 export type Viewer = { userId: number; blockedUserIds: Set<number> };
+
+/**
+ * Quién modera: un admin del panel (se audita en AdminMemberAudits; adminId null = sin
+ * auditoría, solo tests) o un moderador del feed desde la app (FeedModerationLogs).
+ */
+export type ModActor = { kind: "panel"; adminId: number | null } | { kind: "app"; userId: number };
 
 /** handle: lo que se escribe para mencionarlo (@handle), sin espacios. */
 type AuthorView = { userId: number; username: string; handle: string; displayName: string; avatar: string | null; isPro: boolean };
@@ -374,6 +380,198 @@ export const FeedService = (deps: FeedServiceDeps) => {
     return { items: await hydratePosts(items, viewer), nextCursor };
   };
 
+  // ---------- moderación (panel y moderadores de la app) ----------
+
+  const audit = async (
+    by: ModActor,
+    action: string,
+    target: { type: "post" | "comment"; id: number; authorUserId: number },
+    payload: Record<string, unknown>,
+    t: Parameters<Parameters<IFeedRepository["inTransaction"]>[0]>[0],
+  ) => {
+    if (by.kind === "app") {
+      await repo.appendModerationLog(
+        { moderatorUserId: by.userId, action, targetType: target.type, targetId: target.id, authorUserId: target.authorUserId, payload, now: now() },
+        t,
+      );
+    } else if (by.adminId !== null) {
+      await repo.appendAudit(by.adminId, action, payload, t);
+    }
+  };
+
+  /** FeedReports.resolvedBy es el id del admin del panel; lo que cierra un moderador queda en su log. */
+  const resolverOf = (by: ModActor) => (by.kind === "panel" ? by.adminId : null);
+
+  /** El panel modera lo visible y lo oculto (nunca lo borrado); un moderador de la app, solo lo visible. */
+  const canTouch = (by: ModActor, status: string) =>
+    by.kind === "panel" ? status !== CONTENT_STATUS.DELETED : status === CONTENT_STATUS.VISIBLE;
+
+  const changedMeanwhile = (what: "post" | "comment") =>
+    new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, `${what === "post" ? "La publicación" : "El comentario"} cambió mientras tanto: recargá`, 409);
+
+  /**
+   * Corrige el texto de una publicación ajena (y puede quitar imágenes, no agregar).
+   * No se avisa a los mencionados: sería un push a nombre del autor que el autor no mandó.
+   */
+  const moderateEditPost = async (by: ModActor, id: number, input: unknown) => {
+    const post = await repo.findPost(id);
+    if (!post) throw feedNotFound();
+    if (post.status === CONTENT_STATUS.DELETED) {
+      throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "La publicación está borrada: no se puede editar", 409);
+    }
+    if (!canTouch(by, post.status)) throw feedNotFound();
+    const b = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+    const body = sanitizeUserText(b.body, { min: 0, max: POST_BODY_MAX, field: "El texto" });
+    const uploadIds = parseUploadIds(b.uploadIds) ?? post.imageUploadIds;
+    if (uploadIds.some((u) => !post.imageUploadIds.includes(u))) throw feedInvalid("Al moderar solo se pueden quitar imágenes");
+    assertPostHasContent(body, uploadIds.length, post.sharedPostId !== null);
+    const linkPreviewId = await previewIdFor(body);
+    const tags = extractHashtags(body);
+    const mentions = await mentionedUsers(body, post.authorUserId);
+    const at = now();
+    const detached = await repo.inTransaction(async (t) => {
+      const locked = await repo.findPost(id, t, true);
+      if (!locked || !canTouch(by, locked.status)) throw changedMeanwhile("post");
+      const out = await repo.detachUploads(id, uploadIds, t);
+      await repo.updatePostContent(id, { body, uploadIds, linkPreviewId, now: at }, t);
+      await repo.replaceHashtags(id, tags, t);
+      await repo.replaceMentions({ postId: id }, mentions.map((m) => m.userId), at, t);
+      await audit(
+        by,
+        "feed_post_edit",
+        { type: "post", id, authorUserId: post.authorUserId },
+        { postId: id, authorUserId: post.authorUserId, previousBody: post.body, body, removedUploadIds: out.map((u) => u.id) },
+        t,
+      );
+      return out;
+    });
+    deleteFromImgurLater(detached);
+  };
+
+  const moderateEditComment = async (by: ModActor, id: number, input: unknown) => {
+    const comment = await repo.findComment(id);
+    if (!comment) throw feedNotFound();
+    if (comment.status === CONTENT_STATUS.DELETED) {
+      throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "El comentario está borrado: no se puede editar", 409);
+    }
+    if (!canTouch(by, comment.status)) throw feedNotFound();
+    const b = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+    const body = sanitizeUserText(b.body, { min: 0, max: COMMENT_BODY_MAX, field: "El comentario" });
+    if (b.removeImage !== undefined && typeof b.removeImage !== "boolean") throw feedInvalid("removeImage debe ser true o false");
+    const removeImage = b.removeImage === true;
+    const hasImage = (await repo.uploadsForComments([id])).has(id);
+    assertCommentHasContent(body, hasImage && !removeImage);
+    const mentions = await mentionedUsers(body, comment.authorUserId);
+    const at = now();
+    const detached = await repo.inTransaction(async (t) => {
+      const fresh = await repo.findComment(id, t);
+      if (!fresh || !canTouch(by, fresh.status)) throw changedMeanwhile("comment");
+      await repo.updateCommentBody(id, body, at, t);
+      await repo.replaceMentions({ commentId: id }, mentions.map((m) => m.userId), at, t);
+      const out = removeImage ? await repo.detachCommentUploads(id, t) : [];
+      await audit(
+        by,
+        "feed_comment_edit",
+        { type: "comment", id, authorUserId: comment.authorUserId },
+        { commentId: id, postId: comment.postId, authorUserId: comment.authorUserId, previousBody: comment.body, body, removedUploadIds: out.map((u) => u.id) },
+        t,
+      );
+      return out;
+    });
+    deleteFromImgurLater(detached);
+  };
+
+  const statusFor = (action: "hide" | "restore" | "delete") =>
+    action === "hide" ? CONTENT_STATUS.HIDDEN_ADMIN : action === "restore" ? CONTENT_STATUS.VISIBLE : CONTENT_STATUS.DELETED;
+
+  const moderatePostStatus = async (by: ModActor, id: number, action: "hide" | "restore" | "delete") => {
+    const post = await repo.findPost(id);
+    if (!post) throw feedNotFound();
+    if (post.status === CONTENT_STATUS.DELETED) {
+      throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "La publicación está borrada: no se puede cambiar", 409);
+    }
+    if (!canTouch(by, post.status)) throw feedNotFound();
+    const target = statusFor(action);
+    const at = now();
+    await repo.inTransaction(async (t) => {
+      // Condicional al estado leído: si cambió en el medio, no se pisa.
+      if (!(await repo.setPostStatus(id, target, at, t, post.status))) throw changedMeanwhile("post");
+      await repo.closeReportsForTarget("post", id, action === "restore" ? "dismissed" : "resolved", resolverOf(by), at, t);
+      if (post.sharedPostId !== null) await repo.recomputeShareCount(post.sharedPostId, t);
+      await audit(by, `feed_post_${action}`, { type: "post", id, authorUserId: post.authorUserId }, { postId: id, authorUserId: post.authorUserId, from: post.status, to: target }, t);
+    });
+    if (action === "delete") deleteFromImgurLater(await repo.uploadsOfPost(id));
+  };
+
+  const moderateCommentStatus = async (by: ModActor, id: number, action: "hide" | "restore" | "delete") => {
+    const comment = await repo.findComment(id);
+    if (!comment) throw feedNotFound();
+    if (comment.status === CONTENT_STATUS.DELETED) {
+      throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "El comentario está borrado: no se puede cambiar", 409);
+    }
+    if (!canTouch(by, comment.status)) throw feedNotFound();
+    const target = statusFor(action);
+    const at = now();
+    const detached = await repo.inTransaction(async (t) => {
+      if (!(await repo.setCommentStatus(id, target, at, t, comment.status))) throw changedMeanwhile("comment");
+      const out = action === "delete" ? await repo.detachCommentUploads(id, t) : [];
+      await repo.closeReportsForTarget("comment", id, action === "restore" ? "dismissed" : "resolved", resolverOf(by), at, t);
+      await repo.recomputeCommentCount(comment.postId, t);
+      await audit(
+        by,
+        `feed_comment_${action}`,
+        { type: "comment", id, authorUserId: comment.authorUserId },
+        { commentId: id, postId: comment.postId, authorUserId: comment.authorUserId, from: comment.status, to: target },
+        t,
+      );
+      return out;
+    });
+    deleteFromImgurLater(detached);
+  };
+
+  // ---------- moderadores del feed (app) ----------
+
+  /**
+   * Moderador de la app: cuenta activa, con fila en FeedModerators (leída de la base en cada
+   * llamada, sin caché) y sin suspensión vigente. Se vuelve a chequear acá aunque la ruta ya
+   * tenga el middleware requireFeedModerator.
+   */
+  const moderatorFor = async (userId: number): Promise<Viewer> => {
+    const viewer = await viewerFor(userId);
+    if (!(await repo.isFeedModerator(userId))) throw feedNotModerator();
+    const ban = await repo.activeBan(userId, now());
+    if (ban) throw feedBanned(ban.until);
+    return viewer;
+  };
+
+  /** Desde la app un moderador no modera a otro moderador (eso lo decide un admin en el panel). */
+  const assertNotProtected = async (moderatorId: number, authorUserId: number) => {
+    if (authorUserId !== moderatorId && (await repo.isFeedModerator(authorUserId))) {
+      throw new FeedError(ERROR_CODES.FEED_MOD_PROTECTED, "No podés moderar el contenido de otro moderador: pedíselo a un admin", 403);
+    }
+  };
+
+  const canModerate = async (userId: number): Promise<boolean> =>
+    (await repo.isFeedModerator(userId)) && !(await repo.activeBan(userId, now()));
+
+  /** Comentario visible para el moderador (y su publicación), o 404. */
+  const visibleComment = async (rawId: unknown, viewer: Viewer) => {
+    const comment = await repo.findComment(parseId(rawId));
+    if (!comment || !canSee(comment, viewer)) throw feedNotFound();
+    const post = await visiblePost(comment.postId, viewer);
+    return { comment, post };
+  };
+
+  const parseModeratorTarget = (body: unknown): { userId: number } | { username: string } => {
+    const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+    if (b.userId !== undefined && b.userId !== null && b.userId !== "") return { userId: parseId(b.userId) };
+    if (typeof b.username === "string") {
+      const username = b.username.trim().replace(/^@/, "");
+      if (username.length >= 1 && username.length <= 80 && !/[\u0000-\u001f\u007f]/.test(username)) return { username };
+    }
+    throw feedInvalid("Indicá userId o username");
+  };
+
   return {
     // ======== lectura ========
 
@@ -381,7 +579,8 @@ export const FeedService = (deps: FeedServiceDeps) => {
       const viewer = await viewerFor(userId);
       const tab = parseTab(query.tab);
       const global = await repo.findGlobalPinned();
-      return listWithPinned(viewer, { cursor: query.cursor, limit: query.limit }, tab, {}, global);
+      const page = await listWithPinned(viewer, { cursor: query.cursor, limit: query.limit }, tab, {}, global);
+      return { ...page, viewer: { canModerate: await canModerate(userId) } };
     },
 
     async userPosts(userId: number, rawTargetId: unknown, query: { cursor?: unknown; limit?: unknown }) {
@@ -754,6 +953,49 @@ export const FeedService = (deps: FeedServiceDeps) => {
       return true;
     },
 
+    // ======== moderadores del feed (app) ========
+
+    /** { canModerate } para que la app muestre las opciones; la autorización real está en mod.*. */
+    async viewerInfo(userId: number) {
+      await viewerFor(userId);
+      return { canModerate: await canModerate(userId) };
+    },
+
+    mod: {
+      async editPost(userId: number, rawId: unknown, input: unknown) {
+        const viewer = await moderatorFor(userId);
+        const post = await visiblePost(parseId(rawId), viewer);
+        await assertNotProtected(viewer.userId, post.authorUserId);
+        await moderateEditPost({ kind: "app", userId: viewer.userId }, post.id, input);
+        return hydrateOne((await repo.findPost(post.id)) as PostRow, viewer);
+      },
+
+      async deletePost(userId: number, rawId: unknown) {
+        const viewer = await moderatorFor(userId);
+        const post = await visiblePost(parseId(rawId), viewer);
+        await assertNotProtected(viewer.userId, post.authorUserId);
+        await moderatePostStatus({ kind: "app", userId: viewer.userId }, post.id, "delete");
+        return { id: post.id, deleted: true };
+      },
+
+      async editComment(userId: number, rawId: unknown, input: unknown) {
+        const viewer = await moderatorFor(userId);
+        const { comment, post } = await visibleComment(rawId, viewer);
+        await assertNotProtected(viewer.userId, comment.authorUserId);
+        await moderateEditComment({ kind: "app", userId: viewer.userId }, comment.id, input);
+        const [view] = await hydrateComments([(await repo.findComment(comment.id)) as CommentRow], viewer, post);
+        return view;
+      },
+
+      async deleteComment(userId: number, rawId: unknown) {
+        const viewer = await moderatorFor(userId);
+        const { comment } = await visibleComment(rawId, viewer);
+        await assertNotProtected(viewer.userId, comment.authorUserId);
+        await moderateCommentStatus({ kind: "app", userId: viewer.userId }, comment.id, "delete");
+        return { id: comment.id, deleted: true };
+      },
+    },
+
     // ======== admin ========
 
     admin: {
@@ -864,137 +1106,111 @@ export const FeedService = (deps: FeedServiceDeps) => {
         };
       },
 
-      /**
-       * El admin corrige el texto de una publicación ajena (y puede quitar imágenes, no agregar).
-       * No se avisa a los mencionados: sería un push a nombre del autor que el autor no mandó.
-       */
+      /** Moderación desde el panel: misma lógica que los moderadores de la app (ver moderate*). */
       async editPost(adminId: number | null, rawId: unknown, input: unknown) {
         const id = parseId(rawId);
-        const post = await repo.findPost(id);
-        if (!post) throw feedNotFound();
-        if (post.status === CONTENT_STATUS.DELETED) {
-          throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "La publicación está borrada: no se puede editar", 409);
-        }
-        const b = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-        const body = sanitizeUserText(b.body, { min: 0, max: POST_BODY_MAX, field: "El texto" });
-        const uploadIds = parseUploadIds(b.uploadIds) ?? post.imageUploadIds;
-        if (uploadIds.some((u) => !post.imageUploadIds.includes(u))) throw feedInvalid("Desde el panel solo se pueden quitar imágenes");
-        assertPostHasContent(body, uploadIds.length, post.sharedPostId !== null);
-        const linkPreviewId = await previewIdFor(body);
-        const tags = extractHashtags(body);
-        const mentions = await mentionedUsers(body, post.authorUserId);
-        const at = now();
-        const detached = await repo.inTransaction(async (t) => {
-          const locked = await repo.findPost(id, t, true);
-          if (!locked || locked.status === CONTENT_STATUS.DELETED) {
-            throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "La publicación cambió mientras tanto: recargá", 409);
-          }
-          const out = await repo.detachUploads(id, uploadIds, t);
-          await repo.updatePostContent(id, { body, uploadIds, linkPreviewId, now: at }, t);
-          await repo.replaceHashtags(id, tags, t);
-          await repo.replaceMentions({ postId: id }, mentions.map((m) => m.userId), at, t);
-          if (adminId !== null) {
-            await repo.appendAudit(
-              adminId,
-              "feed_post_edit",
-              { postId: id, authorUserId: post.authorUserId, previousBody: post.body, body, removedUploadIds: out.map((u) => u.id) },
-              t,
-            );
-          }
-          return out;
-        });
-        deleteFromImgurLater(detached);
+        await moderateEditPost({ kind: "panel", adminId }, id, input);
         return hydrateOne((await repo.findPost(id)) as PostRow, null);
       },
 
       async editComment(adminId: number | null, rawId: unknown, input: unknown) {
         const id = parseId(rawId);
-        const comment = await repo.findComment(id);
-        if (!comment) throw feedNotFound();
-        if (comment.status === CONTENT_STATUS.DELETED) {
-          throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "El comentario está borrado: no se puede editar", 409);
-        }
-        const b = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-        const body = sanitizeUserText(b.body, { min: 0, max: COMMENT_BODY_MAX, field: "El comentario" });
-        if (b.removeImage !== undefined && typeof b.removeImage !== "boolean") throw feedInvalid("removeImage debe ser true o false");
-        const removeImage = b.removeImage === true;
-        const hasImage = (await repo.uploadsForComments([id])).has(id);
-        assertCommentHasContent(body, hasImage && !removeImage);
-        const mentions = await mentionedUsers(body, comment.authorUserId);
-        const at = now();
-        const detached = await repo.inTransaction(async (t) => {
-          await repo.updateCommentBody(id, body, at, t);
-          await repo.replaceMentions({ commentId: id }, mentions.map((m) => m.userId), at, t);
-          const out = removeImage ? await repo.detachCommentUploads(id, t) : [];
-          if (adminId !== null) {
-            await repo.appendAudit(
-              adminId,
-              "feed_comment_edit",
-              {
-                commentId: id,
-                postId: comment.postId,
-                authorUserId: comment.authorUserId,
-                previousBody: comment.body,
-                body,
-                removedUploadIds: out.map((u) => u.id),
-              },
-              t,
-            );
-          }
-          return out;
-        });
-        deleteFromImgurLater(detached);
+        await moderateEditComment({ kind: "panel", adminId }, id, input);
+        const comment = (await repo.findComment(id)) as CommentRow;
         const post = (await repo.findPost(comment.postId)) as PostRow;
-        return (await hydrateComments([(await repo.findComment(id)) as CommentRow], null, post))[0];
+        return (await hydrateComments([comment], null, post))[0];
       },
 
       async setPostStatus(adminId: number | null, rawId: unknown, action: "hide" | "restore" | "delete") {
         const id = parseId(rawId);
-        const post = await repo.findPost(id);
-        if (!post) throw feedNotFound();
-        if (post.status === CONTENT_STATUS.DELETED) {
-          throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "La publicación está borrada: no se puede cambiar", 409);
-        }
-        const target = action === "hide" ? CONTENT_STATUS.HIDDEN_ADMIN : action === "restore" ? CONTENT_STATUS.VISIBLE : CONTENT_STATUS.DELETED;
-        const at = now();
-        await repo.inTransaction(async (t) => {
-          if (!(await repo.setPostStatus(id, target, at, t, post.status))) {
-            throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "La publicación cambió mientras tanto: recargá", 409);
-          }
-          await repo.closeReportsForTarget("post", id, action === "restore" ? "dismissed" : "resolved", adminId, at, t);
-          if (post.sharedPostId !== null) await repo.recomputeShareCount(post.sharedPostId, t);
-          if (adminId !== null) {
-            await repo.appendAudit(adminId, `feed_post_${action}`, { postId: id, authorUserId: post.authorUserId, from: post.status, to: target }, t);
-          }
-        });
-        if (action === "delete") deleteFromImgurLater(await repo.uploadsOfPost(id));
+        await moderatePostStatus({ kind: "panel", adminId }, id, action);
         return hydrateOne((await repo.findPost(id)) as PostRow, null);
       },
 
       async setCommentStatus(adminId: number | null, rawId: unknown, action: "hide" | "restore" | "delete") {
         const id = parseId(rawId);
-        const comment = await repo.findComment(id);
-        if (!comment) throw feedNotFound();
-        if (comment.status === CONTENT_STATUS.DELETED) {
-          throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "El comentario está borrado: no se puede cambiar", 409);
-        }
-        const target = action === "hide" ? CONTENT_STATUS.HIDDEN_ADMIN : action === "restore" ? CONTENT_STATUS.VISIBLE : CONTENT_STATUS.DELETED;
-        const at = now();
-        const detached = await repo.inTransaction(async (t) => {
-          if (!(await repo.setCommentStatus(id, target, at, t, comment.status))) {
-            throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "El comentario cambió mientras tanto: recargá", 409);
-          }
-          const out = action === "delete" ? await repo.detachCommentUploads(id, t) : [];
-          await repo.closeReportsForTarget("comment", id, action === "restore" ? "dismissed" : "resolved", adminId, at, t);
-          await repo.recomputeCommentCount(comment.postId, t);
-          if (adminId !== null) {
-            await repo.appendAudit(adminId, `feed_comment_${action}`, { commentId: id, postId: comment.postId, authorUserId: comment.authorUserId, from: comment.status, to: target }, t);
-          }
-          return out;
-        });
-        deleteFromImgurLater(detached);
+        await moderateCommentStatus({ kind: "panel", adminId }, id, action);
+        const comment = (await repo.findComment(id)) as CommentRow;
         const post = (await repo.findPost(comment.postId)) as PostRow;
-        return (await hydrateComments([(await repo.findComment(id)) as CommentRow], null, post))[0];
+        return (await hydrateComments([comment], null, post))[0];
+      },
+
+      // ---- moderadores del feed (usuarios de la app) ----
+
+      async moderators() {
+        const rows = await repo.listFeedModerators();
+        const users = await repo.findUsers(rows.map((r) => r.userId));
+        return rows.map((r) => {
+          const a = authorView(users.get(r.userId), r.userId);
+          return {
+            userId: r.userId,
+            username: a.username,
+            displayName: a.displayName,
+            avatar: a.avatar,
+            active: users.get(r.userId)?.status === true,
+            createdBy: r.createdBy,
+            createdAt: r.createdAt.toISOString(),
+          };
+        });
+      },
+
+      /** Solo rol Admin del panel (la ruta usa requireAdminRole). Idempotente. */
+      async addModerator(adminId: number | null, body: unknown) {
+        const target = parseModeratorTarget(body);
+        const userId = "userId" in target ? target.userId : await repo.findUserIdByUsername(target.username);
+        if (userId === null) throw feedNotFound();
+        const user = (await repo.findUsers([userId])).get(userId);
+        if (!user || user.status !== true) throw feedNotFound();
+        const added = await repo.inTransaction(async (t) => {
+          const created = await repo.addFeedModerator({ userId, createdBy: adminId, now: now() }, t);
+          if (created && adminId !== null) await repo.appendAudit(adminId, "feed_moderator_add", { userId, username: user.username }, t);
+          return created;
+        });
+        const a = authorView(user, userId);
+        return { userId, username: a.username, displayName: a.displayName, added, alreadyModerator: !added };
+      },
+
+      async removeModerator(adminId: number | null, rawUserId: unknown) {
+        const userId = parseId(rawUserId);
+        const removed = await repo.inTransaction(async (t) => {
+          const gone = await repo.removeFeedModerator(userId, t);
+          if (gone && adminId !== null) await repo.appendAudit(adminId, "feed_moderator_remove", { userId }, t);
+          return gone;
+        });
+        if (!removed) throw feedNotFound();
+        return { userId, removed: true };
+      },
+
+      /** Historial de lo que hicieron los moderadores desde la app. */
+      async moderationLog(query: { limit?: unknown; offset?: unknown }) {
+        const limit = parseLimit(query.limit, 50, 100);
+        const offsetRaw = query.offset;
+        if (offsetRaw !== undefined && offsetRaw !== "" && (typeof offsetRaw !== "string" || !/^[0-9]{1,6}$/.test(offsetRaw))) {
+          throw feedInvalid("offset inválido");
+        }
+        const offset = offsetRaw ? Number(offsetRaw) : 0;
+        const rows = await repo.listModerationLog(limit, offset);
+        const users = await repo.findUsers(rows.flatMap((r) => (r.authorUserId === null ? [r.moderatorUserId] : [r.moderatorUserId, r.authorUserId])));
+        const lite = (id: number | null) => {
+          if (id === null) return null;
+          const a = authorView(users.get(id), id);
+          return { userId: id, username: a.username, displayName: a.displayName };
+        };
+        return {
+          items: rows.map((r) => ({
+            id: r.id,
+            source: r.source,
+            action: r.action,
+            targetType: r.targetType,
+            targetId: r.targetId,
+            moderator: lite(r.moderatorUserId),
+            author: lite(r.authorUserId),
+            payload: r.payload,
+            createdAt: r.createdAt.toISOString(),
+          })),
+          limit,
+          offset,
+        };
       },
 
       async dismissReport(adminId: number | null, rawId: unknown) {
