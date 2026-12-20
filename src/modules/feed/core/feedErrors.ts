@@ -24,3 +24,6 @@ export const feedBanned = (until: Date | null) =>
     403,
     { until: until ? until.toISOString() : null },
   );
+
+export const feedNotModerator = () =>
+  new FeedError(ERROR_CODES.FEED_NOT_MODERATOR, "Solo los moderadores del feed pueden hacer esto", 403);

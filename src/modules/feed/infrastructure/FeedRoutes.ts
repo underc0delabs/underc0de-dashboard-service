@@ -7,6 +7,8 @@ import { clientIp } from "../../../middlewares/clientIp.js";
 import { jwtOrAppKeyAuth } from "../../../middlewares/JwtOrAppKeyAuth.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
 import { requireAdmin } from "../../../middlewares/RequireAdmin.js";
+import { requireAdminRole } from "../../../middlewares/RequireAdminRole.js";
+import { requireFeedModerator } from "../../../middlewares/RequireFeedModerator.js";
 import { createSimpleWindowRateLimiter } from "../../../middlewares/simpleApiRateLimiter.js";
 import { getActorId } from "../../connections/infrastructure/controllers/ConnectionControllers.js";
 import type { INotificationDispatcher } from "../../notifications/core/NotificationDispatcher.js";
@@ -141,7 +143,12 @@ export const previewImageHandler = (images: IPreviewImageService): RequestHandle
     });
 };
 
-export const buildFeedRouter = (auth: RequestHandler, service: IFeedService, previewImages?: IPreviewImageService): Router => {
+export const buildFeedRouter = (
+  auth: RequestHandler,
+  service: IFeedService,
+  previewImages?: IPreviewImageService,
+  isFeedModerator: (userId: number) => Promise<boolean> = async () => false,
+): Router => {
   const router = Router();
 
   const reads = userLimiter("reads", MINUTE, 120);
@@ -167,6 +174,7 @@ export const buildFeedRouter = (auth: RequestHandler, service: IFeedService, pre
 
   // ---------- app ----------
   router.get("/feed", auth, reads, appHandler((id, req) => service.feed(id, req.query), "Feed"));
+  router.get("/feed/viewer", auth, reads, appHandler((id) => service.viewerInfo(id), "Permisos en el feed"));
   router.get("/feed/users/search", auth, search, appHandler((id, req) => service.searchUsers(id, req.query.q), "Usuarios"));
   router.get(
     "/feed/users/:userId/posts",
@@ -229,6 +237,19 @@ export const buildFeedRouter = (auth: RequestHandler, service: IFeedService, pre
       .catch((error) => sendError(res, error));
   });
 
+  // ---------- moderadores del feed (app) ----------
+  // Límite antes del chequeo de rol: también frena a quien pruebe las rutas sin serlo.
+  // El servicio vuelve a validar el rol (moderatorFor) además del middleware.
+  const mod = [auth, userLimiter("mod", HOUR, 60), requireFeedModerator(isFeedModerator)];
+  router.patch("/feed/mod/posts/:id", mod, appHandler((id, req) => service.mod.editPost(id, req.params.id, req.body), "Publicación moderada"));
+  router.delete("/feed/mod/posts/:id", mod, appHandler((id, req) => service.mod.deletePost(id, req.params.id), "Publicación borrada por moderación"));
+  router.patch("/feed/mod/comments/:id", mod, appHandler((id, req) => service.mod.editComment(id, req.params.id, req.body), "Comentario moderado"));
+  router.delete(
+    "/feed/mod/comments/:id",
+    mod,
+    appHandler((id, req) => service.mod.deleteComment(id, req.params.id), "Comentario borrado por moderación"),
+  );
+
   // ---------- panel ----------
   const admin = [auth, requireAdmin];
   const a = service.admin;
@@ -251,6 +272,15 @@ export const buildFeedRouter = (auth: RequestHandler, service: IFeedService, pre
   router.delete("/feed/admin/posts/:id/global-pin", admin, adminHandler((adminId, req) => a.globalPin(adminId, req.params.id, false), "Desfijada"));
   router.get("/feed/admin/bans", admin, adminHandler((_, req) => a.bans(req.query), "Suspensiones"));
   router.post("/feed/admin/bans", admin, adminHandler((adminId, req) => a.createBan(adminId, req.body), "Usuario suspendido"));
+  // Ver: editores y admins. Dar o quitar el rol: solo rol Admin (es dar permisos a otra persona).
+  router.get("/feed/admin/moderators", admin, adminHandler(() => a.moderators(), "Moderadores del feed"));
+  router.post("/feed/admin/moderators", [auth, requireAdminRole], adminHandler((adminId, req) => a.addModerator(adminId, req.body), "Moderador agregado"));
+  router.delete(
+    "/feed/admin/moderators/:userId",
+    [auth, requireAdminRole],
+    adminHandler((adminId, req) => a.removeModerator(adminId, req.params.userId), "Moderador quitado"),
+  );
+  router.get("/feed/admin/moderation-log", admin, adminHandler((_, req) => a.moderationLog(req.query), "Historial de moderación"));
   router.post("/feed/admin/bans/:id/lift", admin, adminHandler((adminId, req) => a.liftBan(adminId, req.params.id), "Suspensión levantada"));
 
   return router;
@@ -273,6 +303,7 @@ const getFeedRoutes = (dependencyManager: DependencyManager) => {
     jwtOrAppKeyAuth(jwtValidator) as unknown as RequestHandler,
     service,
     PreviewImageService(FeedPreviewImageStore()),
+    (userId) => repo.isFeedModerator(userId),
   );
 };
 

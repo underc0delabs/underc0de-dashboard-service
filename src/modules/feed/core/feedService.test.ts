@@ -22,6 +22,8 @@ const makeWorld = () => {
   const reactions = new Map<string, string>();
   const reactionMeta = new Map<string, { id: number; createdAt: Date }>();
   const audits: Array<{ adminId: number; action: string; payload: Record<string, unknown> }> = [];
+  const moderators = new Map<number, { id: number; userId: number; createdBy: number | null; createdAt: Date }>();
+  const modLogs: Array<{ id: number; moderatorUserId: number; source: string; action: string; targetType: string; targetId: number; authorUserId: number | null; payload: any; createdAt: Date }> = [];
   let seq = 100;
   let clock = Date.parse("2026-12-13T12:00:00Z");
   const now = () => new Date((clock += 1000));
@@ -262,6 +264,22 @@ const makeWorld = () => {
     appendAudit: async (adminId: number, action: string, payload: Record<string, unknown>) => {
       audits.push({ adminId, action, payload });
     },
+    isFeedModerator: async (id: number) => moderators.has(id),
+    listFeedModerators: async () => [...moderators.values()],
+    addFeedModerator: async (input: { userId: number; createdBy: number | null; now: Date }) => {
+      if (moderators.has(input.userId)) return false;
+      moderators.set(input.userId, { id: ++seq, userId: input.userId, createdBy: input.createdBy, createdAt: input.now });
+      return true;
+    },
+    removeFeedModerator: async (userId: number) => moderators.delete(userId),
+    findUserIdByUsername: async (name: string) => {
+      const found = [...users.values()].filter((u) => u.username.toLowerCase() === name.toLowerCase());
+      return found.length === 1 ? found[0].id : null;
+    },
+    appendModerationLog: async (input: any) => {
+      modLogs.push({ id: ++seq, source: "app", moderatorUserId: input.moderatorUserId, action: input.action, targetType: input.targetType, targetId: input.targetId, authorUserId: input.authorUserId, payload: input.payload, createdAt: input.now });
+    },
+    listModerationLog: async (limit: number, offset: number) => [...modLogs].reverse().slice(offset, offset + limit),
     reportedTargets: async (status: string) => {
       const seen = new Map<string, { targetType: string; targetId: number }>();
       for (const r of [...reports].reverse()) if (r.status === status) seen.set(`${r.targetType}:${r.targetId}`, { targetType: r.targetType, targetId: r.targetId });
@@ -288,7 +306,7 @@ const makeWorld = () => {
     now,
     logger: { warn: () => undefined },
   });
-  return { service, addUser, users, linked, blocks, friends, posts, comments, uploads, reports, bans, pushes, repo, audits };
+  return { service, addUser, users, linked, blocks, friends, posts, comments, uploads, reports, bans, pushes, repo, audits, moderators, modLogs };
 };
 
 const code = (c: string, status?: number) => (e: any) => e.code === c && (status === undefined || e.status === status);
@@ -732,4 +750,133 @@ test("menciones por handle: usuarios con espacios se mencionan con _; en comenta
   const found = await w.service.searchUsers(3, "enzo");
   assert.deepEqual(found, [{ userId: 2, username: "Enzo_aosa", handle: "Enzo_aosa", displayName: "Enzo aosa", avatar: null }]);
   assert.ok(!JSON.stringify(found).includes("@"), "nada de emails");
+});
+
+// ---------------- moderadores del feed (app) ----------------
+
+const modWorld = async () => {
+  const w = makeWorld();
+  w.addUser(1, "ANTRAX");
+  w.addUser(2, "beto");
+  w.addUser(3, "carla");
+  w.addUser(4, "dani");
+  await w.service.admin.addModerator(7, { userId: 1 });
+  const post = await w.service.createPost(2, { body: "post de beto" });
+  const comment = await w.service.createComment(3, String(post.id), { body: "comentario de carla" });
+  return { w, post, comment };
+};
+
+test("moderación app: un usuario común recibe 403 UC-FEED-014 en todas las acciones y no cambia nada", async () => {
+  const { w, post, comment } = await modWorld();
+  for (const call of [
+    () => w.service.mod.editPost(3, String(post.id), { body: "hackeado" }),
+    () => w.service.mod.deletePost(3, String(post.id)),
+    () => w.service.mod.editComment(2, String(comment.id), { body: "hackeado" }),
+    () => w.service.mod.deleteComment(4, String(comment.id)),
+  ]) {
+    await assert.rejects(call(), code("UC-FEED-014", 403));
+  }
+  assert.equal(w.posts.get(post.id)!.body, "post de beto");
+  assert.equal(w.posts.get(post.id)!.status, "visible");
+  assert.equal(w.comments.get(comment.id)!.body, "comentario de carla");
+  assert.equal(w.comments.get(comment.id)!.status, "visible");
+  assert.equal(w.modLogs.length, 0);
+  assert.deepEqual(await w.service.viewerInfo(3), { canModerate: false });
+  assert.equal((await w.service.feed(3, {})).viewer.canModerate, false);
+});
+
+test("moderación app: el moderador edita y borra lo ajeno; queda en su log con origen app y sin push", async () => {
+  const { w, post, comment } = await modWorld();
+  assert.deepEqual(await w.service.viewerInfo(1), { canModerate: true });
+  assert.equal((await w.service.feed(1, {})).viewer.canModerate, true);
+  const pushes = w.pushes.length;
+  const edited = await w.service.mod.editPost(1, String(post.id), { body: "moderado @carla" });
+  assert.equal(edited.body, "moderado @carla");
+  assert.equal(edited.canEdit, false, "la vista es la del moderador, no la del admin");
+  assert.equal((edited as any).status, undefined, "no se filtran campos del panel");
+  assert.equal(w.pushes.length, pushes, "editar moderando no avisa a mencionados");
+  const log = w.modLogs.at(-1)!;
+  assert.deepEqual([log.moderatorUserId, log.source, log.action, log.targetType, log.targetId, log.authorUserId], [1, "app", "feed_post_edit", "post", post.id, 2]);
+  assert.equal(log.payload.previousBody, "post de beto");
+  assert.ok(w.audits.every((a) => a.action === "feed_moderator_add"), "AdminMemberAudits es solo del panel");
+  await assert.rejects(w.service.mod.editPost(1, String(post.id), { body: "x", uploadIds: [999] }), (e: any) => e.status === 400);
+
+  const ec = await w.service.mod.editComment(1, String(comment.id), { body: "comentario moderado" });
+  assert.equal(ec.body, "comentario moderado");
+  assert.equal(w.modLogs.at(-1)!.action, "feed_comment_edit");
+
+  w.reports.push({ id: 500, reporterUserId: 4, targetType: "comment", targetId: comment.id, reason: "spam", note: null, status: "open", resolvedBy: null, resolvedAt: null, createdAt: new Date() } as any);
+  assert.deepEqual(await w.service.mod.deleteComment(1, String(comment.id)), { id: comment.id, deleted: true });
+  assert.equal(w.comments.get(comment.id)!.status, "deleted");
+  assert.equal(w.reports.find((r) => r.id === 500)!.status, "resolved", "sus denuncias se cierran");
+  assert.equal(w.modLogs.at(-1)!.action, "feed_comment_delete");
+
+  assert.deepEqual(await w.service.mod.deletePost(1, String(post.id)), { id: post.id, deleted: true });
+  assert.equal(w.posts.get(post.id)!.status, "deleted");
+  assert.equal(w.modLogs.at(-1)!.action, "feed_post_delete");
+  // Lo borrado ya no se toca (ni se "restaura" editando).
+  await assert.rejects(w.service.mod.editPost(1, String(post.id), { body: "y" }), code("UC-FEED-404", 404));
+  await assert.rejects(w.service.mod.deletePost(1, String(post.id)), code("UC-FEED-404", 404));
+
+  const history = await w.service.admin.moderationLog({});
+  assert.equal(history.items.length, 4);
+  assert.equal(history.items[0].moderator!.username, "ANTRAX");
+  assert.equal(history.items[0].author!.username, "beto");
+});
+
+test("moderación app: solo lo visible para el moderador; no modera a otro moderador; suspendido o quitado pierde el rol al instante", async () => {
+  const { w, post, comment } = await modWorld();
+  // Oculto por el panel: desde la app es 404 (no se revela).
+  w.posts.get(post.id)!.status = "hidden_admin";
+  await assert.rejects(w.service.mod.deletePost(1, String(post.id)), code("UC-FEED-404", 404));
+  await assert.rejects(w.service.mod.editComment(1, String(comment.id), { body: "x" }), code("UC-FEED-404", 404), "comentario de un post oculto");
+  w.posts.get(post.id)!.status = "visible";
+  // Bloqueo entre moderador y autor: 404.
+  w.blocks.push([1, 3]);
+  await assert.rejects(w.service.mod.deleteComment(1, String(comment.id)), code("UC-FEED-404", 404));
+  w.blocks.length = 0;
+  // Otro moderador: 403 UC-FEED-015; el panel sí puede.
+  await w.service.admin.addModerator(7, { username: "beto" });
+  await assert.rejects(w.service.mod.editPost(1, String(post.id), { body: "x" }), code("UC-FEED-015", 403));
+  await assert.rejects(w.service.mod.deletePost(1, String(post.id)), code("UC-FEED-015", 403));
+  await w.service.admin.editPost(7, String(post.id), { body: "el panel sí" });
+  // Lo propio con las rutas de moderación también queda en el log.
+  const own = await w.service.createPost(1, { body: "mío" });
+  await w.service.mod.editPost(1, String(own.id), { body: "mío editado" });
+  // Suspendido: 403 con until y canModerate false.
+  w.bans.push({ id: 1, userId: 1, until: null, reason: "x", createdBy: 7, createdAt: new Date(), liftedAt: null });
+  await assert.rejects(w.service.mod.deleteComment(1, String(comment.id)), code("UC-FEED-403", 403));
+  assert.deepEqual(await w.service.viewerInfo(1), { canModerate: false });
+  w.bans.length = 0;
+  // Quitado en el panel: 403 en la llamada siguiente.
+  await w.service.admin.removeModerator(7, "1");
+  await assert.rejects(w.service.mod.deleteComment(1, String(comment.id)), code("UC-FEED-014", 403));
+  assert.equal(w.comments.get(comment.id)!.status, "visible");
+  // Cuenta desactivada: 401 aunque siga en la tabla.
+  await w.service.admin.addModerator(7, { userId: 1 });
+  w.users.get(1)!.status = false;
+  await assert.rejects(w.service.mod.deleteComment(1, String(comment.id)), (e: any) => e.status === 401);
+});
+
+test("panel: alta y baja de moderadores por id o username, idempotente, auditada; nada de esto existe para la app", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ANTRAX");
+  w.addUser(5, "Inactivo", { active: false });
+  const added = await w.service.admin.addModerator(7, { username: "@antrax" });
+  assert.deepEqual([added.userId, added.added], [1, true]);
+  assert.equal((await w.service.admin.addModerator(7, { userId: "1" })).alreadyModerator, true);
+  assert.equal(w.audits.filter((a) => a.action === "feed_moderator_add").length, 1);
+  await assert.rejects(w.service.admin.addModerator(7, { userId: 5 }), code("UC-FEED-404"), "cuenta inactiva");
+  await assert.rejects(w.service.admin.addModerator(7, { username: "nadie" }), code("UC-FEED-404"));
+  await assert.rejects(w.service.admin.addModerator(7, {}), code("UC-FEED-001"));
+  await assert.rejects(w.service.admin.addModerator(7, { userId: "1 OR 1=1" }), (e: any) => e.status === 400);
+  const list = await w.service.admin.moderators();
+  assert.deepEqual(list.map((m) => [m.userId, m.username, m.createdBy]), [[1, "ANTRAX", 7]]);
+  assert.deepEqual(await w.service.admin.removeModerator(7, "1"), { userId: 1, removed: true });
+  await assert.rejects(w.service.admin.removeModerator(7, "1"), code("UC-FEED-404"));
+  assert.equal(w.audits.at(-1)!.action, "feed_moderator_remove");
+  // La API de la app no tiene forma de escribir FeedModerators: solo admin.* lo hace.
+  const appMethods = Object.keys(w.service).filter((k) => k !== "admin");
+  assert.ok(!appMethods.some((k) => /moderator/i.test(k)), appMethods.join(","));
+  assert.deepEqual(Object.keys(w.service.mod).sort(), ["deleteComment", "deletePost", "editComment", "editPost"]);
 });
