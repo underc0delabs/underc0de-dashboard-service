@@ -2,13 +2,14 @@
  * Limpieza de imágenes del feed que ya no usa nadie (job feedUploadsCleanup, cada hora).
  *
  * Candidatas (ver isCleanupCandidate; el SQL de FeedUploadsCleanupStore hace lo mismo):
- * - subida con POST /feed/images y nunca publicada: postId null y más de 24 h;
+ * - subida con POST /feed/images y nunca usada: postId y commentId null y más de 24 h;
  * - de una publicación borrada (por el autor o por un admin): status deleted;
+ * - de un comentario borrado, o de un comentario de una publicación borrada;
  * - sacada de una publicación al editarla: ya viene marcada (discardedAt) desde el edit.
  *
  * Dos pasos por corrida, en lotes chicos:
- * 1. markDiscardable: marca discardedAt (y suelta el postId) de forma atómica. Una fila
- *    marcada ya no se puede asociar a una publicación (claimUploads lo exige), así que
+ * 1. markDiscardable: marca discardedAt (y suelta postId/commentId) de forma atómica. Una
+ *    fila marcada ya no se puede asociar a una publicación ni a un comentario, así que
  *    no hay carrera entre "la borro de Imgur" y "alguien la publica justo ahora".
  * 2. Por cada marcada: imgurClient.remove(deleteHash) y, solo si Imgur dijo que sí (o ya
  *    no tenía deleteHash), se borra la fila. Si Imgur falla queda para la próxima corrida
@@ -23,11 +24,17 @@ export type CleanupCandidateInput = {
   discardedAt: Date | null;
   /** status de la publicación de postId (null si no hay publicación). */
   postStatus: string | null;
+  commentId?: number | null;
+  /** status del comentario de commentId y de su publicación (null si no hay comentario). */
+  commentStatus?: string | null;
+  commentPostStatus?: string | null;
 };
 
 /** ¿Hay que marcar esta fila para borrarla? (las ya marcadas no se vuelven a marcar). */
 export const isCleanupCandidate = (u: CleanupCandidateInput, now: Date): boolean => {
   if (u.discardedAt) return false;
+  const commentId = u.commentId ?? null;
+  if (commentId !== null) return u.commentStatus === "deleted" || u.commentPostStatus === "deleted";
   if (u.postId === null) return now.getTime() - u.createdAt.getTime() > ORPHAN_UPLOAD_MAX_AGE_MS;
   return u.postStatus === "deleted";
 };

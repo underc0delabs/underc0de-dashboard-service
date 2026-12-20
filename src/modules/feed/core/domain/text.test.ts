@@ -71,3 +71,11 @@ test("extractFirstUrl: el primer link http(s) sin la puntuación final", () => {
 test("escapeLike escapa los comodines", () => {
   assert.equal(escapeLike("a_b%c\\"), "a\\_b\\%c\\\\");
 });
+
+test("mentionHandle: sin espacios en los bordes y los internos como _", async () => {
+  const { mentionHandle } = await import("./text.js");
+  assert.equal(mentionHandle("Enzo aosa"), "Enzo_aosa");
+  assert.equal(mentionHandle(" ultara "), "ultara");
+  assert.equal(mentionHandle("Germán  Diaz"), "Germán_Diaz");
+  assert.equal(mentionHandle("ANTRAX"), "ANTRAX");
+});

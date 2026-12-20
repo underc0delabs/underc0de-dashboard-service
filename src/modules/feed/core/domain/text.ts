@@ -129,5 +129,14 @@ export const resolveMentions = (
   return out;
 };
 
+/**
+ * Handle para mencionar: el username sin espacios de los bordes y con los espacios internos
+ * como "_" ("Enzo aosa" → "Enzo_aosa"). Muchos usuarios vienen del foro con espacios en
+ * el nombre y "@Enzo aosa" no se puede escribir como una sola palabra. El backend resuelve
+ * tanto el username exacto como este handle (el exacto gana si chocan), siempre a un id.
+ * Debe coincidir con el SQL de FeedRepository (regexp_replace(btrim(username), '[[:space:]]+', '_', 'g')).
+ */
+export const mentionHandle = (username: string): string => username.trim().replace(/\s+/g, "_");
+
 /** Escapa % _ y \ para usar el texto dentro de un LIKE (con ESCAPE '\'). */
 export const escapeLike = (value: string): string => value.replace(/[\\%_]/g, (c) => `\\${c}`);

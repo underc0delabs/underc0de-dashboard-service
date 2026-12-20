@@ -3,6 +3,7 @@ import { toPublicProfile } from "../../connections/core/helpers/publicProfile.js
 import type { CommentRow, IFeedRepository, PostRow, UploadRow, UserLite } from "../infrastructure/feedRepository.js";
 import { decodeCursor, encodeCursor, paginate, parseLimit } from "./domain/cursor.js";
 import {
+  assertCommentHasContent,
   assertPostHasContent,
   banUntil,
   canDeleteComment,
@@ -11,6 +12,7 @@ import {
   emptyReactionCounts,
   isViewable,
   parseBanInput,
+  parseCommentUploadId,
   parseId,
   parseOptionalId,
   parseReaction,
@@ -29,6 +31,7 @@ import {
   extractFirstUrl,
   extractHashtags,
   extractMentionCandidates,
+  mentionHandle,
   normalizeTag,
   POST_BODY_MAX,
   resolveMentions,
@@ -44,7 +47,8 @@ import { MAX_URL_LENGTH } from "./linkPreview/urlPolicy.js";
 
 export type Viewer = { userId: number; blockedUserIds: Set<number> };
 
-type AuthorView = { userId: number; username: string; displayName: string; avatar: string | null; isPro: boolean };
+/** handle: lo que se escribe para mencionarlo (@handle), sin espacios. */
+type AuthorView = { userId: number; username: string; handle: string; displayName: string; avatar: string | null; isPro: boolean };
 
 export type FeedPostView = {
   id: number;
@@ -74,6 +78,8 @@ export type FeedCommentView = {
   parentCommentId: number | null;
   author: AuthorView;
   body: string;
+  /** Una imagen como máximo (mismo formato que las de las publicaciones). */
+  image: { uploadId: number; url: string; width: number; height: number } | null;
   mentions: Array<{ username: string; userId: number }>;
   createdAt: string;
   editedAt: string | null;
@@ -90,9 +96,16 @@ const SEARCH_LIMIT = 8;
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 const authorView = (u: UserLite | undefined, userId: number): AuthorView => {
-  if (!u) return { userId, username: "", displayName: "", avatar: null, isPro: false };
+  if (!u) return { userId, username: "", handle: "", displayName: "", avatar: null, isPro: false };
   const p = toPublicProfile(u);
-  return { userId: p.id, username: p.username, displayName: p.displayName || p.username, avatar: p.avatarUrl, isPro: p.isPro };
+  return {
+    userId: p.id,
+    username: p.username,
+    handle: mentionHandle(p.username),
+    displayName: p.displayName || p.username,
+    avatar: p.avatarUrl,
+    isPro: p.isPro,
+  };
 };
 
 export type FeedServiceDeps = {
@@ -201,17 +214,23 @@ export const FeedService = (deps: FeedServiceDeps) => {
   ): Promise<FeedCommentView[]> => {
     if (!rows.length) return [];
     const all = [...rows, ...(replies?.list ?? [])];
-    const [users, mentions] = await Promise.all([
+    const [users, mentions, images] = await Promise.all([
       repo.findUsers(all.map((c) => c.authorUserId)),
       repo.mentionsFor("comment", all.map((c) => c.id)),
+      repo.uploadsForComments(all.map((c) => c.id)),
     ]);
     const build = (c: CommentRow): FeedCommentView => {
+      const img = images.get(c.id);
       const view: FeedCommentView = {
         id: c.id,
         postId: c.postId,
         parentCommentId: c.parentCommentId,
         author: authorView(users.get(c.authorUserId), c.authorUserId),
         body: c.body,
+        image:
+          img && img.userId === c.authorUserId && !img.discardedAt
+            ? { uploadId: img.id, url: img.url, width: img.width, height: img.height }
+            : null,
         mentions: (mentions.get(c.id) ?? [])
           .filter((m) => viewer === null || !viewer.blockedUserIds.has(m.userId))
           .map((m) => ({ username: m.username, userId: m.userId })),
@@ -267,7 +286,10 @@ export const FeedService = (deps: FeedServiceDeps) => {
     const candidates = extractMentionCandidates(body);
     if (!candidates.length) return [];
     const found = await repo.findActiveUsersByLowerUsernames([...new Set(candidates.flat())]);
-    const byName = new Map(found.map((u) => [u.username.toLowerCase(), u]));
+    // Por handle ("enzo_aosa") y por username exacto; si chocan, gana el username exacto.
+    const byName = new Map<string, { userId: number; username: string }>();
+    for (const u of found) byName.set(mentionHandle(u.username).toLowerCase(), { userId: u.userId, username: mentionHandle(u.username) });
+    for (const u of found) byName.set(u.username.toLowerCase(), { userId: u.userId, username: mentionHandle(u.username) });
     return resolveMentions(candidates, byName, selfId);
   };
 
@@ -281,6 +303,7 @@ export const FeedService = (deps: FeedServiceDeps) => {
         u &&
         u.userId === userId &&
         !u.discardedAt &&
+        (u.commentId ?? null) === null &&
         (u.postId === null || (postId !== null && u.postId === postId))
       );
     });
@@ -388,7 +411,8 @@ export const FeedService = (deps: FeedServiceDeps) => {
       const users = await repo.searchUsersByPrefix(viewer.userId, escapeLike(q), SEARCH_LIMIT);
       return users.map((u) => {
         const a = authorView(u, u.id);
-        return { userId: a.userId, username: a.username, displayName: a.displayName, avatar: a.avatar };
+        // username = handle: la app (también la 4.1.0) inserta "@" + username al elegir.
+        return { userId: a.userId, username: a.handle, handle: a.handle, displayName: a.displayName, avatar: a.avatar };
       });
     },
 
@@ -563,30 +587,46 @@ export const FeedService = (deps: FeedServiceDeps) => {
       const viewer = await writerFor(userId);
       const post = await visiblePost(parseId(rawPostId), viewer);
       const b = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-      const body = sanitizeUserText(b.body, { min: 1, max: COMMENT_BODY_MAX, field: "El comentario" });
+      // Texto opcional si viene una imagen (como en las publicaciones).
+      const body = sanitizeUserText(b.body, { min: 0, max: COMMENT_BODY_MAX, field: "El comentario" });
+      const uploadId = parseCommentUploadId(b.uploadId);
+      assertCommentHasContent(body, uploadId !== null);
       const rawParent = parseOptionalId(b.parentCommentId);
       let parent: CommentRow | null = null;
+      let direct: CommentRow | null = null;
       if (rawParent !== null) {
-        const direct = await repo.findComment(rawParent);
+        direct = await repo.findComment(rawParent);
         if (!direct || direct.postId !== post.id || !canSee(direct, viewer)) throw feedNotFound();
         const topId = resolveReplyParentId(direct);
         parent = topId === direct.id ? direct : await repo.findComment(topId);
         if (!parent || parent.postId !== post.id || !canSee(parent, viewer)) throw feedNotFound();
       }
+      if (uploadId !== null) await checkUploads([uploadId], viewer.userId, null);
       const mentions = (await mentionedUsers(body, viewer.userId)).filter((m) => !viewer.blockedUserIds.has(m.userId));
       const at = now();
       const commentId = await repo.inTransaction(async (t) => {
         const id = await repo.insertComment({ postId: post.id, authorUserId: viewer.userId, parentCommentId: parent?.id ?? null, body, now: at }, t);
+        // Claim atómico: si otro pedido la tomó en el medio, se aborta todo (rollback del comentario).
+        if (uploadId !== null && !(await repo.claimCommentUpload(uploadId, viewer.userId, id, t))) throw uploadsMismatch();
         await repo.replaceMentions({ commentId: id }, mentions.map((m) => m.userId), at, t);
         await repo.recomputeCommentCount(post.id, t);
         return id;
       });
 
       const actorName = await displayNameOf(viewer.userId);
+      const imageOnly = !body && uploadId !== null;
+      const base = { actorUserId: viewer.userId, actorName, postId: post.id, commentId, ...(imageOnly ? { imageOnly } : {}) };
+      // Respuesta: avisa al autor del comentario de primer nivel y, si respondió a una
+      // respuesta, también al autor de esa respuesta. El autor del post recibe feed_comment
+      // salvo que ya le llegue un feed_reply. Nunca al propio actor (lo filtra el notifier).
       const events: FeedPushEvent[] = [];
-      if (parent) events.push({ type: "feed_reply", recipientUserId: parent.authorUserId, actorUserId: viewer.userId, actorName, postId: post.id, commentId });
-      if (!parent || parent.authorUserId !== post.authorUserId) {
-        events.push({ type: "feed_comment", recipientUserId: post.authorUserId, actorUserId: viewer.userId, actorName, postId: post.id, commentId });
+      if (parent) {
+        for (const recipientUserId of new Set([parent.authorUserId, direct?.authorUserId ?? parent.authorUserId])) {
+          if (recipientUserId !== viewer.userId) events.push({ type: "feed_reply", recipientUserId, ...base });
+        }
+      }
+      if (post.authorUserId !== viewer.userId && !events.some((e) => e.recipientUserId === post.authorUserId)) {
+        events.push({ type: "feed_comment", recipientUserId: post.authorUserId, ...base });
       }
       const already = new Set(events.map((e) => e.recipientUserId));
       events.push(...mentionEvents(mentions.map((m) => m.userId).filter((id) => !already.has(id)), viewer.userId, actorName, post.id, "comment", commentId));
@@ -602,7 +642,9 @@ export const FeedService = (deps: FeedServiceDeps) => {
       const comment = await repo.findComment(parseId(rawId));
       if (!comment || comment.authorUserId !== viewer.userId || !canSee(comment, viewer)) throw feedNotFound();
       const post = await visiblePost(comment.postId, viewer);
-      const body = sanitizeUserText((input as { body?: unknown } | null)?.body, { min: 1, max: COMMENT_BODY_MAX, field: "El comentario" });
+      // La imagen no se cambia al editar (se borra y se vuelve a comentar); sí permite texto vacío si la tiene.
+      const body = sanitizeUserText((input as { body?: unknown } | null)?.body, { min: 0, max: COMMENT_BODY_MAX, field: "El comentario" });
+      assertCommentHasContent(body, (await repo.uploadsForComments([comment.id])).has(comment.id));
       const mentions = (await mentionedUsers(body, viewer.userId)).filter((m) => !viewer.blockedUserIds.has(m.userId));
       const at = now();
       const previous = await repo.inTransaction(async (t) => {
@@ -621,10 +663,12 @@ export const FeedService = (deps: FeedServiceDeps) => {
       if (!comment || !canSee(comment, viewer)) throw feedNotFound();
       const post = await visiblePost(comment.postId, viewer);
       if (!canDeleteComment(viewer.userId, comment, post)) throw feedNotFound();
-      await repo.inTransaction(async (t) => {
-        await repo.setCommentStatus(comment.id, CONTENT_STATUS.DELETED, now(), t, CONTENT_STATUS.VISIBLE);
+      const detached = await repo.inTransaction(async (t) => {
+        if (!(await repo.setCommentStatus(comment.id, CONTENT_STATUS.DELETED, now(), t, CONTENT_STATUS.VISIBLE))) return [];
         await repo.recomputeCommentCount(post.id, t);
+        return repo.detachCommentUploads(comment.id, t);
       });
+      deleteFromImgurLater(detached);
       return { id: comment.id, deleted: true };
     },
 
@@ -787,7 +831,7 @@ export const FeedService = (deps: FeedServiceDeps) => {
               reason: x.reason,
               createdAt: x.createdAt.toISOString(),
               reporter: u ? { userId: u.id, username: u.username } : null,
-              snippet: snippet(x.targetType === "post" ? posts.get(x.targetId)?.body : comments.get(x.targetId)?.body),
+              snippet: snippet(x.targetType === "post" ? posts.get(x.targetId)?.body : comments.get(x.targetId)?.body) || (x.targetType === "comment" ? "(imagen)" : ""),
             };
           }),
         };
@@ -843,21 +887,36 @@ export const FeedService = (deps: FeedServiceDeps) => {
         if (comment.status === CONTENT_STATUS.DELETED) {
           throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "El comentario está borrado: no se puede editar", 409);
         }
-        const body = sanitizeUserText((input as { body?: unknown } | null)?.body, { min: 1, max: COMMENT_BODY_MAX, field: "El comentario" });
+        const b = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+        const body = sanitizeUserText(b.body, { min: 0, max: COMMENT_BODY_MAX, field: "El comentario" });
+        if (b.removeImage !== undefined && typeof b.removeImage !== "boolean") throw feedInvalid("removeImage debe ser true o false");
+        const removeImage = b.removeImage === true;
+        const hasImage = (await repo.uploadsForComments([id])).has(id);
+        assertCommentHasContent(body, hasImage && !removeImage);
         const mentions = await mentionedUsers(body, comment.authorUserId);
         const at = now();
-        await repo.inTransaction(async (t) => {
+        const detached = await repo.inTransaction(async (t) => {
           await repo.updateCommentBody(id, body, at, t);
           await repo.replaceMentions({ commentId: id }, mentions.map((m) => m.userId), at, t);
+          const out = removeImage ? await repo.detachCommentUploads(id, t) : [];
           if (adminId !== null) {
             await repo.appendAudit(
               adminId,
               "feed_comment_edit",
-              { commentId: id, postId: comment.postId, authorUserId: comment.authorUserId, previousBody: comment.body, body },
+              {
+                commentId: id,
+                postId: comment.postId,
+                authorUserId: comment.authorUserId,
+                previousBody: comment.body,
+                body,
+                removedUploadIds: out.map((u) => u.id),
+              },
               t,
             );
           }
+          return out;
         });
+        deleteFromImgurLater(detached);
         const post = (await repo.findPost(comment.postId)) as PostRow;
         return (await hydrateComments([(await repo.findComment(id)) as CommentRow], null, post))[0];
       },
@@ -894,16 +953,19 @@ export const FeedService = (deps: FeedServiceDeps) => {
         }
         const target = action === "hide" ? CONTENT_STATUS.HIDDEN_ADMIN : action === "restore" ? CONTENT_STATUS.VISIBLE : CONTENT_STATUS.DELETED;
         const at = now();
-        await repo.inTransaction(async (t) => {
+        const detached = await repo.inTransaction(async (t) => {
           if (!(await repo.setCommentStatus(id, target, at, t, comment.status))) {
             throw new FeedError(ERROR_CODES.FEED_CANNOT_RESTORE, "El comentario cambió mientras tanto: recargá", 409);
           }
+          const out = action === "delete" ? await repo.detachCommentUploads(id, t) : [];
           await repo.closeReportsForTarget("comment", id, action === "restore" ? "dismissed" : "resolved", adminId, at, t);
           await repo.recomputeCommentCount(comment.postId, t);
           if (adminId !== null) {
             await repo.appendAudit(adminId, `feed_comment_${action}`, { commentId: id, postId: comment.postId, authorUserId: comment.authorUserId, from: comment.status, to: target }, t);
           }
+          return out;
         });
+        deleteFromImgurLater(detached);
         const post = (await repo.findPost(comment.postId)) as PostRow;
         return (await hydrateComments([(await repo.findComment(id)) as CommentRow], null, post))[0];
       },
