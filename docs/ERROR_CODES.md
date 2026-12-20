@@ -49,6 +49,9 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-WAL-004 | El link de descarga del pase de Apple venció o ya se usó (pedir uno nuevo desde la app) |
 | UC-WAL-005 | El web service de actualizaciones de PassKit está apagado (`APPLE_WALLET_UPDATES_ENABLED`) |
 | UC-SRV-500 | Error interno: buscar la ref en el log para ver el stack |
+| UC-VER-400 | `GET /app/latest-version`: `platform` falta o no es `ios`/`android` |
+| UC-VER-429 | `GET /app/latest-version`: demasiados pedidos desde la misma IP |
+| UC-VER-503 | `GET /app/latest-version`: no se pudo armar la respuesta |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)
 
