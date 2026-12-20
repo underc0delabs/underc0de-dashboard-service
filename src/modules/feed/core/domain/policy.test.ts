@@ -8,8 +8,12 @@ import {
   isViewable,
   parseBanInput,
   parseId,
+  emptyReactionCounts,
   parseReaction,
+  parseReactionFilter,
   parseReportInput,
+  REACTIONS,
+  reactionCountsView,
   parseUploadIds,
   pinnedMark,
   resolveReplyParentId,
@@ -93,6 +97,40 @@ test("reacciones válidas", () => {
   assert.equal(parseReaction("fire"), "fire");
   assert.throws(() => parseReaction("love"), code("UC-FEED-008"));
   assert.throws(() => parseReaction(undefined), code("UC-FEED-008"));
+  for (const ok of ["up", "fire", "wow", "ok", "heart", "laugh", "oh", "sad", "angry", "clap"]) {
+    assert.equal(parseReaction(ok), ok);
+  }
+  for (const bad of ["UP", " up", "up ", "toString", "__proto__", "constructor", "👍", 1, null, {}, ["up"], "x".repeat(9)]) {
+    assert.throws(() => parseReaction(bad), code("UC-FEED-008"));
+  }
+});
+
+test("reacciones: las 4 originales siguen primero y todas entran en VARCHAR(8)", () => {
+  assert.deepEqual(REACTIONS.slice(0, 4), ["up", "fire", "wow", "ok"]);
+  assert.equal(new Set(REACTIONS).size, REACTIONS.length);
+  for (const r of REACTIONS) assert.ok(/^[a-z]{1,8}$/.test(r), r);
+  const empty = emptyReactionCounts();
+  assert.deepEqual(Object.keys(empty), [...REACTIONS]);
+  assert.ok(Object.values(empty).every((n) => n === 0));
+});
+
+test("conteos: solo claves conocidas y números válidos", () => {
+  const view = reactionCountsView({ up: 2, heart: 1, bogus: 9, __proto__: 3, sad: -1, clap: 1.5 } as any);
+  assert.equal(view.up, 2);
+  assert.equal(view.heart, 1);
+  assert.equal(view.sad, 0);
+  assert.equal(view.clap, 0);
+  assert.equal((view as any).bogus, undefined);
+  assert.deepEqual(Object.keys(view), [...REACTIONS]);
+  assert.deepEqual(reactionCountsView(undefined), emptyReactionCounts());
+});
+
+test("filtro de quién reaccionó", () => {
+  assert.equal(parseReactionFilter(undefined), null);
+  assert.equal(parseReactionFilter(""), null);
+  assert.equal(parseReactionFilter("laugh"), "laugh");
+  assert.throws(() => parseReactionFilter("love"), code("UC-FEED-008"));
+  assert.throws(() => parseReactionFilter(["up"]), code("UC-FEED-008"));
 });
 
 test("reportes: tipo, motivo, id y nota de hasta 300", () => {

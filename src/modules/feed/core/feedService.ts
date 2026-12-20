@@ -9,16 +9,18 @@ import {
   canDeleteComment,
   CONTENT_STATUS,
   CONTENT_STATUSES,
-  emptyReactionCounts,
+  isReaction,
   isViewable,
   parseBanInput,
   parseCommentUploadId,
   parseId,
   parseOptionalId,
   parseReaction,
+  parseReactionFilter,
   parseReportInput,
   parseUploadIds,
   pinnedMark,
+  reactionCountsView,
   REPORT_STATUSES,
   resolveReplyParentId,
   resolveShareTargetId,
@@ -94,6 +96,12 @@ const REPLIES_PREVIEW = 3;
 const SEARCH_LIMIT = 8;
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+
+/** Reacción propia tal como sale de la base: solo si es una clave conocida. */
+const mineReaction = (raw: string | undefined): string | null => (isReaction(raw) ? raw : null);
+
+/** Quién reaccionó: solo datos públicos del perfil (como el autor de un comentario). */
+export type FeedReactorView = { user: AuthorView; reaction: string };
 
 const authorView = (u: UserLite | undefined, userId: number): AuthorView => {
   if (!u) return { userId, username: "", handle: "", displayName: "", avatar: null, isPro: false };
@@ -189,7 +197,7 @@ export const FeedService = (deps: FeedServiceDeps) => {
         sharedPost,
         createdAt: p.createdAt.toISOString(),
         editedAt: iso(p.editedAt),
-        reactions: { counts: { ...emptyReactionCounts(), ...(counts.get(p.id) ?? {}) }, mine: mine.get(p.id) ?? null },
+        reactions: { counts: reactionCountsView(counts.get(p.id)), mine: mineReaction(mine.get(p.id)) },
         commentCount: p.commentCount,
         shareCount: p.shareCount,
         pinned: pinnedMark(p),
@@ -332,7 +340,7 @@ export const FeedService = (deps: FeedServiceDeps) => {
 
   const reactionState = async (postId: number, userId: number) => {
     const [counts, mine] = await Promise.all([repo.reactionCounts([postId]), repo.myReactions([postId], userId)]);
-    return { counts: { ...emptyReactionCounts(), ...(counts.get(postId) ?? {}) }, mine: mine.get(postId) ?? null };
+    return { counts: reactionCountsView(counts.get(postId)), mine: mineReaction(mine.get(postId)) };
   };
 
   // ---------- listas ----------
@@ -414,6 +422,25 @@ export const FeedService = (deps: FeedServiceDeps) => {
         // username = handle: la app (también la 4.1.0) inserta "@" + username al elegir.
         return { userId: a.userId, username: a.handle, handle: a.handle, displayName: a.displayName, avatar: a.avatar };
       });
+    },
+
+    /**
+     * Quién reaccionó a una publicación visible, lo más reciente primero. Sin bloqueados
+     * (en ninguna dirección) ni cuentas inactivas. ?reaction= filtra por una clave.
+     */
+    async reactors(userId: number, rawPostId: unknown, query: { cursor?: unknown; limit?: unknown; reaction?: unknown }) {
+      const viewer = await viewerFor(userId);
+      const post = await visiblePost(parseId(rawPostId), viewer);
+      const reaction = parseReactionFilter(query.reaction);
+      const cursor = decodeCursor(query.cursor);
+      const limit = parseLimit(query.limit);
+      const rows = await repo.listReactors({ viewerId: viewer.userId, postId: post.id, reaction, cursor, limit });
+      const { page, nextCursor } = paginate(rows, limit);
+      const users = await repo.findUsers(page.map((r) => r.userId));
+      const items: FeedReactorView[] = page
+        .filter((r) => isReaction(r.reaction) && !viewer.blockedUserIds.has(r.userId))
+        .map((r) => ({ user: authorView(users.get(r.userId), r.userId), reaction: r.reaction }));
+      return { items, nextCursor };
     },
 
     async comments(userId: number, rawPostId: unknown, query: { cursor?: unknown; limit?: unknown }) {
