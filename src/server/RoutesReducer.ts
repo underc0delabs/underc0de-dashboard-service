@@ -31,6 +31,7 @@ import getReferralRoutes from "../modules/referrals/infrastructure/routes/Referr
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
 import getWalletRoutes from "../modules/wallet/infrastructure/routes/WalletRoutes.js"
 import { CommunityStatsRoute } from "../routes/CommunityStatsRoute.js"
+import { AppVersionRoute } from "../routes/AppVersionRoute.js"
 import { ProSummaryRoute } from "../routes/ProSummaryRoute.js"
 import { ProWhatsappGroupRoute } from "../routes/ProWhatsappGroupRoute.js"
 import getFeedRoutes from "../modules/feed/infrastructure/FeedRoutes.js"
@@ -68,6 +69,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getChallengeRoutes(dependencyManager))
     app.use(prefix, getPartnerL2Routes(dependencyManager))
     app.use(prefix, CommunityStatsRoute(dependencyManager))
+    app.use(prefix, AppVersionRoute())
     app.use(prefix, ProSummaryRoute())
     app.use(prefix, ProWhatsappGroupRoute(dependencyManager))
     app.use(prefix, getEmailCampaignRoutes(dependencyManager))
