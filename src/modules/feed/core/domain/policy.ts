@@ -143,6 +143,23 @@ export const isViewable = (
 export const shouldAutoHide = (status: string, distinctOpenReporters: number): boolean =>
   status === CONTENT_STATUS.VISIBLE && distinctOpenReporters >= AUTO_HIDE_REPORTERS;
 
+/**
+ * uploadId de un comentario o respuesta: una sola imagen. undefined/null → sin imagen.
+ * Solo números (como uploadIds de las publicaciones): "12" o 1.5 no pasan.
+ */
+export const parseCommentUploadId = (raw: unknown): number | null => {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw <= 0 || raw > 2147483647) {
+    throw new FeedError(ERROR_CODES.FEED_INVALID_UPLOADS, "uploadId inválido", 400);
+  }
+  return raw;
+};
+
+/** Un comentario necesita texto o imagen. */
+export const assertCommentHasContent = (body: string, hasImage: boolean): void => {
+  if (!body && !hasImage) throw feedInvalid("El comentario no puede estar vacío");
+};
+
 /** Compartir un compartido comparte el original (un solo nivel). */
 export const resolveShareTargetId = (target: { id: number; sharedPostId: number | null }): number =>
   target.sharedPostId ?? target.id;

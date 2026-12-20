@@ -36,3 +36,26 @@ test("no avisa al propio actor ni entre bloqueados; 1 cada 10 min por destinatar
   assert.equal(sent.length, 4);
   assert.ok(!sent.some((r) => r.body.includes("comentario:")));
 });
+
+test("solo imagen: el cuerpo lo dice; nunca incluye el texto", () => {
+  assert.equal(feedPushBody({ type: "feed_reply", actorName: "Carbunco", imageOnly: true }), "Carbunco respondió tu comentario con una imagen");
+  assert.equal(feedPushBody({ type: "feed_comment", actorName: "Carbunco", imageOnly: true }), "Carbunco comentó tu publicación con una imagen");
+  assert.equal(feedPushBody({ type: "feed_reply", actorName: "Carbunco" }), "Carbunco respondió tu comentario");
+});
+
+test("si el envío falla, el anti-spam no se come el aviso", async () => {
+  let fail = true;
+  const sent: DispatchRequest[] = [];
+  const notifier = FeedNotifier({
+    dispatch: async (r) => {
+      if (fail) throw new Error("fcm caído");
+      sent.push(r);
+    },
+    isBlockedBetween: async () => false,
+    now: () => 5_000_000,
+  });
+  await assert.rejects(notifier.send({ ...base, type: "feed_reply" }));
+  fail = false;
+  assert.equal(await notifier.send({ ...base, type: "feed_reply" }), true);
+  assert.equal(sent.length, 1);
+});

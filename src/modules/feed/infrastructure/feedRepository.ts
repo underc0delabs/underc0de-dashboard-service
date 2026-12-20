@@ -5,6 +5,10 @@ import type { PreviewMeta } from "../core/linkPreview/htmlMeta.js";
 import type { LinkPreviewStore, StoredPreview } from "../core/linkPreview/linkPreviewService.js";
 import type { CachedPreviewImage, PreviewImageStore } from "../core/linkPreview/previewImage.js";
 import type { DiscardedUpload, UploadsCleanupStore } from "../core/images/uploadsCleanup.js";
+import { mentionHandle } from "../core/domain/text.js";
+
+/** Handle de mención en SQL: igual que mentionHandle() (ver core/domain/text.ts). */
+const HANDLE_SQL = (col: string) => `lower(regexp_replace(btrim(${col}), '[[:space:]]+', '_', 'g'))`;
 
 /**
  * SQL del feed. Postgres 9.2: sin ON CONFLICT, FILTER, LATERAL, JSONB ni SKIP LOCKED.
@@ -59,6 +63,8 @@ export type UploadRow = {
   height: number;
   imgurDeleteHash: string | null;
   postId: number | null;
+  /** Comentario o respuesta que la usa (una imagen por comentario). Nunca a la vez que postId. */
+  commentId?: number | null;
   /** En cola para borrarse (job feedUploadsCleanup): ya no se puede publicar. */
   discardedAt?: Date | null;
 };
@@ -139,6 +145,18 @@ const toComment = (r: any): CommentRow => ({
   createdAt: toDate(r.createdAt) as Date,
   updatedAt: toDate(r.updatedAt) as Date,
   authorActive: r.authorActive === true,
+});
+
+const toUpload = (r: any): UploadRow => ({
+  id: Number(r.id),
+  userId: Number(r.userId),
+  url: r.url,
+  width: Number(r.width),
+  height: Number(r.height),
+  imgurDeleteHash: r.imgurDeleteHash ?? null,
+  postId: r.postId == null ? null : Number(r.postId),
+  commentId: r.commentId == null ? null : Number(r.commentId),
+  discardedAt: toDate(r.discardedAt),
 });
 
 const toReport = (r: any): ReportRow => ({
@@ -232,21 +250,31 @@ export const FeedRepository = () => ({
     return out;
   },
 
+  /** Usuarios activos cuyo username o handle (sin espacios) coincide, en minúsculas. */
   async findActiveUsersByLowerUsernames(names: string[]): Promise<Array<{ userId: number; username: string }>> {
     if (!names.length) return [];
     const rows = await select<any>(
-      `SELECT id, username FROM "Users" WHERE status = true AND lower(username) IN (:names)`,
+      `SELECT id, username FROM "Users" WHERE status = true
+        AND (lower(username) IN (:names) OR ${HANDLE_SQL("username")} IN (:names)) LIMIT 100`,
       { names },
     );
     return rows.map((r) => ({ userId: Number(r.id), username: String(r.username) }));
   },
 
+  /**
+   * Autocompletado de menciones: prefijo del username, del handle, del nombre, del apellido
+   * o de "nombre apellido". Primero los que coinciden por usuario. Solo datos públicos.
+   */
   async searchUsersByPrefix(viewerId: number, prefixLike: string, limit: number): Promise<UserLite[]> {
+    const like = (expr: string) => `${expr} LIKE :prefix ESCAPE '\\'`;
+    const byUser = `(${like("lower(u.username)")} OR ${like(HANDLE_SQL("u.username"))})`;
+    const fullName = `lower(btrim(coalesce(u.name, '') || ' ' || coalesce(u.lastname, '')))`;
     const rows = await select<any>(
       `SELECT u.id, u.username, u.name, u.lastname, u.avatar, u.is_pro, u.status FROM "Users" u
-        WHERE u.status = true AND u.id <> :viewerId AND lower(u.username) LIKE :prefix ESCAPE '\\'
+        WHERE u.status = true AND u.id <> :viewerId
+          AND (${byUser} OR ${like("lower(btrim(u.name))")} OR ${like("lower(btrim(u.lastname))")} OR ${like(fullName)})
           AND ${notBlocked("u.id")}
-        ORDER BY lower(u.username) ASC LIMIT :limit`,
+        ORDER BY CASE WHEN ${byUser} THEN 0 ELSE 1 END, lower(u.username) ASC LIMIT :limit`,
       { viewerId, prefix: `${prefixLike}%`, limit },
     );
     return rows.map((r) => ({ ...r, id: Number(r.id), status: true }));
@@ -516,20 +544,57 @@ export const FeedRepository = () => ({
   async findUploads(ids: number[], t?: Tx): Promise<UploadRow[]> {
     if (!ids.length) return [];
     const rows = await select<any>(
-      `SELECT id, "userId", url, width, height, "imgurDeleteHash", "postId", "discardedAt" FROM "FeedUploads" WHERE id IN (:ids)`,
+      `SELECT id, "userId", url, width, height, "imgurDeleteHash", "postId", "commentId", "discardedAt" FROM "FeedUploads" WHERE id IN (:ids)`,
       { ids },
       t,
     );
-    return rows.map((r) => ({
-      id: Number(r.id),
-      userId: Number(r.userId),
-      url: r.url,
-      width: Number(r.width),
-      height: Number(r.height),
-      imgurDeleteHash: r.imgurDeleteHash ?? null,
-      postId: r.postId == null ? null : Number(r.postId),
-      discardedAt: toDate(r.discardedAt),
-    }));
+    return rows.map(toUpload);
+  },
+
+  /** Imagen (vigente) de cada comentario: commentId → upload. */
+  async uploadsForComments(commentIds: number[], t?: Tx): Promise<Map<number, UploadRow>> {
+    const out = new Map<number, UploadRow>();
+    const unique = [...new Set(commentIds)];
+    if (!unique.length) return out;
+    const rows = await select<any>(
+      `SELECT id, "userId", url, width, height, "imgurDeleteHash", "postId", "commentId", "discardedAt" FROM "FeedUploads"
+        WHERE "commentId" IN (:ids) AND "discardedAt" IS NULL ORDER BY id ASC`,
+      { ids: unique },
+      t,
+    );
+    for (const r of rows) {
+      const u = toUpload(r);
+      if (u.commentId != null && !out.has(u.commentId)) out.set(u.commentId, u);
+    }
+    return out;
+  },
+
+  /**
+   * Asigna UN upload a un comentario SOLO si es del usuario, no lo usa ninguna publicación
+   * ni otro comentario y no está en cola de borrado. Atómico: dos pedidos con el mismo
+   * upload no pueden ganar los dos (el segundo UPDATE reevalúa el WHERE y no toca nada).
+   */
+  async claimCommentUpload(uploadId: number, userId: number, commentId: number, t: Tx): Promise<boolean> {
+    const rows = await select<any>(
+      `UPDATE "FeedUploads" SET "commentId" = :commentId
+        WHERE id = :uploadId AND "userId" = :userId AND "postId" IS NULL AND "commentId" IS NULL
+          AND "discardedAt" IS NULL RETURNING id`,
+      { uploadId, userId, commentId },
+      t,
+    );
+    return rows.length === 1;
+  },
+
+  /** Suelta la imagen de un comentario (borrado o moderado) y la deja en cola para Imgur. */
+  async detachCommentUploads(commentId: number, t: Tx): Promise<UploadRow[]> {
+    const rows = await select<any>(
+      `UPDATE "FeedUploads" SET "commentId" = NULL, "discardedAt" = NOW()
+        WHERE "commentId" = :commentId AND "discardedAt" IS NULL
+        RETURNING id, "userId", url, width, height, "imgurDeleteHash", "postId", "commentId", "discardedAt"`,
+      { commentId },
+      t,
+    );
+    return rows.map(toUpload);
   },
 
   async uploadsOfPost(postId: number): Promise<UploadRow[]> {
@@ -539,14 +604,14 @@ export const FeedRepository = () => ({
 
   /**
    * Asigna uploads a la publicación SOLO si son del usuario y están libres (o ya eran de
-   * esta publicación). Devuelve cuántos quedaron asignados: si no son todos, se aborta.
+   * esta publicación) y no los usa un comentario. Devuelve cuántos quedaron asignados: si no son todos, se aborta.
    */
   async claimUploads(ids: number[], userId: number, postId: number, t: Tx): Promise<number> {
     if (!ids.length) return 0;
     const rows = await select<any>(
       `UPDATE "FeedUploads" SET "postId" = :postId
         WHERE id IN (:ids) AND "userId" = :userId AND ("postId" IS NULL OR "postId" = :postId)
-          AND "discardedAt" IS NULL RETURNING id`,
+          AND "commentId" IS NULL AND "discardedAt" IS NULL RETURNING id`,
       { ids, userId, postId },
       t,
     );
@@ -627,7 +692,9 @@ export const FeedRepository = () => ({
     for (const r of rows) {
       const key = Number(r.targetId);
       const list = out.get(key) ?? [];
-      list.push({ userId: Number(r.id), username: String(r.username) });
+      // Se devuelve el handle: es lo que quedó escrito en el texto ("@Enzo_aosa") y lo que la
+      // app (también la 4.1.0) busca para pintar el link.
+      list.push({ userId: Number(r.id), username: mentionHandle(String(r.username)) });
       out.set(key, list);
     }
     return out;
@@ -995,19 +1062,25 @@ export const FeedPreviewImageStore = (): PreviewImageStore => ({
 export const FeedUploadsCleanupStore = (): UploadsCleanupStore => ({
   async markDiscardable(cutoff: Date, now: Date, limit: number) {
     // Mismo criterio que isCleanupCandidate. El WHERE de afuera se vuelve a evaluar sobre
-    // la versión vigente de cada fila: si una publicación la tomó mientras tanto, no se marca.
+    // la versión vigente de cada fila: si una publicación o un comentario la tomó mientras
+    // tanto, no se marca.
     const rows = await select<any>(
-      `UPDATE "FeedUploads" SET "discardedAt" = :now, "postId" = NULL
+      `UPDATE "FeedUploads" SET "discardedAt" = :now, "postId" = NULL, "commentId" = NULL
         WHERE id IN (
             SELECT u.id FROM "FeedUploads" u
               LEFT JOIN "FeedPosts" p ON p.id = u."postId"
+              LEFT JOIN "FeedComments" c ON c.id = u."commentId"
+              LEFT JOIN "FeedPosts" cp ON cp.id = c."postId"
              WHERE u."discardedAt" IS NULL
-               AND ((u."postId" IS NULL AND u."createdAt" < :cutoff) OR p.status = :deleted)
+               AND ((u."postId" IS NULL AND u."commentId" IS NULL AND u."createdAt" < :cutoff)
+                 OR p.status = :deleted OR c.status = :deleted OR cp.status = :deleted)
              ORDER BY u.id
              LIMIT :limit)
           AND "discardedAt" IS NULL
-          AND (("postId" IS NULL AND "createdAt" < :cutoff)
-            OR "postId" IN (SELECT id FROM "FeedPosts" WHERE status = :deleted))
+          AND (("postId" IS NULL AND "commentId" IS NULL AND "createdAt" < :cutoff)
+            OR "postId" IN (SELECT id FROM "FeedPosts" WHERE status = :deleted)
+            OR "commentId" IN (SELECT c2.id FROM "FeedComments" c2 JOIN "FeedPosts" p2 ON p2.id = c2."postId"
+                                WHERE c2.status = :deleted OR p2.status = :deleted))
         RETURNING id`,
       { now, cutoff, limit, deleted: "deleted" },
     );

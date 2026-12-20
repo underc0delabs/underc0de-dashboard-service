@@ -41,6 +41,15 @@ test("isCleanupCandidate: las ya marcadas no se vuelven a marcar", () => {
   assert.equal(isCleanupCandidate(row({ postId: 3, postStatus: "deleted", discardedAt: ago(HOUR) }), NOW), false);
 });
 
+test("isCleanupCandidate: imagen de comentario: solo si el comentario o su publicación se borró", () => {
+  const old = ago(100 * HOUR);
+  assert.equal(isCleanupCandidate(row({ commentId: 7, commentStatus: "visible", commentPostStatus: "visible", createdAt: old }), NOW), false);
+  assert.equal(isCleanupCandidate(row({ commentId: 7, commentStatus: "hidden_admin", commentPostStatus: "visible", createdAt: old }), NOW), false);
+  assert.equal(isCleanupCandidate(row({ commentId: 7, commentStatus: "deleted", commentPostStatus: "visible", createdAt: ago(HOUR) }), NOW), true);
+  assert.equal(isCleanupCandidate(row({ commentId: 7, commentStatus: "visible", commentPostStatus: "deleted", createdAt: ago(HOUR) }), NOW), true);
+  assert.equal(isCleanupCandidate(row({ commentId: 7, commentStatus: "deleted", discardedAt: ago(HOUR) }), NOW), false);
+});
+
 test("orphanCutoff es ahora menos 24 h", () => {
   assert.equal(orphanCutoff(NOW).getTime(), NOW.getTime() - ORPHAN_UPLOAD_MAX_AGE_MS);
 });

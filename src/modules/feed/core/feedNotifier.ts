@@ -12,6 +12,8 @@ export type FeedPushEvent = {
   commentId?: number | null;
   /** Solo para feed_mention: dónde fue la mención. */
   where?: "post" | "comment";
+  /** Comentario o respuesta sin texto, solo con imagen. */
+  imageOnly?: boolean;
 };
 
 const oneLine = (text: string, max: number) => {
@@ -21,13 +23,14 @@ const oneLine = (text: string, max: number) => {
 };
 
 /** Cuerpo corto, sin el texto del comentario ni de la publicación. */
-export const feedPushBody = (e: Pick<FeedPushEvent, "type" | "actorName" | "where">): string => {
+export const feedPushBody = (e: Pick<FeedPushEvent, "type" | "actorName" | "where" | "imageOnly">): string => {
   const name = oneLine(e.actorName || "Alguien", 60) || "Alguien";
+  const withImage = e.imageOnly ? " con una imagen" : "";
   switch (e.type) {
     case "feed_comment":
-      return `${name} comentó tu publicación`;
+      return `${name} comentó tu publicación${withImage}`;
     case "feed_reply":
-      return `${name} respondió tu comentario`;
+      return `${name} respondió tu comentario${withImage}`;
     case "feed_share":
       return `${name} compartió tu publicación`;
     case "feed_mention":
@@ -86,8 +89,15 @@ export const FeedNotifier = (deps: {
     if (e.recipientUserId === e.actorUserId) return false;
     if (await deps.isBlockedBetween(e.recipientUserId, e.actorUserId)) return false;
     const at = now();
-    if (!shouldSend(`${e.recipientUserId}:${e.postId}:${e.type}`, at)) return false;
-    await deps.dispatch(buildFeedPush(e, at));
+    const key = `${e.recipientUserId}:${e.postId}:${e.type}`;
+    if (!shouldSend(key, at)) return false;
+    try {
+      await deps.dispatch(buildFeedPush(e, at));
+    } catch (error) {
+      // Si el envío falló, el anti-spam no cuenta este intento: el próximo aviso sale.
+      if (lastSent.get(key) === at) lastSent.delete(key);
+      throw error;
+    }
     return true;
   };
 

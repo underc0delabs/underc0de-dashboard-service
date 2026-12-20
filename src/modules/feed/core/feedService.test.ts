@@ -42,8 +42,11 @@ const makeWorld = () => {
     isBlockedBetween: async (a: number, b: number) => isBlocked(a, b),
     findUsers: async (ids: number[]) => new Map(ids.filter((i) => users.has(i)).map((i) => [i, users.get(i)!])),
     findActiveUsersByLowerUsernames: async (names: string[]) =>
-      [...users.values()].filter((u) => u.status && names.includes(u.username.toLowerCase())).map((u) => ({ userId: u.id, username: u.username })),
-    searchUsersByPrefix: async () => [],
+      [...users.values()]
+        .filter((u) => u.status && (names.includes(u.username.toLowerCase()) || names.includes(u.username.trim().replace(/\s+/g, "_").toLowerCase())))
+        .map((u) => ({ userId: u.id, username: u.username })),
+    searchUsersByPrefix: async (viewerId: number, prefix: string) =>
+      [...users.values()].filter((u) => u.status && u.id !== viewerId && `${u.username} ${u.name}`.toLowerCase().includes(prefix.replace(/\\/g, ""))),
     activeBan: async (userId: number, at: Date) =>
       bans.find((b) => b.userId === userId && !b.liftedAt && (b.until === null || b.until > at)) ?? null,
     findPost: async (id: number) => (posts.has(id) ? withAuthor(posts.get(id)!) : null),
@@ -123,7 +126,7 @@ const makeWorld = () => {
     },
     insertUpload: async (input: any) => {
       const id = ++seq;
-      uploads.set(id, { id, userId: input.userId, url: input.url, width: input.width, height: input.height, imgurDeleteHash: input.deleteHash, postId: null });
+      uploads.set(id, { id, userId: input.userId, url: input.url, width: input.width, height: input.height, imgurDeleteHash: input.deleteHash, postId: null, commentId: null, discardedAt: null });
       return id;
     },
     findUploads: async (ids: number[]) => ids.filter((i) => uploads.has(i)).map((i) => ({ ...uploads.get(i)! })),
@@ -132,7 +135,7 @@ const makeWorld = () => {
       let n = 0;
       for (const id of ids) {
         const u = uploads.get(id);
-        if (u && u.userId === userId && (u.postId === null || u.postId === postId)) {
+        if (u && u.userId === userId && !u.commentId && !u.discardedAt && (u.postId === null || u.postId === postId)) {
           u.postId = postId;
           n += 1;
         }
@@ -145,6 +148,19 @@ const makeWorld = () => {
       return out;
     },
     clearDeleteHash: async () => undefined,
+    claimCommentUpload: async (id: number, userId: number, commentId: number) => {
+      const u = uploads.get(id);
+      if (!u || u.userId !== userId || u.postId !== null || u.commentId || u.discardedAt) return false;
+      u.commentId = commentId;
+      return true;
+    },
+    uploadsForComments: async (ids: number[]) =>
+      new Map([...uploads.values()].filter((u) => u.commentId && ids.includes(u.commentId) && !u.discardedAt).map((u) => [u.commentId!, { ...u }])),
+    detachCommentUploads: async (commentId: number) => {
+      const out = [...uploads.values()].filter((u) => u.commentId === commentId && !u.discardedAt);
+      out.forEach((u) => Object.assign(u, { commentId: null, discardedAt: new Date() }));
+      return out.map((u) => ({ ...u }));
+    },
     findPreviews: async () => new Map(),
     replaceHashtags: async (postId: number, tags: string[]) => {
       posts.get(postId)!.hashtags = tags;
@@ -163,7 +179,7 @@ const makeWorld = () => {
       for (const m of mentions) {
         const id = (m as any)[key];
         if (!ids.includes(id)) continue;
-        out.set(id, [...(out.get(id) ?? []), { userId: m.userId, username: users.get(m.userId)!.username }]);
+        out.set(id, [...(out.get(id) ?? []), { userId: m.userId, username: users.get(m.userId)!.username.trim().replace(/\s+/g, "_") }]);
       }
       return out;
     },
@@ -225,6 +241,13 @@ const makeWorld = () => {
     appendAudit: async (adminId: number, action: string, payload: Record<string, unknown>) => {
       audits.push({ adminId, action, payload });
     },
+    reportedTargets: async (status: string) => {
+      const seen = new Map<string, { targetType: string; targetId: number }>();
+      for (const r of [...reports].reverse()) if (r.status === status) seen.set(`${r.targetType}:${r.targetId}`, { targetType: r.targetType, targetId: r.targetId });
+      return [...seen.values()];
+    },
+    reportsForTargets: async (status: string, targets: Array<{ targetType: string; targetId: number }>) =>
+      reports.filter((r) => r.status === status && targets.some((t) => t.targetType === r.targetType && t.targetId === r.targetId)),
     openReportsSummary: async (limit: number) => {
       const open = reports.filter((r) => r.status === "open");
       return {
@@ -485,4 +508,142 @@ test("admin: resumen de denuncias abiertas para la campana del panel", async () 
   assert.ok(s.latest[1].snippet.length <= 90 && s.latest[1].snippet.endsWith("…"));
   await w.service.admin.setPostStatus(9, String(post.id), "hide");
   assert.equal((await w.service.admin.reportsSummary()).openReports, 1, "al moderar se cierran sus denuncias");
+});
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), Buffer.from("IHDR"), Buffer.from([0, 0, 0, 10, 0, 0, 0, 10]), Buffer.alloc(9)]);
+
+test("comentarios con imagen: texto opcional, una imagen propia y sin usar, se lista con la imagen", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const post = await w.service.createPost(1, { body: "hola" });
+  const up = await w.service.uploadImage(2, { buffer: PNG, size: PNG.length });
+  await assert.rejects(w.service.createComment(2, String(post.id), { body: "" }), code("UC-FEED-001"), "vacío sin imagen no");
+  await assert.rejects(w.service.createComment(2, String(post.id), { body: "x", uploadId: String(up.uploadId) }), code("UC-FEED-006"), "uploadId solo número");
+  await assert.rejects(w.service.createComment(2, String(post.id), { body: "x", uploadId: [up.uploadId] }), code("UC-FEED-006"));
+  await assert.rejects(w.service.createComment(1, String(post.id), { body: "robo", uploadId: up.uploadId }), code("UC-FEED-006"), "upload ajeno (IDOR)");
+  await assert.rejects(w.service.createComment(2, String(post.id), { body: "x", uploadId: 999999 }), code("UC-FEED-006"), "inexistente");
+  const c = await w.service.createComment(2, String(post.id), { uploadId: up.uploadId });
+  assert.equal(c.body, "");
+  assert.deepEqual(c.image, { uploadId: up.uploadId, url: up.url, width: up.width, height: up.height });
+  assert.equal(w.uploads.get(up.uploadId)!.commentId, c.id);
+  // Ya usada: ni en otro comentario ni en una publicación.
+  await assert.rejects(w.service.createComment(2, String(post.id), { body: "otra", uploadId: up.uploadId }), code("UC-FEED-006"));
+  await assert.rejects(w.service.createPost(2, { body: "otra", uploadIds: [up.uploadId] }), code("UC-FEED-006"));
+  // La de una publicación tampoco se puede usar en un comentario.
+  const up2 = await w.service.uploadImage(1, { buffer: PNG, size: PNG.length });
+  await w.service.createPost(1, { body: "", uploadIds: [up2.uploadId] });
+  await assert.rejects(w.service.createComment(1, String(post.id), { body: "x", uploadId: up2.uploadId }), code("UC-FEED-006"));
+  // Respuesta con imagen.
+  const up3 = await w.service.uploadImage(1, { buffer: PNG, size: PNG.length });
+  const r = await w.service.createComment(1, String(post.id), { body: "mirá", uploadId: up3.uploadId, parentCommentId: c.id });
+  assert.equal(r.image?.uploadId, up3.uploadId);
+  const list = await w.service.comments(2, String(post.id), {});
+  assert.equal(list.items[0].image?.uploadId, up.uploadId);
+  const sinImagen = await w.service.createComment(2, String(post.id), { body: "solo texto" });
+  assert.equal(sinImagen.image, null, "app vieja: solo texto sigue andando");
+  assert.ok(!JSON.stringify([c, r, list]).includes("abcdefgh"), "nunca el deletehash");
+});
+
+test("comentario con imagen: carrera por el mismo upload, gana uno solo", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const post = await w.service.createPost(1, { body: "hola" });
+  const up = await w.service.uploadImage(2, { buffer: PNG, size: PNG.length });
+  const results = await Promise.allSettled([
+    w.service.createComment(2, String(post.id), { body: "a", uploadId: up.uploadId }),
+    w.service.createComment(2, String(post.id), { body: "b", uploadId: up.uploadId }),
+    w.service.createPost(2, { body: "c", uploadIds: [up.uploadId] }),
+  ]);
+  assert.equal(results.filter((x) => x.status === "fulfilled").length, 1);
+});
+
+test("editar y borrar comentarios con imagen; moderación la ve y la quita", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const post = await w.service.createPost(1, { body: "hola" });
+  const up = await w.service.uploadImage(2, { buffer: PNG, size: PNG.length });
+  const c = await w.service.createComment(2, String(post.id), { body: "con foto", uploadId: up.uploadId });
+  const edited = await w.service.editComment(2, String(c.id), { body: "" });
+  assert.equal(edited.body, "");
+  assert.equal(edited.image?.uploadId, up.uploadId, "editar no toca la imagen");
+  const plain = await w.service.createComment(2, String(post.id), { body: "texto" });
+  await assert.rejects(w.service.editComment(2, String(plain.id), { body: "" }), code("UC-FEED-001"));
+
+  // Panel: la ve en el listado de denuncias y la puede quitar (auditado).
+  await w.service.report(1, { targetType: "comment", targetId: c.id, reason: "abuso" });
+  const reports = await w.service.admin.reports({});
+  assert.equal((reports.items[0].content as any).image.uploadId, up.uploadId);
+  assert.equal((await w.service.admin.reportsSummary()).latest[0].snippet, "(imagen)");
+  await assert.rejects(w.service.admin.editComment(9, String(c.id), { body: "", removeImage: true }), code("UC-FEED-001"));
+  await assert.rejects(w.service.admin.editComment(9, String(c.id), { body: "x", removeImage: "si" }), code("UC-FEED-001"));
+  const mod = await w.service.admin.editComment(9, String(c.id), { body: "imagen quitada por moderación", removeImage: true });
+  assert.equal(mod.image, null);
+  assert.ok(w.uploads.get(up.uploadId)!.discardedAt, "queda en cola para borrarse de Imgur");
+  assert.deepEqual(w.audits.at(-1)!.payload.removedUploadIds, [up.uploadId]);
+
+  // Borrar (autor del post) suelta la imagen.
+  const up2 = await w.service.uploadImage(2, { buffer: PNG, size: PNG.length });
+  const c2 = await w.service.createComment(2, String(post.id), { uploadId: up2.uploadId });
+  await w.service.deleteComment(1, String(c2.id));
+  assert.equal(w.uploads.get(up2.uploadId)!.commentId, null);
+  assert.ok(w.uploads.get(up2.uploadId)!.discardedAt);
+  // Borrar desde el panel también.
+  const up3 = await w.service.uploadImage(2, { buffer: PNG, size: PNG.length });
+  const c3 = await w.service.createComment(2, String(post.id), { uploadId: up3.uploadId });
+  await w.service.admin.setCommentStatus(9, String(c3.id), "hide");
+  assert.equal(w.uploads.get(up3.uploadId)!.discardedAt, null, "ocultar no borra la imagen (se puede restaurar)");
+  await w.service.admin.setCommentStatus(9, String(c3.id), "delete");
+  assert.ok(w.uploads.get(up3.uploadId)!.discardedAt);
+});
+
+test("avisos de respuestas: autor del comentario, de la respuesta y del post, sin duplicar ni auto-aviso", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  w.addUser(3, "caro");
+  const post = await w.service.createPost(1, { body: "hola" });
+  const c1 = await w.service.createComment(2, String(post.id), { body: "primero" });
+  const r1 = await w.service.createComment(3, String(post.id), { body: "resp", parentCommentId: c1.id });
+  w.pushes.length = 0;
+  // ana (autora del post) responde a la respuesta de caro: avisa a beto y a caro, no a ana.
+  await w.service.createComment(1, String(post.id), { body: "dale", parentCommentId: r1.id });
+  assert.deepEqual(w.pushes.map((p) => `${p.type}:${p.recipientUserId}`).sort(), ["feed_reply:2", "feed_reply:3"]);
+  w.pushes.length = 0;
+  // caro responde a beto: feed_reply a beto + feed_comment a ana (autora del post).
+  const up = await w.service.uploadImage(3, { buffer: PNG, size: PNG.length });
+  await w.service.createComment(3, String(post.id), { uploadId: up.uploadId, parentCommentId: c1.id });
+  assert.deepEqual(w.pushes.map((p) => `${p.type}:${p.recipientUserId}`).sort(), ["feed_comment:1", "feed_reply:2"]);
+  assert.ok(w.pushes.every((p) => p.imageOnly === true));
+  w.pushes.length = 0;
+  // beto responde a su propio comentario en el post de ana: solo ana.
+  await w.service.createComment(2, String(post.id), { body: "agrego", parentCommentId: c1.id });
+  assert.deepEqual(w.pushes.map((p) => `${p.type}:${p.recipientUserId}`), ["feed_comment:1"]);
+});
+
+test("menciones por handle: usuarios con espacios se mencionan con _; en comentarios y respuestas; sin auto-mención ni bloqueados", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ANTRAX");
+  w.addUser(2, "Enzo aosa");
+  w.addUser(3, "caro");
+  w.addUser(4, "bloqueado");
+  w.blocks.push([1, 4]);
+  const post = await w.service.createPost(3, { body: "hola @antrax y @Enzo_aosa." });
+  assert.deepEqual(post.mentions, [{ username: "ANTRAX", userId: 1 }, { username: "Enzo_aosa", userId: 2 }]);
+  assert.deepEqual(w.pushes.filter((p) => p.type === "feed_mention").map((p) => p.recipientUserId).sort(), [1, 2]);
+  w.pushes.length = 0;
+  const c = await w.service.createComment(1, String(post.id), { body: "@ANTRAX @enzo_AOSA @bloqueado mirá" });
+  assert.deepEqual(c.mentions.map((m) => m.userId), [2], "sin auto-mención ni bloqueados");
+  assert.ok(w.pushes.some((p) => p.type === "feed_mention" && p.recipientUserId === 2 && p.where === "comment"));
+  w.pushes.length = 0;
+  const r = await w.service.createComment(2, String(post.id), { body: "@caro te leo", parentCommentId: c.id });
+  // caro es la autora del post: ya le llega feed_comment, no se duplica con feed_mention.
+  assert.deepEqual(r.mentions, [{ username: "caro", userId: 3 }]);
+  assert.deepEqual(w.pushes.filter((p) => p.recipientUserId === 3).map((p) => p.type), ["feed_comment"]);
+  assert.equal(c.author.handle, "ANTRAX");
+  const found = await w.service.searchUsers(3, "enzo");
+  assert.deepEqual(found, [{ userId: 2, username: "Enzo_aosa", handle: "Enzo_aosa", displayName: "Enzo aosa", avatar: null }]);
+  assert.ok(!JSON.stringify(found).includes("@"), "nada de emails");
 });
