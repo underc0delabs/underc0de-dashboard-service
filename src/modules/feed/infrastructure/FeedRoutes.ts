@@ -198,6 +198,7 @@ export const buildFeedRouter = (auth: RequestHandler, service: IFeedService, pre
   router.put("/feed/posts/:id/reaction", auth, reactions, appHandler((id, req) => service.react(id, req.params.id, req.body), "Reacción"));
   router.delete("/feed/posts/:id/reaction", auth, reactions, appHandler((id, req) => service.unreact(id, req.params.id), "Reacción quitada"));
 
+  router.get("/feed/posts/:id/reactions", auth, reads, appHandler((id, req) => service.reactors(id, req.params.id, req.query), "Reacciones"));
   router.get("/feed/posts/:id/comments", auth, reads, appHandler((id, req) => service.comments(id, req.params.id, req.query), "Comentarios"));
   router.get("/feed/comments/:id/replies", auth, reads, appHandler((id, req) => service.replies(id, req.params.id, req.query), "Respuestas"));
   router.post(

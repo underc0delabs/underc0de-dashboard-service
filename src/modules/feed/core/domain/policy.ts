@@ -11,9 +11,28 @@ export const CONTENT_STATUS = {
 export type ContentStatus = (typeof CONTENT_STATUS)[keyof typeof CONTENT_STATUS];
 export const CONTENT_STATUSES: readonly string[] = Object.values(CONTENT_STATUS);
 
-export const REACTIONS = ["up", "fire", "wow", "ok"] as const;
+/**
+ * Reacciones del feed (allow-list estricta; la columna es VARCHAR(8), sin CHECK).
+ * Las 4 primeras son las originales (la app 4.1.0 solo conoce esas e ignora el resto);
+ * no cambiar sus claves. Las del foro (smf_u0_reactions) son otra lista y no se tocan.
+ * up 👍 · fire 🔥 · wow 🤯 · ok ✅ · heart ❤️ · laugh 😂 · oh 😮 · sad 😢 · angry 😡 · clap 👏
+ */
+export const REACTIONS = ["up", "fire", "wow", "ok", "heart", "laugh", "oh", "sad", "angry", "clap"] as const;
 export type Reaction = (typeof REACTIONS)[number];
-export const emptyReactionCounts = (): Record<Reaction, number> => ({ up: 0, fire: 0, wow: 0, ok: 0 });
+export const isReaction = (raw: unknown): raw is Reaction =>
+  typeof raw === "string" && (REACTIONS as readonly string[]).includes(raw);
+export const emptyReactionCounts = (): Record<Reaction, number> =>
+  Object.fromEntries(REACTIONS.map((r) => [r, 0])) as Record<Reaction, number>;
+
+/** Conteos de la base solo con claves conocidas (lo desconocido se descarta, nunca se refleja). */
+export const reactionCountsView = (raw: Record<string, number> | undefined): Record<Reaction, number> => {
+  const out = emptyReactionCounts();
+  for (const r of REACTIONS) {
+    const n = raw?.[r];
+    if (typeof n === "number" && Number.isSafeInteger(n) && n > 0) out[r] = n;
+  }
+  return out;
+};
 
 export const REPORT_REASONS = ["spam", "abuso", "ilegal", "malware", "otro"] as const;
 export type ReportReason = (typeof REPORT_REASONS)[number];
@@ -61,9 +80,13 @@ export const parseUploadIds = (raw: unknown): number[] | undefined => {
 };
 
 export const parseReaction = (raw: unknown): Reaction => {
-  if (typeof raw === "string" && (REACTIONS as readonly string[]).includes(raw)) return raw as Reaction;
-  throw new FeedError(ERROR_CODES.FEED_INVALID_REACTION, "Reacción inválida (up, fire, wow u ok)", 400);
+  if (isReaction(raw)) return raw;
+  throw new FeedError(ERROR_CODES.FEED_INVALID_REACTION, `Reacción inválida (${REACTIONS.join(", ")})`, 400);
 };
+
+/** Filtro opcional de "quién reaccionó": vacío o ausente → todas. */
+export const parseReactionFilter = (raw: unknown): Reaction | null =>
+  raw === undefined || raw === null || raw === "" ? null : parseReaction(raw);
 
 export type ReportInput = { targetType: ReportTarget; targetId: number; reason: ReportReason; note: string | null };
 

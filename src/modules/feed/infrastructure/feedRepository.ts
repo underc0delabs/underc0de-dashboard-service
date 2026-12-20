@@ -729,6 +729,36 @@ export const FeedRepository = () => ({
     return out;
   },
 
+  /**
+   * Quién reaccionó (lo más reciente primero, cursor descendente). Solo cuentas activas y
+   * sin bloqueo con quien mira. Devuelve limit + 1 filas para paginar.
+   */
+  async listReactors(q: {
+    viewerId: number;
+    postId: number;
+    reaction: string | null;
+    cursor: Cursor | null;
+    limit: number;
+  }): Promise<Array<{ id: number; userId: number; reaction: string; createdAt: Date }>> {
+    const where = [`r."postId" = :postId`, `u.status = true`, notBlocked(`r."userId"`)];
+    const repl: Record<string, unknown> = { viewerId: q.viewerId, postId: q.postId, limit: q.limit + 1 };
+    if (q.reaction) {
+      where.push(`r.reaction = :reaction`);
+      repl.reaction = q.reaction;
+    }
+    if (q.cursor) {
+      where.push(`(r."createdAt" < :cursorAt OR (r."createdAt" = :cursorAt AND r.id < :cursorId))`);
+      repl.cursorAt = q.cursor.createdAt;
+      repl.cursorId = q.cursor.id;
+    }
+    const rows = await select<any>(
+      `SELECT r.id, r."userId", r.reaction, r."createdAt" FROM "FeedReactions" r JOIN "Users" u ON u.id = r."userId"
+        WHERE ${where.join(" AND ")} ORDER BY r."createdAt" DESC, r.id DESC LIMIT :limit`,
+      repl,
+    );
+    return rows.map((r) => ({ id: Number(r.id), userId: Number(r.userId), reaction: String(r.reaction), createdAt: new Date(r.createdAt) }));
+  },
+
   /** Una reacción por persona: select y luego insert o update; si salta el único, update. */
   async setReaction(postId: number, userId: number, reaction: string, now: Date): Promise<void> {
     const update = () =>

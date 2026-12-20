@@ -20,6 +20,7 @@ const makeWorld = () => {
   const bans: BanRow[] = [];
   const mentions: Array<{ postId?: number; commentId?: number; userId: number }> = [];
   const reactions = new Map<string, string>();
+  const reactionMeta = new Map<string, { id: number; createdAt: Date }>();
   const audits: Array<{ adminId: number; action: string; payload: Record<string, unknown> }> = [];
   let seq = 100;
   let clock = Date.parse("2026-12-13T12:00:00Z");
@@ -196,12 +197,32 @@ const makeWorld = () => {
     },
     myReactions: async (ids: number[], userId: number) =>
       new Map(ids.filter((i) => reactions.has(`${i}:${userId}`)).map((i) => [i, reactions.get(`${i}:${userId}`)!])),
-    setReaction: async (postId: number, userId: number, r: string) => {
-      reactions.set(`${postId}:${userId}`, r);
+    setReaction: async (postId: number, userId: number, r: string, at: Date) => {
+      const key = `${postId}:${userId}`;
+      reactions.set(key, r);
+      reactionMeta.set(key, { id: reactionMeta.get(key)?.id ?? ++seq, createdAt: at });
     },
     deleteReaction: async (postId: number, userId: number) => {
       reactions.delete(`${postId}:${userId}`);
+      reactionMeta.delete(`${postId}:${userId}`);
     },
+    listReactors: async (q: any) =>
+      [...reactions.entries()]
+        .map(([k, reaction]) => {
+          const [postId, userId] = k.split(":").map(Number);
+          return { postId, userId, reaction, ...reactionMeta.get(k)! };
+        })
+        .filter((r) => r.postId === q.postId && users.get(r.userId)?.status === true && !isBlocked(q.viewerId, r.userId))
+        .filter((r) => !q.reaction || r.reaction === q.reaction)
+        .filter(
+          (r) =>
+            !q.cursor ||
+            r.createdAt.getTime() < q.cursor.createdAt.getTime() ||
+            (r.createdAt.getTime() === q.cursor.createdAt.getTime() && r.id < q.cursor.id),
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id)
+        .slice(0, q.limit + 1)
+        .map(({ id, userId, reaction, createdAt }) => ({ id, userId, reaction, createdAt })),
     findComment: async (id: number) => (comments.has(id) ? withAuthor(comments.get(id)!) : null),
     findComments: async (ids: number[]) => new Map(ids.filter((i) => comments.has(i)).map((i) => [i, withAuthor(comments.get(i)!)])),
     insertComment: async (input: any) => {
@@ -443,10 +464,75 @@ test("reacciones: una por persona, cambiarla la reemplaza", async () => {
   w.addUser(1, "ana");
   w.addUser(2, "beto");
   const post = await w.service.createPost(1, { body: "hola" });
-  assert.deepEqual(await w.service.react(2, String(post.id), { reaction: "up" }), { counts: { up: 1, fire: 0, wow: 0, ok: 0 }, mine: "up" });
-  assert.deepEqual(await w.service.react(2, String(post.id), { reaction: "fire" }), { counts: { up: 0, fire: 1, wow: 0, ok: 0 }, mine: "fire" });
-  assert.deepEqual(await w.service.unreact(2, String(post.id)), { counts: { up: 0, fire: 0, wow: 0, ok: 0 }, mine: null });
+  const zero = { up: 0, fire: 0, wow: 0, ok: 0, heart: 0, laugh: 0, oh: 0, sad: 0, angry: 0, clap: 0 };
+  assert.deepEqual(await w.service.react(2, String(post.id), { reaction: "up" }), { counts: { ...zero, up: 1 }, mine: "up" });
+  assert.deepEqual(await w.service.react(2, String(post.id), { reaction: "fire" }), { counts: { ...zero, fire: 1 }, mine: "fire" });
+  assert.deepEqual(await w.service.react(2, String(post.id), { reaction: "laugh" }), { counts: { ...zero, laugh: 1 }, mine: "laugh" });
+  assert.deepEqual(await w.service.unreact(2, String(post.id)), { counts: zero, mine: null });
   await assert.rejects(w.service.react(2, String(post.id), { reaction: "love" }), code("UC-FEED-008"));
+});
+
+test("reacciones: un pedido como el de la app 4.1.0 (up) sigue andando y las claves viejas siguen en la respuesta", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  w.addUser(3, "caro");
+  const post = await w.service.createPost(1, { body: "hola" });
+  await w.service.react(3, String(post.id), { reaction: "heart" });
+  const r = await w.service.react(2, String(post.id), { reaction: "up" });
+  assert.equal(r.mine, "up");
+  for (const k of ["up", "fire", "wow", "ok"]) assert.equal(typeof (r.counts as any)[k], "number");
+  assert.equal((r.counts as any).heart, 1);
+  const feed = await w.service.feed(2, {});
+  assert.equal(feed.items[0].reactions.counts.heart, 1);
+  assert.equal(feed.items[0].reactions.mine, "up");
+});
+
+test("reacciones: una clave rara en la base no se devuelve", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  const post = await w.service.createPost(1, { body: "hola" });
+  await w.repo.setReaction(post.id, 2, "<script>", new Date());
+  const view = await w.service.getPost(2, String(post.id));
+  assert.equal(view.reactions.mine, null);
+  assert.ok(!JSON.stringify(view).includes("<script>"));
+});
+
+test("quién reaccionó: más reciente primero, filtro, paginado, sin bloqueados ni inactivos", async () => {
+  const w = makeWorld();
+  w.addUser(1, "ana");
+  w.addUser(2, "beto");
+  w.addUser(3, "caro");
+  w.addUser(4, "dani");
+  w.addUser(5, "eli");
+  const post = await w.service.createPost(1, { body: "hola" });
+  const id = String(post.id);
+  await w.service.react(2, id, { reaction: "up" });
+  await w.service.react(3, id, { reaction: "heart" });
+  await w.service.react(4, id, { reaction: "heart" });
+  await w.service.react(5, id, { reaction: "clap" });
+  w.blocks.push([1, 4]);
+  w.users.get(5)!.status = false;
+
+  const all = await w.service.reactors(1, id, {});
+  assert.deepEqual(all.items.map((i) => [i.user.userId, i.reaction]), [[3, "heart"], [2, "up"]]);
+  assert.equal(all.nextCursor, null);
+  const keys = Object.keys(all.items[0].user).sort();
+  assert.deepEqual(keys, ["avatar", "displayName", "handle", "isPro", "userId", "username"], "solo datos públicos");
+
+  const onlyHeart = await w.service.reactors(2, id, { reaction: "heart" });
+  assert.deepEqual(onlyHeart.items.map((i) => i.user.userId), [4, 3]);
+
+  const p1 = await w.service.reactors(2, id, { limit: "1" });
+  assert.equal(p1.items.length, 1);
+  assert.ok(p1.nextCursor);
+  const p2 = await w.service.reactors(2, id, { limit: "1", cursor: p1.nextCursor! });
+  assert.notEqual(p2.items[0].user.userId, p1.items[0].user.userId);
+
+  await assert.rejects(w.service.reactors(2, id, { reaction: "love" }), code("UC-FEED-008"));
+  await assert.rejects(w.service.reactors(4, id, {}), code("UC-FEED-404"), "bloqueado por el autor: no ve la publicación");
+  await assert.rejects(w.service.reactors(2, "999999", {}), code("UC-FEED-404"));
 });
 
 test("la API nunca devuelve el deletehash", async () => {
