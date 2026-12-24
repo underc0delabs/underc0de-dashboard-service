@@ -198,11 +198,29 @@ export const AsistenteRepository = (): IAsistenteRepository => ({
     );
   },
 
-  async registrar(r) {
+  async reservar(r) {
+    return sequelize.transaction(async (t) => {
+      // Un solo lock para todas las reservas del asistente (aunque haya varios procesos).
+      await sequelize.query(`SELECT pg_advisory_xact_lock(7311001)`, { transaction: t });
+      const [g] = (await sequelize.query(
+        `SELECT COALESCE(SUM(costo_usd), 0) AS s FROM ucday_asistente_consultas WHERE created_at >= :desde`,
+        { replacements: { desde: r.desde }, transaction: t, type: QueryTypes.SELECT },
+      )) as any[];
+      if (num(g?.s) + r.costoUsd > r.topeUsd) return null;
+      const [rows] = (await sequelize.query(
+        `INSERT INTO ucday_asistente_consultas (edicion_id, admin_id, modelo, tokens_entrada, tokens_salida, costo_usd, ok, created_at)
+         VALUES (:edicionId, :adminId, :modelo, 0, 0, :costoUsd, false, now()) RETURNING id`,
+        { replacements: { edicionId: r.edicionId, adminId: r.adminId, modelo: r.modelo, costoUsd: r.costoUsd }, transaction: t },
+      )) as unknown as [any[]];
+      return Number(rows[0].id);
+    });
+  },
+
+  async cerrar(id, r) {
     await sequelize.query(
-      `INSERT INTO ucday_asistente_consultas (edicion_id, admin_id, modelo, tokens_entrada, tokens_salida, costo_usd, ok, created_at)
-       VALUES (:edicionId, :adminId, :modelo, :tokensEntrada, :tokensSalida, :costoUsd, :ok, now())`,
-      { replacements: { ...r } },
+      `UPDATE ucday_asistente_consultas SET modelo = :modelo, tokens_entrada = :tokensEntrada, tokens_salida = :tokensSalida,
+         costo_usd = :costoUsd, ok = :ok WHERE id = :id`,
+      { replacements: { ...r, id } },
     );
   },
 });

@@ -30,16 +30,19 @@ export interface IAsistenteRepository {
   kbArchivos(edicionId: number): Promise<Array<{ nombre: string; texto: string }>>;
   gastoDelMes(desde: Date): Promise<number>;
   consultasDesde(adminId: number | null, desde: Date): Promise<number>;
-  registrar(r: {
-    edicionId: number;
-    adminId: number | null;
-    modelo: string;
-    tokensEntrada: number;
-    tokensSalida: number;
-    costoUsd: number;
-    ok: boolean;
-  }): Promise<void>;
+  /**
+   * Reserva ATÓMICA (con lock) antes de llamar: si el gasto del mes + el peor caso de esta consulta
+   * supera el tope devuelve null; si no, inserta la fila con ese costo estimado y devuelve su id.
+   * Así muchas consultas en paralelo no pasan todas el control antes de que alguna se registre.
+   */
+  reservar(r: { edicionId: number; adminId: number | null; modelo: string; costoUsd: number; desde: Date; topeUsd: number }): Promise<number | null>;
+  /** Pone el costo y los tokens reales a la fila reservada. */
+  cerrar(id: number, r: { modelo: string; tokensEntrada: number; tokensSalida: number; costoUsd: number; ok: boolean }): Promise<void>;
 }
+
+/** Consultas en curso en este proceso: 1 por usuario y pocas en total (frena ráfagas en paralelo). */
+const EN_CURSO_MAX = 3;
+const enCurso = new Set<string>();
 
 /** Llamada a la Messages API: devuelve la respuesta parseada o lanza AsistenteError (sin la key). */
 export type ClaudeLlamar = (cuerpo: Record<string, unknown>, apiKey: string) => Promise<any>;
@@ -111,14 +114,28 @@ export const AsistenteService = (repo: IAsistenteRepository, llamar: ClaudeLlama
       if (motivo) throw new AsistenteError(ERROR_CODES.UDY_ASI_NOT_CONFIGURED, motivo, 503);
       const adminId = toId(actor?.id);
 
+      const clave = `u:${adminId ?? "?"}`;
+      if (enCurso.has(clave) || enCurso.size >= EN_CURSO_MAX) {
+        throw new AsistenteError(ERROR_CODES.UDY_ASI_LIMIT, "Hay otra consulta al asistente en curso. Esperá la respuesta y probá de nuevo.", 429);
+      }
+      enCurso.add(clave);
+      try {
+        return await consultar(ed, adminId, mensajes);
+      } finally {
+        enCurso.delete(clave);
+      }
+    },
+  };
+
+  async function consultar(ed: number, adminId: number | null, mensajes: MensajeHistorial[]) {
       const tope = asistenteConfig.mensualUsd();
-      if ((await repo.gastoDelMes(inicioDeMesAr(now()))) >= tope) {
-        throw new AsistenteError(
+      const limiteMensual = () =>
+        new AsistenteError(
           ERROR_CODES.UDY_ASI_LIMIT,
           `Se alcanzó el tope mensual de gasto del asistente (US$ ${tope.toFixed(2)}). Se puede subir en UCDAY_ASISTENTE_MENSUAL_USD.`,
           429,
         );
-      }
+      if ((await repo.gastoDelMes(inicioDeMesAr(now()))) >= tope) throw limiteMensual();
       const porHora = asistenteConfig.porHora();
       if ((await repo.consultasDesde(adminId, new Date(now().getTime() - 3600_000))) >= porHora) {
         throw new AsistenteError(ERROR_CODES.UDY_ASI_LIMIT, `Hiciste muchas consultas en la última hora (máx. ${porHora}). Probá más tarde.`, 429);
@@ -127,28 +144,33 @@ export const AsistenteService = (repo: IAsistenteRepository, llamar: ClaudeLlama
       const [datos, kbT, kbA] = await Promise.all([repo.datos(ed), repo.kbTexto(ed), repo.kbArchivos(ed)]);
       const contexto = armarContexto({ ...datos, kb: kbContexto(kbT, kbA) });
       const modelo = asistenteConfig.modelo();
+      const maxTokens = asistenteConfig.maxTokens();
+      const sistema = promptSistema(contexto);
       const cuerpo = {
         model: modelo,
-        max_tokens: asistenteConfig.maxTokens(),
+        max_tokens: maxTokens,
         // El sistema (con los datos) es estable entre preguntas seguidas: se cachea.
-        system: [{ type: "text", text: promptSistema(contexto), cache_control: { type: "ephemeral" } }],
-        messages: mensajes as MensajeHistorial[],
+        system: [{ type: "text", text: sistema, cache_control: { type: "ephemeral" } }],
+        messages: mensajes,
       };
+
+      // Peor caso (≈ 1 token cada 3 caracteres, todo como escritura de caché, salida al máximo).
+      const chars = sistema.length + mensajes.reduce((n, m) => n + m.content.length, 0);
+      const estimado = costoDe(modelo, { cache_creation_input_tokens: Math.ceil(chars / 3), output_tokens: maxTokens }).costo;
+      const reserva = await repo.reservar({ edicionId: ed, adminId, modelo: modelo.slice(0, 60), costoUsd: estimado, desde: inicioDeMesAr(now()), topeUsd: tope });
+      if (reserva === null) throw limiteMensual();
 
       let resp: any;
       try {
         resp = await llamar(cuerpo, asistenteConfig.apiKey());
       } catch (e) {
-        await repo
-          .registrar({ edicionId: ed, adminId, modelo, tokensEntrada: 0, tokensSalida: 0, costoUsd: 0, ok: false })
-          .catch(() => undefined);
+        // Falló antes de responder: no se cobra (la fila queda en 0 y cuenta para el tope por hora).
+        await repo.cerrar(reserva, { modelo: modelo.slice(0, 60), tokensEntrada: 0, tokensSalida: 0, costoUsd: 0, ok: false }).catch(() => undefined);
         throw e instanceof CodedError ? e : new AsistenteError(ERROR_CODES.UDY_ASI_UPSTREAM, "No se pudo contactar a la API de Claude.", 502);
       }
       const { costo, entrada, salida } = costoDe(String(resp?.model ?? modelo), resp?.usage);
       const parada = String(resp?.stop_reason ?? "");
-      await repo.registrar({
-        edicionId: ed,
-        adminId,
+      await repo.cerrar(reserva, {
         modelo: String(resp?.model ?? modelo).slice(0, 60),
         tokensEntrada: entrada,
         tokensSalida: salida,
@@ -163,8 +185,7 @@ export const AsistenteService = (repo: IAsistenteRepository, llamar: ClaudeLlama
         if (b?.type === "text" && typeof b.text === "string") texto += b.text;
       }
       return parseRespuesta(texto);
-    },
-  };
+  }
 };
 
 export type IAsistenteService = ReturnType<typeof AsistenteService>;

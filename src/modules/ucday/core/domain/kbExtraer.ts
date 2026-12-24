@@ -120,13 +120,34 @@ const decodificarEntidades = (s: string): string =>
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
 
+/**
+ * Saca las etiquetas en una sola pasada (lineal). Un regex como /<[^>]*>/ es cuadrático con muchos
+ * "<" sin ">" y un .docx chiquito podía colgar la API: un "<" sin cierre se descarta junto con el resto.
+ */
+export const sacarEtiquetas = (xml: string): string => {
+  let out = "";
+  let i = 0;
+  while (i < xml.length) {
+    const lt = xml.indexOf("<", i);
+    if (lt < 0) {
+      out += xml.slice(i);
+      break;
+    }
+    out += xml.slice(i, lt);
+    const gt = xml.indexOf(">", lt + 1);
+    if (gt < 0) break;
+    i = gt + 1;
+  }
+  return out;
+};
+
 /** kb_extract_docx. */
 export const extraerDocx = (buf: Buffer): string => {
   const xmlBuf = zipLeerEntrada(buf, "word/document.xml");
   if (!xmlBuf || xmlBuf.length === 0) return "";
   let xml = xmlBuf.toString("utf8");
   xml = xml.replace(/<w:tab\/>/g, "\t").replace(/<w:br\/>/g, "\n").replace(/<\/w:p>/g, "\n");
-  let t = xml.replace(/<[^>]*>/g, "");
+  let t = sacarEtiquetas(xml);
   t = decodificarEntidades(t);
   t = t.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n");
   return t.trim();
@@ -177,8 +198,12 @@ const inflar = (raw: Buffer, presupuesto: { restante: number }): Buffer | null =
       const out = fn(raw, opts);
       presupuesto.restante -= out.length;
       return out;
-    } catch {
-      /* sigue con el próximo */
+    } catch (e) {
+      // Un stream que revienta el tope ya descomprimió hasta el tope: se cobra entero del presupuesto
+      // (si no, miles de "bombas" chicas pasaban gratis). Un stream inválido cobra su tamaño.
+      const tope = (e as { code?: string })?.code === "ERR_BUFFER_TOO_LARGE" || e instanceof RangeError;
+      presupuesto.restante -= tope ? opts.maxOutputLength : Math.max(raw.length, 1024);
+      if (presupuesto.restante <= 0) return null;
     }
   }
   return null;

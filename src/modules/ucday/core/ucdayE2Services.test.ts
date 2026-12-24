@@ -211,7 +211,12 @@ const asistenteRepo = (gasto = 0, consultas = 0) => {
     kbArchivos: async () => [],
     gastoDelMes: async () => gasto,
     consultasDesde: async () => consultas,
-    registrar: async (r) => void registros.push(r),
+    reservar: async (r) => {
+      if (gasto + registros.reduce((n, x) => n + x.costoUsd, 0) + r.costoUsd > r.topeUsd) return null;
+      registros.push({ ...r, ok: false });
+      return registros.length;
+    },
+    cerrar: async (id, r) => void Object.assign(registros[id - 1], r),
   };
   return { repo, registros };
 };
@@ -247,6 +252,22 @@ test("asistente: sin key no llama; topes de gasto y por hora; registra el costo;
     await assert.rejects(AsistenteService(asistenteRepo(0, 30).repo, llamar).preguntar(1, { question: "x" }, { id: "7" }), /última hora/);
     await assert.rejects(AsistenteService(a.repo, llamar).preguntar(2, { question: "x" }, { id: "7" }), /edición no existe/);
     assert.equal(llamadas, 1);
+
+    // Reserva: con US$ 0,01 de margen el peor caso no entra aunque el gasto registrado sea menor.
+    process.env.UCDAY_ASISTENTE_MENSUAL_USD = "0.01";
+    await assert.rejects(AsistenteService(asistenteRepo(0).repo, llamar).preguntar(1, { question: "x" }, { id: "7" }), /tope mensual/);
+    assert.equal(llamadas, 1);
+
+    // En paralelo: una sola consulta por usuario a la vez.
+    process.env.UCDAY_ASISTENTE_MENSUAL_USD = "100";
+    let soltar: () => void = () => undefined;
+    const lenta = (c: any, k: string) => new Promise((res) => (soltar = () => res(llamar(c, k))));
+    const svc = AsistenteService(asistenteRepo(0).repo, lenta as any);
+    const primera = svc.preguntar(1, { question: "a" }, { id: "8" });
+    await new Promise((r) => setTimeout(r, 20));
+    await assert.rejects(svc.preguntar(1, { question: "b" }, { id: "8" }), /otra consulta/);
+    soltar();
+    await primera;
   } finally {
     process.env = prev;
   }

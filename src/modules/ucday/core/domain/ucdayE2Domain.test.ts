@@ -215,3 +215,22 @@ test("asistente: costo por modelo (desconocido = el más caro)", () => {
   assert.equal(costoDe("claude-sonnet-4-6", u).costo, 3);
   assert.equal(costoDe("modelo-nuevo", u).costo, 10);
 });
+
+test("KB: sacar etiquetas es lineal (un .docx con millones de '<' no cuelga la API) y una bomba PDF no pasa gratis", async () => {
+  const { sacarEtiquetas, extraerPdf } = await import("./kbExtraer.js");
+  const zlib = await import("node:zlib");
+  assert.equal(sacarEtiquetas("<w:t>Hola</w:t> <b>mundo</b>"), "Hola mundo");
+  let t = Date.now();
+  assert.equal(sacarEtiquetas("<".repeat(5_000_000)), "");
+  assert.ok(Date.now() - t < 500);
+  const bomba = zlib.deflateSync(Buffer.alloc(9 * 1024 * 1024));
+  const parte = "obj\n<</Filter/FlateDecode>>\nstream\n" + bomba.toString("latin1") + "\nendstream\n";
+  const pdf = "%PDF-1.4\n" + parte.repeat(Math.ceil(8_000_000 / parte.length));
+  t = Date.now();
+  try {
+    extraerPdf(Buffer.from(pdf, "latin1"));
+  } catch {
+    /* sin texto */
+  }
+  assert.ok(Date.now() - t < 2000, `tardó ${Date.now() - t} ms`);
+});

@@ -105,6 +105,9 @@ export const fechaHoraAr = (v: string | Date): string => {
   return `${p(ar.getUTCDate())}/${p(ar.getUTCMonth() + 1)}/${ar.getUTCFullYear()} ${p(ar.getUTCHours())}:${p(ar.getUTCMinutes())}`;
 };
 
+/** Tope de imágenes por tarea (disco). */
+export const IMAGENES_POR_TAREA_MAX = 20;
+
 export const TareasService = (
   repo: ITareasRepository,
   disco: ITareasDisco,
@@ -259,6 +262,9 @@ export const TareasService = (
       const ed = await edicion(rawEd);
       const t = await tareaDe(ed, rawTareaId);
       const ext = validarImagen(file);
+      if ((await repo.listImagenes(t.id)).length >= IMAGENES_POR_TAREA_MAX) {
+        throw err(ERROR_CODES.UDY_TAR_CONFLICT, `La tarea ya tiene ${IMAGENES_POR_TAREA_MAX} imágenes. Borrá alguna para subir otra.`, 409);
+      }
       const archivo = nombreAleatorio(ext);
       try {
         await disco.guardar(archivo, file!.buffer);

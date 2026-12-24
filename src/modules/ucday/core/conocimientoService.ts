@@ -21,6 +21,9 @@ export interface IConocimientoRepository {
 
 const noExiste = (que: string) => new CodedError(ERROR_CODES.UDY_TAR_NOT_FOUND, `${que} no existe.`, 404);
 
+/** Tope de documentos por edición (el asistente igual usa solo los primeros 60.000 caracteres). */
+export const KB_ARCHIVOS_MAX = 50;
+
 export const ConocimientoService = (repo: IConocimientoRepository) => {
   const edicion = async (raw: unknown): Promise<number> => {
     const id = toId(raw);
@@ -50,6 +53,9 @@ export const ConocimientoService = (repo: IConocimientoRepository) => {
 
     async subir(rawEd: unknown, file: KbArchivoSubido | undefined) {
       const ed = await edicion(rawEd);
+      if ((await repo.listArchivos(ed)).length >= KB_ARCHIVOS_MAX) {
+        throw new CodedError(ERROR_CODES.UDY_KB_INVALID, `La edición ya tiene ${KB_ARCHIVOS_MAX} documentos. Borrá alguno para subir otro.`, 409);
+      }
       const { nombre, texto } = extraerTextoKb(file);
       const chars = kbLen(texto);
       const id = await repo.addArchivo(ed, nombre, texto, chars);
