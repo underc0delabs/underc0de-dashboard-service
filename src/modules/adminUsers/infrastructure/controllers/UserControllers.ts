@@ -7,6 +7,8 @@ import { UserNotExistException } from "../../core/exceptions/UserNotExistExcepti
 import { WrongCredentialsException } from "../../core/exceptions/WrongCredentialsException.js";
 import { IAdminUserActions } from "../../core/actions/actionsProvider.js";
 import { decryptJWT } from "../../../../helpers/decrypt-jwt.js";
+import { AdminActor } from "../../core/domain/adminActor.js";
+import { issueAdminToken } from "../../core/actions/LoginUserAction.js";
 const name = 'Usuario'
 const pronoun = 'o'
 export const UserControllers = ({
@@ -14,6 +16,7 @@ export const UserControllers = ({
     edit,
     remove,
     getAll,
+    getOne,
     getById,
     login,
     getUsersMetrics
@@ -26,9 +29,15 @@ export const UserControllers = ({
     [InvalidIdException.name]:(res:Response, error: Error) => ErrorResponse(res,error,400),
   }, (res:Response, error: Error,) => ErrorResponse(res,error)) as any
 
+  /** Actor del pedido: id y rol salen del token validado (jwtValidator), nunca del body. */
+  const actorOf = (req: Request): AdminActor => {
+    const auth = (req as any).auth as { id?: unknown; role?: unknown } | undefined;
+    return { id: String(auth?.id ?? ""), role: String(auth?.role ?? "") };
+  };
+
   return {
     save(req: Request, res: Response) {
-      const saveExecution = save.execute(req.body)
+      const saveExecution = save.execute(req.body, actorOf(req))
       saveExecution.then(user => {
         const message=`${name} cread${pronoun} correctamente`
         SuccessResponse(res,201,message,user)
@@ -37,24 +46,23 @@ export const UserControllers = ({
       })
     },
     edit(req: Request, res: Response) {
-      const auth = (req as any).auth as { role?: string } | undefined;
-      const b = req.body ?? {};
-      const allowed =
-        auth?.role === "admin"
-          ? ["name", "email", "password", "role", "status"]
-          : ["name", "password"]; // Editor editando su propio perfil (ver requireAdminRoleOrSelf)
-      const body: any = {};
-      for (const k of allowed) if (b[k] !== undefined) body[k] = b[k];
-      const editExecution = edit.execute(body, req.params.id)
-      editExecution.then(user => {
-        const message =`${name} editad${pronoun} correctamente`
-        SuccessResponse(res,200,message,user)
-      }).catch(error => {
-        errorResponses[error.name](res, error)
-      })
+      edit.execute(req.body ?? {}, String(req.params.id), actorOf(req))
+        .then(async (user: any) => {
+          const message =`${name} editad${pronoun} correctamente`
+          if (user?.passwordChangedBySelf) {
+            // Cambiaste tu contraseña: los tokens viejos dejan de valer; esta sesión sigue con uno nuevo.
+            const { passwordChangedBySelf, ...rest } = user
+            const withHash: any = await getOne.execute({ id: rest.id }, true)
+            const token = await issueAdminToken(withHash?.toJSON ? withHash.toJSON() : withHash)
+            return SuccessResponse(res,200,message,{ ...rest, token })
+          }
+          SuccessResponse(res,200,message,user)
+        }).catch(error => {
+          errorResponses[error.name](res, error)
+        })
     },
     remove(req: Request, res: Response) {
-      const deleteExecution = remove.execute(req.params.id)
+      const deleteExecution = remove.execute(String(req.params.id), actorOf(req))
       deleteExecution.then(user => {
         const message = `${name} eliminad${pronoun} correctamente`
         SuccessResponse(res, 200, message, user)
@@ -63,7 +71,7 @@ export const UserControllers = ({
       })
     },
     get(req: Request, res: Response) {
-      const getExecution = getAll.execute(req.query)
+      const getExecution = getAll.execute(req.query, actorOf(req))
       getExecution.then(({users, pagination}) => {
         const message = `${name}s obtenid${pronoun}s con exito`
         SuccessResponse(res,200,message,users,pagination)
@@ -72,7 +80,7 @@ export const UserControllers = ({
       })
     },
     getById(req: Request, res: Response) {
-      const getByIdExecution = getById.execute(req.params.id)
+      const getByIdExecution = getById.execute(String(req.params.id), actorOf(req))
       const message=`${name} obtenid${pronoun} con exito`
       getByIdExecution.then(user => {
         SuccessResponse(res,200,message,user)

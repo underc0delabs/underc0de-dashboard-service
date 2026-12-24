@@ -1,31 +1,66 @@
-import IAdminUser from "../entities/IAdminUser.js";
+import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
+import { AdminActor, recordOf, requestedRole } from "../domain/adminActor.js";
+import {
+  parseEmail,
+  parseName,
+  parseNewPassword,
+  parseStatus,
+  parseUsername,
+  placeholderEmailFor,
+} from "../domain/adminUserInput.js";
 import { IAdminUserRepository } from "../repository/IAdminUserRepository.js";
 import { IHashService } from "../services/IHashService.js";
 
 export interface ISaveUserAction {
-  execute: (body: IAdminUser) => Promise<any>;
+  execute: (body: any, actor: AdminActor) => Promise<any>;
 }
 
+/**
+ * Alta de una cuenta del panel. Solo campos conocidos (nada de id, rol crudo, fechas ni
+ * gestionLegacyId desde el body). El rol es obligatorio: antes, sin rol, la cuenta quedaba Admin.
+ * Admin crea cualquier rol; GestionAdmin solo Gestion y GestionAdmin.
+ */
 export const SaveUserAction = (
   AdminUserRepository: IAdminUserRepository,
   hashService: IHashService
 ): ISaveUserAction => {
   return {
-    execute: (body) => {
-      return new Promise(async (resolve, reject) => {
-        try {
-          const user = {
-            ...body,
-            createdAt: new Date(body.createdAt || new Date()),
-            password: hashService.hash(body.password),
-            rol: body.role == "editor" ? "Editor" : "Admin",
-          };
-          const result = await AdminUserRepository.save(user);
-          resolve(result);
-        } catch (error) {
-          reject(error);
-        }
+    async execute(body, actor) {
+      const b = body ?? {};
+      const rol = requestedRole(actor, b.role ?? b.rol);
+      const name = parseName(b.name);
+      const username = parseUsername(b.username);
+      const email = parseEmail(b.email);
+      if (!email && !username) {
+        throw new CodedError(ERROR_CODES.ADM_INVALID_INPUT, "Hace falta un email o un nombre de usuario.", 400);
+      }
+      const password = parseNewPassword(b.password);
+      const status = b.status === undefined ? true : parseStatus(b.status);
+      const finalEmail = email ?? placeholderEmailFor(username as string);
+
+      const conflict = await AdminUserRepository.findConflict({ email: finalEmail, username });
+      if (conflict) {
+        throw new CodedError(
+          ERROR_CODES.ADM_DUPLICATE,
+          conflict === "email" ? "Ese email ya lo usa otra cuenta del panel." : "Ese nombre de usuario ya existe.",
+          409,
+        );
+      }
+      const now = new Date();
+      const created = await AdminUserRepository.save({
+        name,
+        email: finalEmail,
+        username,
+        password: hashService.hash(password),
+        rol,
+        status,
+        createdAt: now,
+        updatedAt: now,
       });
+      const out = { ...recordOf(created) };
+      delete out.password;
+      delete out.gestionLegacyId;
+      return out;
     },
   };
 };

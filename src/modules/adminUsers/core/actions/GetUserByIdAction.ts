@@ -1,20 +1,18 @@
+import { AdminActor, assertAdminId, forbiddenTarget, isSelf, managesTarget, notFound, recordOf } from "../domain/adminActor.js";
 import { IAdminUserRepository } from "../repository/IAdminUserRepository.js";
 export interface IGetAdminUserByIdAction {
-  execute: (id: string) => Promise<any>;
+  execute: (id: string, actor: AdminActor) => Promise<any>;
 }
+/** Una cuenta: la propia, o una que tu rol administra. */
 export const GetAdminUserByIdAction = (
   AdminUserRepository: IAdminUserRepository
 ): IGetAdminUserByIdAction => {
   return {
-    execute(id) {
-      return new Promise(async (resolve, reject) => {
-        try {
-          const user = await AdminUserRepository.getById(id);
-          resolve(user);
-        } catch (error) {
-          reject(error);
-        }
-      });
+    async execute(id, actor) {
+      const user = recordOf(await AdminUserRepository.getById(assertAdminId(id)));
+      if (!user) throw notFound();
+      if (!isSelf(actor, user) && !managesTarget(actor, user)) throw forbiddenTarget();
+      return user;
     },
   };
 };

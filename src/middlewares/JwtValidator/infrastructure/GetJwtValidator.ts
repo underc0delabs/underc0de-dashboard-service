@@ -9,6 +9,9 @@ import { IAdminUserRepository } from "../../../modules/adminUsers/core/repositor
 import { IUserRepository } from "../../../modules/users/core/repository/IMongoUserRepository.js";
 import { IJwtValidator } from "../../JwtValidator/core/IJwtValidator.js";
 import type { IForumAccountResolver } from "../../../modules/forumLink/core/forumAccountResolver.js";
+import { isGestionOnlyRole, toAuthRole } from "../../../modules/adminUsers/core/domain/adminRoles.js";
+import { fingerprintMatches, passwordFingerprint } from "../../../modules/adminUsers/core/domain/passwordFingerprint.js";
+import { isPathAllowedForGestionRole, requestPathOf } from "../../gestionConfinement.js";
 
 /**
  * Resolver por defecto (vínculo por id_member en "ForumAccountLinks"). Se arma al
@@ -48,7 +51,7 @@ export type AuthPayload = {
   id: string;
   isAdmin: boolean;
   isDashboardUser?: boolean;
-  /** Solo usuarios del panel: "admin" | "editor". */
+  /** Solo usuarios del panel: "admin" | "editor" | "gestionadmin" | "gestion" (ver adminRoles.ts). */
   role?: string;
   /** Si el token es del foro: su email y nombre de usuario. */
   forumEmail?: string;
@@ -231,15 +234,40 @@ const getJwtValidator = (
         // permisos de admin. Ahora solo los tokens emitidos por el login del panel
         // (typ: "admin") se resuelven contra AdminUsers; el resto, solo contra Users.
         if (decoded.typ === "admin") {
-          const adminUser = await adminUserRepository.getById(id);
+          const pwv = (decoded as { pwv?: unknown }).pwv;
+          // Con huella de contraseña (tokens desde el 24/12/2026) se lee el hash para compararla;
+          // los tokens anteriores (sin pwv) siguen valiendo hasta que vencen.
+          const adminUser =
+            pwv !== undefined && typeof adminUserRepository.getOne === "function"
+              ? await adminUserRepository.getOne({ id }, true)
+              : await adminUserRepository.getById(id);
           if (!adminUser || !isActiveAccount(getAdminRecordStatus(adminUser))) {
             return false;
           }
+          if (pwv !== undefined) {
+            const hash = getAdminRecordField(adminUser, "password");
+            if (typeof hash !== "string" || !fingerprintMatches(passwordFingerprint(hash, secret), pwv)) {
+              return false;
+            }
+          }
+          const role = toAuthRole(getAdminRecordField(adminUser, "rol"));
+          if (isGestionOnlyRole(role) && !isPathAllowedForGestionRole(requestPathOf(req))) {
+            // Gestion / GestionAdmin: fuera de /gestion y de su cuenta, nada (lista de permitidos).
+            res.status(403).json({
+              status: 403,
+              success: false,
+              msg: "Tu rol solo tiene acceso a la gestión interna",
+              code: ERROR_CODES.AUTH_ROLE_FORBIDDEN,
+              type: "auth",
+            });
+            return true;
+          }
           (req as any).auth = {
             id,
-            isAdmin: true,
+            // Solo Admin y Editor son "admin" para las rutas de la app; los roles de gestión no.
+            isAdmin: !isGestionOnlyRole(role),
             isDashboardUser: true,
-            role: String(getAdminRecordField(adminUser, "rol") ?? "").toLowerCase(),
+            role,
           } as AuthPayload;
           return accept();
         }

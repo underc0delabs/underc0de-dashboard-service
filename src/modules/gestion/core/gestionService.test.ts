@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { cleanIds, likePattern, parseAreaInput, parseStaffFilters, parseStaffInput } from "./domain/gestionInput.js";
+import { GestionForeignKeyError, GestionService, type IGestionRepository } from "./gestionService.js";
+
+const NOW = new Date("2026-12-24T15:00:00Z");
+
+const fails = (fn: () => unknown, ...fragments: string[]) => {
+  assert.throws(fn, (e: any) => {
+    assert.equal(e.code, "UC-GES-001");
+    assert.equal(e.status, 400);
+    for (const f of fragments) assert.ok(e.message.includes(f), `"${e.message}" incluye "${f}"`);
+    return true;
+  });
+};
+
+test("staff: obligatorios, email, fecha válida y no futura (como staff.php)", () => {
+  fails(() => parseStaffInput({}, NOW), "nombre y apellido es obligatorio", "teléfono es obligatorio");
+  fails(() => parseStaffInput({ nombreApellido: "A", telefono: "1", email: "no-mail" }, NOW), "email");
+  fails(() => parseStaffInput({ nombreApellido: "A", telefono: "1", fechaNacimiento: "2026-02-30" }, NOW), "no es válida");
+  fails(() => parseStaffInput({ nombreApellido: "A", telefono: "1", fechaNacimiento: "2026-12-25" }, NOW), "futura");
+  fails(() => parseStaffInput({ nombreApellido: "A", telefono: "1", estado: "borrado" }, NOW), "estado");
+  fails(() => parseStaffInput({ nombreApellido: "x".repeat(151), telefono: "1" }, NOW), "150");
+  fails(() => parseStaffInput({ nombreApellido: "A", telefono: "1", areaIds: "1,2" }, NOW), "áreas");
+  const ok = parseStaffInput(
+    { nombreApellido: "  Ana  ", telefono: " 11 ", email: "", fechaNacimiento: "2026-12-24", areaIds: [3, "3", 0, -1, "x", 4], id: 9, legacyId: 5 },
+    NOW,
+  );
+  assert.deepEqual(ok, {
+    nombreApellido: "Ana",
+    telefono: "11",
+    email: null,
+    fechaNacimiento: "2026-12-24",
+    estado: "activo",
+    areaIds: [3, 4],
+  });
+  assert.equal(parseStaffInput({ nombreApellido: "A", telefono: "1", estado: false }, NOW).estado, "inactivo");
+});
+
+test("áreas: nombre obligatorio, encargado opcional y numérico", () => {
+  assert.throws(() => parseAreaInput({ nombre: " " }), /obligatorio/);
+  assert.throws(() => parseAreaInput({ nombre: "Prensa", encargadoId: "abc" }), /encargado/);
+  assert.deepEqual(parseAreaInput({ nombre: " Prensa ", encargadoId: "" }), { nombre: "Prensa", encargadoId: null });
+  assert.deepEqual(parseAreaInput({ nombre: "Prensa", encargadoId: "7" }), { nombre: "Prensa", encargadoId: 7 });
+});
+
+test("filtros y búsqueda: lo inválido se ignora y el LIKE escapa comodines", () => {
+  assert.deepEqual(parseStaffFilters({ q: "  ", areaId: "x", estado: "todos" }), { q: null, areaId: null, estado: null });
+  assert.deepEqual(parseStaffFilters({ q: "ana", areaId: "2", estado: "inactivo" }), { q: "ana", areaId: 2, estado: "inactivo" });
+  assert.equal(likePattern("50%_a\\b"), "%50\\%\\_a\\\\b%");
+  assert.deepEqual(cleanIds(["1", 1, "99999999999", null]), [1]);
+});
+
+const fakeRepo = (overrides: Partial<IGestionRepository> = {}): IGestionRepository & { saved: any[] } => {
+  const saved: any[] = [];
+  return {
+    saved,
+    listStaff: async () => [],
+    getStaff: async (id) => ({ id, nombreApellido: "A", telefono: "1", email: null, fechaNacimiento: null, estado: "activo", areas: [] }),
+    saveStaff: async (id, data) => {
+      saved.push([id, data]);
+      return id ?? 10;
+    },
+    deleteStaff: async () => true,
+    existingAreaIds: async (ids) => ids.filter((i) => i < 100),
+    staffExists: async (id) => id < 100,
+    listAreas: async () => [],
+    getArea: async (id) => ({ id, nombre: "X", encargadoId: null, encargado: null, miembros: 0 }),
+    saveArea: async (id) => id ?? 20,
+    deleteArea: async () => true,
+    ...overrides,
+  };
+};
+
+test("servicio: áreas o encargado inexistentes son 400 UC-GES-002 sin guardar", async () => {
+  const repo = fakeRepo();
+  const svc = GestionService(repo, () => NOW);
+  await assert.rejects(svc.createStaff({ nombreApellido: "A", telefono: "1", areaIds: [1, 200] }), (e: any) => e.code === "UC-GES-002");
+  assert.equal(repo.saved.length, 0);
+  await assert.rejects(svc.createArea({ nombre: "A", encargadoId: 500 }), (e: any) => e.code === "UC-GES-002");
+  const s = await svc.createStaff({ nombreApellido: "A", telefono: "1", areaIds: [1, 2] });
+  assert.equal(s.id, 10);
+  assert.deepEqual(repo.saved[0][1].areaIds, [1, 2]);
+});
+
+test("servicio: ids de ruta inválidos o inexistentes son 404; FK al borrar es 409", async () => {
+  const svc = GestionService(
+    fakeRepo({
+      getStaff: async () => null,
+      saveStaff: async () => null,
+      deleteStaff: async (id) => {
+        if (id === 2) throw new GestionForeignKeyError();
+        return id === 1;
+      },
+    }),
+    () => NOW,
+  );
+  for (const p of [svc.getStaff("abc"), svc.getStaff("1"), svc.updateStaff("9", { nombreApellido: "A", telefono: "1" }), svc.deleteStaff("3"), svc.deleteStaff("1 OR 1=1")]) {
+    await assert.rejects(p, (e: any) => e.code === "UC-GES-404" && e.status === 404);
+  }
+  await assert.rejects(svc.deleteStaff("2"), (e: any) => e.code === "UC-GES-409" && e.status === 409);
+  assert.deepEqual(await svc.deleteStaff("1"), { id: 1 });
+});
