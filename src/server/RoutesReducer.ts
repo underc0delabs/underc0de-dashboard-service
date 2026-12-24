@@ -32,6 +32,7 @@ import getChallengeRoutes from "../modules/challenges/infrastructure/ChallengeRo
 import { PublicShareRoutes } from "../routes/PublicShareRoutes.js"
 import getReferralRoutes from "../modules/referrals/infrastructure/routes/ReferralRoutes.js"
 import getDashboardRoutes from "../modules/dashboard/infrastructure/routes/DashboardRoutes.js"
+import getWhatsappBotRoutes from "../modules/whatsappBot/infrastructure/WhatsappBotRoutes.js"
 import getWalletRoutes from "../modules/wallet/infrastructure/routes/WalletRoutes.js"
 import { CommunityStatsRoute } from "../routes/CommunityStatsRoute.js"
 import { AppVersionRoute } from "../routes/AppVersionRoute.js"
@@ -87,6 +88,7 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     // Después de forumLibrary: /forum/topics/:id/status queda en su router.
     app.use(prefix, getForumBrowseRoutes(dependencyManager))
     app.use(prefix, getDashboardRoutes(dependencyManager))
+    app.use(prefix, getWhatsappBotRoutes(dependencyManager))
     app.use(prefix + '/cron', CronRoutes(dependencyManager))
 }
 
