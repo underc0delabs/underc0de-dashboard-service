@@ -9,9 +9,20 @@ import { IAdminUserRepository } from "../../../modules/adminUsers/core/repositor
 import { IUserRepository } from "../../../modules/users/core/repository/IMongoUserRepository.js";
 import { IJwtValidator } from "../../JwtValidator/core/IJwtValidator.js";
 import type { IForumAccountResolver } from "../../../modules/forumLink/core/forumAccountResolver.js";
-import { isGestionOnlyRole, toAuthRole } from "../../../modules/adminUsers/core/domain/adminRoles.js";
+import {
+  hasUcdayAccess,
+  isConfinedRole,
+  isGestionOnlyRole,
+  isUcdayOnlyRole,
+  toAuthRole,
+} from "../../../modules/adminUsers/core/domain/adminRoles.js";
 import { fingerprintMatches, passwordFingerprint } from "../../../modules/adminUsers/core/domain/passwordFingerprint.js";
-import { isPathAllowedForGestionRole, requestPathOf } from "../../gestionConfinement.js";
+import {
+  isPathAllowedForGestionRole,
+  isPathAllowedForUcdayRole,
+  isUcdayPath,
+  requestPathOf,
+} from "../../gestionConfinement.js";
 
 /**
  * Resolver por defecto (vínculo por id_member en "ForumAccountLinks"). Se arma al
@@ -51,8 +62,10 @@ export type AuthPayload = {
   id: string;
   isAdmin: boolean;
   isDashboardUser?: boolean;
-  /** Solo usuarios del panel: "admin" | "editor" | "gestionadmin" | "gestion" (ver adminRoles.ts). */
+  /** Solo usuarios del panel: "admin" | "editor" | "gestionadmin" | "gestion" | "ucday" (ver adminRoles.ts). */
   role?: string;
+  /** Solo usuarios del panel: ve Underc0de Day (Admin, rol UcDay o accesoUcday en la base). */
+  ucday?: boolean;
   /** Si el token es del foro: su email y nombre de usuario. */
   forumEmail?: string;
   forumMemberName?: string;
@@ -251,23 +264,28 @@ const getJwtValidator = (
             }
           }
           const role = toAuthRole(getAdminRecordField(adminUser, "rol"));
-          if (isGestionOnlyRole(role) && !isPathAllowedForGestionRole(requestPathOf(req))) {
+          const ucday = hasUcdayAccess(role, getAdminRecordField(adminUser, "accesoUcday"));
+          const path = requestPathOf(req);
+          const forbidden = (msg: string) => {
+            res.status(403).json({ status: 403, success: false, msg, code: ERROR_CODES.AUTH_ROLE_FORBIDDEN, type: "auth" });
+            return true as const;
+          };
+          if (isGestionOnlyRole(role) && !isPathAllowedForGestionRole(path) && !(ucday && isUcdayPath(path))) {
             // Gestion / GestionAdmin: fuera de /gestion y de su cuenta, nada (lista de permitidos).
-            res.status(403).json({
-              status: 403,
-              success: false,
-              msg: "Tu rol solo tiene acceso a la gestión interna",
-              code: ERROR_CODES.AUTH_ROLE_FORBIDDEN,
-              type: "auth",
-            });
-            return true;
+            // Con acceso a Underc0de Day suman /ucday.
+            return forbidden("Tu rol solo tiene acceso a la gestión interna");
+          }
+          if (isUcdayOnlyRole(role) && !isPathAllowedForUcdayRole(path)) {
+            // UcDay: solo /ucday y su cuenta (lista de permitidos).
+            return forbidden("Tu rol solo tiene acceso a Underc0de Day");
           }
           (req as any).auth = {
             id,
-            // Solo Admin y Editor son "admin" para las rutas de la app; los roles de gestión no.
-            isAdmin: !isGestionOnlyRole(role),
+            // Solo Admin y Editor son "admin" para las rutas de la app; gestión y UcDay no.
+            isAdmin: !isConfinedRole(role),
             isDashboardUser: true,
             role,
+            ucday,
           } as AuthPayload;
           return accept();
         }

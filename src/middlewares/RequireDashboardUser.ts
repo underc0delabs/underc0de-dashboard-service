@@ -1,10 +1,10 @@
 import { NextFunction, Request, Response } from "express";
 import { AuthPayload } from "./JwtValidator/infrastructure/GetJwtValidator.js";
-import { isGestionOnlyRole } from "../modules/adminUsers/core/domain/adminRoles.js";
+import { isConfinedRole } from "../modules/adminUsers/core/domain/adminRoles.js";
 
 /**
  * Use after jwtValidator. Allows any active dashboard user of the app panel (Admin or Editor).
- * Gestion roles are rejected.
+ * Gestion and UcDay roles are rejected.
  */
 export const requireDashboardUser = (
   req: Request,
@@ -20,8 +20,8 @@ export const requireDashboardUser = (
       type: "auth",
     });
   }
-  // Los roles de gestión (Gestion / GestionAdmin) no entran a las rutas de la app.
-  if (!auth.isDashboardUser || isGestionOnlyRole(auth.role)) {
+  // Los roles de gestión (Gestion / GestionAdmin) y UcDay no entran a las rutas de la app.
+  if (!auth.isDashboardUser || isConfinedRole(auth.role)) {
     return res.status(403).json({
       status: 403,
       success: false,

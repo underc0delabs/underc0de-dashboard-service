@@ -66,3 +66,9 @@ export const parseStatus = (value: unknown): boolean => {
   if (value === false || value === "false") return false;
   throw invalid("El estado no es válido.");
 };
+
+export const parseAccesoUcday = (value: unknown): boolean => {
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  throw invalid("El acceso a Underc0de Day no es válido.");
+};

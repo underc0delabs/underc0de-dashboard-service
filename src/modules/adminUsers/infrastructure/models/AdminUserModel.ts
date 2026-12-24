@@ -13,8 +13,8 @@ const AdminUser = sequelize.define('AdminUser', {
         allowNull: false
     },
     rol: {
-        // Ver core/domain/adminRoles.ts. Gestion y GestionAdmin: migración 20261224100000.
-        type: DataTypes.ENUM('Admin', 'Editor', 'Gestion', 'GestionAdmin'),
+        // Ver core/domain/adminRoles.ts. Gestion y GestionAdmin: migración 20261224100000; UcDay: 20261225100000.
+        type: DataTypes.ENUM('Admin', 'Editor', 'Gestion', 'GestionAdmin', 'UcDay'),
         allowNull: false
     },
     email: {
@@ -32,6 +32,17 @@ const AdminUser = sequelize.define('AdminUser', {
     },
     /** usuarios.id del sistema de gestión en PHP (importación re-ejecutable). Nunca lo escribe la API. */
     gestionLegacyId: {
+        type: DataTypes.INTEGER,
+        allowNull: true
+    },
+    /** Acceso a Underc0de Day para cuentas de otro rol (Admin y UcDay ya lo tienen). Solo lo cambia un Admin. */
+    accesoUcday: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false
+    },
+    /** usuarios.id del backoffice de Underc0de Day en PHP (importación re-ejecutable). Nunca lo escribe la API. */
+    ucdayLegacyId: {
         type: DataTypes.INTEGER,
         allowNull: true
     },

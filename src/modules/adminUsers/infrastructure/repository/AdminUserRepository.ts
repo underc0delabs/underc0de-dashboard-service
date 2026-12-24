@@ -4,8 +4,8 @@ import IAdminUser from "../../core/entities/IAdminUser.js";
 import { IAdminUserRepository } from "../../core/repository/IAdminUserRepository.js";
 import AdminUserModel from "../models/AdminUserModel.js";
 
-/** Columnas que nunca salen de la API (hash de la contraseña e id del sistema viejo). */
-const HIDDEN = ["password", "gestionLegacyId"];
+/** Columnas que nunca salen de la API (hash de la contraseña e ids de los sistemas viejos). */
+const HIDDEN = ["password", "gestionLegacyId", "ucdayLegacyId"];
 
 export const AdminUserRepository = (): IAdminUserRepository => ({
   async save(user) {
@@ -27,7 +27,7 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
       ...rest
     } = query ?? {};
 
-    const validFields = ['id', 'name', 'rol', 'email', 'username', 'status', 'createdAt', 'updatedAt'];
+    const validFields = ['id', 'name', 'rol', 'email', 'username', 'status', 'accesoUcday', 'createdAt', 'updatedAt'];
     const whereClause: any = {};
 
     Object.keys(rest).forEach(key => {

@@ -100,6 +100,15 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-INT-404 | Intelligence: recomendación, borrador, cambio, informe o token inexistente |
 | UC-INT-409 | Intelligence: el registro cambió mientras tanto (otro admin o un agente) |
 | UC-INT-502 | Intelligence: falló el puente del foro, Google, el MCP del foro o la API de Claude |
+| UC-UDY-001 | Underc0de Day: faltan datos obligatorios o tienen formato inválido |
+| UC-UDY-002 | Underc0de Day: la empresa, nivel, área o persona elegida no existe en esa edición |
+| UC-UDY-003 | Underc0de Day: logo con formato no permitido, de más de 3 MB o que no es una imagen |
+| UC-UDY-004 | Underc0de Day: importación sin filas, sin columnas reconocidas o demasiado grande |
+| UC-UDY-005 | Underc0de Day: cotización del dólar en modo manual, o DolarApi / Bluelytics no respondieron |
+| UC-UDY-403 | Underc0de Day: el enlace del logo venció o la firma no es válida (pedir uno nuevo) |
+| UC-UDY-404 | Underc0de Day: la edición, el módulo o el registro no existe |
+| UC-UDY-409 | Underc0de Day: no se puede borrar la edición porque tiene datos cargados |
+| UC-UDY-500 | Underc0de Day: no se pudo guardar el archivo en el servidor |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)
 

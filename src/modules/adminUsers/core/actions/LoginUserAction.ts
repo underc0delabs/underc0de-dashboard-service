@@ -34,6 +34,7 @@ export const publicAdminUser = (user: any) => ({
   email: user.email,
   username: user.username ?? null,
   role: user.rol,
+  accesoUcday: user.accesoUcday === true,
   status: user.status,
   createdAt: user.createdAt,
   updatedAt: user.updatedAt,

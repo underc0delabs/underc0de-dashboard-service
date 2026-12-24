@@ -188,6 +188,16 @@ export const ERROR_CODES = {
   INT_NOT_FOUND: "UC-INT-404", // recomendación, borrador, cambio, informe o token inexistente
   INT_CONFLICT: "UC-INT-409", // el registro cambió mientras tanto (otro admin o un agente)
   INT_UPSTREAM: "UC-INT-502", // falló el puente del foro, Google, el MCP del foro o la API de Claude
+  // Underc0de Day (/ucday: backoffice del evento, por edición)
+  UDY_INVALID_INPUT: "UC-UDY-001", // datos obligatorios faltantes o con formato inválido
+  UDY_INVALID_REFERENCE: "UC-UDY-002", // la empresa, nivel, área o persona elegida no existe en esa edición
+  UDY_BAD_IMAGE: "UC-UDY-003", // logo: formato no permitido, más de 3 MB o no es una imagen
+  UDY_IMPORT: "UC-UDY-004", // importación: archivo sin filas, sin columnas reconocidas o demasiado grande
+  UDY_DOLAR: "UC-UDY-005", // cotización: modo manual, o no se pudo consultar DolarApi / Bluelytics
+  UDY_LINK_INVALID: "UC-UDY-403", // enlace del logo vencido o con firma inválida
+  UDY_NOT_FOUND: "UC-UDY-404", // la edición, el módulo o el registro no existe
+  UDY_IN_USE: "UC-UDY-409", // no se puede borrar: la edición tiene datos cargados
+  UDY_STORAGE: "UC-UDY-500", // no se pudo guardar el archivo en el servidor
   // Interno
   SRV_INTERNAL: "UC-SRV-500",
 } as const;

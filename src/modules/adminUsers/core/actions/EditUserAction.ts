@@ -14,6 +14,7 @@ import {
 } from "../domain/adminActor.js";
 import {
   isPlaceholderEmail,
+  parseAccesoUcday,
   parseEmail,
   parseName,
   parseNewPassword,
@@ -97,6 +98,11 @@ export const EditAdminUserAction = (
             if (self && status === false) throw selfProtected("No podés desactivar tu propio usuario.");
             changes.status = status;
           }
+        }
+        if (b.accesoUcday !== undefined && actor.role === "admin") {
+          // Acceso a Underc0de Day para cuentas de otro rol: solo lo cambia un Admin.
+          const acceso = parseAccesoUcday(b.accesoUcday);
+          if (acceso !== (target.accesoUcday === true)) changes.accesoUcday = acceso;
         }
         const losesAdmin =
           target.rol === "Admin" &&

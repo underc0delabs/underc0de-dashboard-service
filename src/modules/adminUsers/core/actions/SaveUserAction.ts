@@ -3,6 +3,7 @@ import { AdminActor, recordOf, requestedRole } from "../domain/adminActor.js";
 import {
   parseEmail,
   parseName,
+  parseAccesoUcday,
   parseNewPassword,
   parseStatus,
   parseUsername,
@@ -36,6 +37,8 @@ export const SaveUserAction = (
       }
       const password = parseNewPassword(b.password);
       const status = b.status === undefined ? true : parseStatus(b.status);
+      // Acceso a Underc0de Day para cuentas de otro rol: solo lo da un Admin.
+      const accesoUcday = actor.role === "admin" && b.accesoUcday !== undefined ? parseAccesoUcday(b.accesoUcday) : false;
       const finalEmail = email ?? placeholderEmailFor(username as string);
 
       const conflict = await AdminUserRepository.findConflict({ email: finalEmail, username });
@@ -54,12 +57,14 @@ export const SaveUserAction = (
         password: hashService.hash(password),
         rol,
         status,
+        accesoUcday,
         createdAt: now,
         updatedAt: now,
       });
       const out = { ...recordOf(created) };
       delete out.password;
       delete out.gestionLegacyId;
+      delete out.ucdayLegacyId;
       return out;
     },
   };

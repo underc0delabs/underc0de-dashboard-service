@@ -25,6 +25,9 @@ const ADMINS: Record<string, any> = {
   "4": { id: 4, status: true, rol: "Gestion", password: HASH },
   "5": { id: 5, status: false, rol: "Gestion", password: HASH },
   "6": { id: 6, status: true, rol: "Desconocido", password: HASH },
+  "7": { id: 7, status: true, rol: "UcDay", password: HASH },
+  "8": { id: 8, status: true, rol: "Gestion", password: HASH, accesoUcday: true },
+  "9": { id: 9, status: true, rol: "Editor", password: HASH, accesoUcday: true },
 };
 const adminUserRepository: any = {
   getById: async (id: string) => {
@@ -166,4 +169,53 @@ test("guards de la app rechazan los roles de gestión aunque llegaran con req.au
   assert.equal(call(gestionOnly, { id: "9", isAdmin: false }), 403, "usuario de la app");
   assert.equal(call(gestionOnly, { id: "4", isAdmin: false, isDashboardUser: true, role: "gestion" }), 200);
   assert.equal(call(gestionOnly, undefined), 401);
+});
+
+test("UcDay: solo /ucday y su cuenta; nunca la app ni la gestión", async () => {
+  for (const p of [...APP_PATHS, "/api/v1/gestion/staff", "/api/v1/admin-users", "/api/v1/gestion/intel/s/resumen"]) {
+    const r = await run(token("7"), p);
+    assert.equal(r.nextCalled, false, p);
+    assert.equal(r.status, 403, p);
+    assert.equal(r.body.code, "UC-AUTH-007");
+  }
+  for (const p of ["/api/v1/ucday/ediciones", "/api/v1/admin-users/7"]) {
+    const r = await run(token("7"), p);
+    assert.equal(r.status, 200, p);
+    assert.deepEqual([r.auth.isAdmin, r.auth.role, r.auth.ucday], [false, "ucday", true]);
+  }
+});
+
+test("accesoUcday: Gestion suma /ucday; Editor entra a /ucday; sin acceso, Gestion no", async () => {
+  assert.equal((await run(token("8"), "/api/v1/ucday/ediciones")).status, 200);
+  assert.equal((await run(token("8"), "/api/v1/gestion/staff")).status, 200);
+  assert.equal((await run(token("8"), "/api/v1/users")).status, 403);
+  assert.equal((await run(token("4"), "/api/v1/ucday/ediciones")).status, 403);
+  const e = await run(token("9"), "/api/v1/ucday/ediciones");
+  assert.deepEqual([e.status, e.auth.ucday, e.auth.isAdmin], [200, true, true]);
+  assert.equal((await run(token("2"), "/api/v1/ucday/ediciones")).auth.ucday, false);
+  assert.equal((await run(token("1"), "/api/v1/ucday/ediciones")).auth.ucday, true);
+});
+
+test("requireUcday: Admin, UcDay o accesoUcday; nadie más", async () => {
+  const { requireUcday } = await import("../../RequireUcday.js");
+  const call = (auth: any) => {
+    let status = 200;
+    let next = false;
+    const res: any = { status: (s: number) => ((status = s), res), json: () => res };
+    requireUcday({ auth } as any, res, () => (next = true));
+    return next ? 200 : status;
+  };
+  assert.equal(call({ id: "1", isDashboardUser: true, role: "admin" }), 200);
+  assert.equal(call({ id: "7", isDashboardUser: true, role: "ucday", ucday: true }), 200);
+  assert.equal(call({ id: "9", isDashboardUser: true, role: "editor", ucday: true }), 200);
+  assert.equal(call({ id: "2", isDashboardUser: true, role: "editor", ucday: false }), 403);
+  assert.equal(call({ id: "4", isDashboardUser: true, role: "gestion" }), 403);
+  assert.equal(call({ id: "5", isAdmin: false, ucday: true }), 403, "usuario de la app");
+  assert.equal(call(undefined), 401);
+  for (const mw of [requireAdmin, requireDashboardUser]) {
+    let status = 200;
+    const res: any = { status: (s: number) => ((status = s), res), json: () => res };
+    mw({ auth: { id: "7", isAdmin: true, isDashboardUser: true, role: "ucday" } } as any, res, () => (status = 200));
+    assert.equal(status, 403);
+  }
 });

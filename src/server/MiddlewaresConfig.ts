@@ -20,7 +20,12 @@ const ConfigureServerMiddlewares = (app: Application) => {
         esRutaMcp(req.path) ? next() : mw(req, res, next)
     app.use(salvoMcp(cors(corsOptions)))
     
-    app.use(salvoMcp(express.json()))
+    // Importación de Underc0de Day: la planilla llega como JSON {filas} (hasta 5000 filas), con más margen.
+    const UCDAY_IMPORT = /^\/api\/v1\/ucday\/ediciones\/\d+\/datos\/[a-z_]+\/importar\/?$/
+    const jsonImport = express.json({ limit: '3mb' })
+    const jsonDefault = express.json()
+    app.use(salvoMcp((req, res, next) =>
+        (req.method === 'POST' && UCDAY_IMPORT.test(req.path) ? jsonImport : jsonDefault)(req, res, next)))
     app.use(salvoMcp(express.urlencoded({extended:true})))
     
     app.use(express.static('public'))
