@@ -91,6 +91,16 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
       ...(includePassword ? {} : { attributes: { exclude: HIDDEN } }),
     });
   },
+  async getByEmailLogin(email, includePassword = false) {
+    const value = String(email ?? "").trim();
+    if (!value) return null;
+    const attrs = includePassword ? {} : { attributes: { exclude: HIDDEN } };
+    const exact = await AdminUserModel.findOne({ where: { email: value }, ...attrs });
+    if (exact) return exact;
+    // Como el backoffice viejo de Underc0de Day (MySQL, sin distinguir mayúsculas).
+    const ci = await AdminUserModel.findAll({ where: sqlWhere(fn("lower", col("email")), value.toLowerCase()), limit: 2, ...attrs });
+    return ci.length === 1 ? ci[0] : null;
+  },
   async findConflict({ email, username, excludeId }) {
     const or: any[] = [];
     if (email) or.push({ email: String(email).trim() });
