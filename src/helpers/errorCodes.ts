@@ -176,6 +176,13 @@ export const ERROR_CODES = {
   GAR_LINK_INVALID: "UC-GAR-403", // enlace de descarga vencido o con firma inválida
   GAR_NOT_FOUND: "UC-GAR-404", // el registro no tiene ese archivo o no está en el disco
   GAR_STORAGE_FAILED: "UC-GAR-500", // no se pudo guardar el archivo en el servidor
+  // Underc0de Intelligence (/gestion/intel: analítica del foro, agentes, MCP)
+  INT_DISABLED: "UC-INT-001", // el módulo está desactivado (INTEL_HABILITADO=false)
+  INT_ACTION_REJECTED: "UC-INT-002", // la acción no se puede hacer en el estado actual (ciclo de vida, topes, validación)
+  INT_UNKNOWN_SECTION: "UC-INT-003", // sección o acción desconocida
+  INT_NOT_FOUND: "UC-INT-404", // recomendación, borrador, cambio, informe o token inexistente
+  INT_CONFLICT: "UC-INT-409", // el registro cambió mientras tanto (otro admin o un agente)
+  INT_UPSTREAM: "UC-INT-502", // falló el puente del foro, Google, el MCP del foro o la API de Claude
   // Interno
   SRV_INTERNAL: "UC-SRV-500",
 } as const;

@@ -90,6 +90,12 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-GAR-403 | Archivo adjunto: el enlace de descarga venció o la firma no es válida (pedir uno nuevo) |
 | UC-GAR-404 | Archivo adjunto: el registro no tiene ese archivo o no está en el servidor |
 | UC-GAR-500 | Archivo adjunto: no se pudo guardar en el servidor |
+| UC-INT-001 | Intelligence: el módulo está desactivado (INTEL_HABILITADO=false) |
+| UC-INT-002 | Intelligence: la acción no se puede hacer en el estado actual (ciclo de vida, topes de gasto, validación) |
+| UC-INT-003 | Intelligence: sección o acción desconocida |
+| UC-INT-404 | Intelligence: recomendación, borrador, cambio, informe o token inexistente |
+| UC-INT-409 | Intelligence: el registro cambió mientras tanto (otro admin o un agente) |
+| UC-INT-502 | Intelligence: falló el puente del foro, Google, el MCP del foro o la API de Claude |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)
 
