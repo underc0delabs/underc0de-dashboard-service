@@ -10,7 +10,7 @@ import { kbLen, KB_TEXTO_MAX } from "../core/domain/kbExtraer.js";
 /**
  * Importación (re-ejecutable hasta el corte) del kanban y la base de conocimiento del backoffice
  * de Underc0de Day: tareas_columnas, tareas, tarea_comentarios, tarea_imagenes, kb_archivos y
- * configuracion.kb_texto. Corre dentro de la transacción de scripts/ucday-importar.mjs.
+ * configuracion.kb_texto. Corre dentro de la transacción de scripts/ucday-importar-e2.mjs.
  *
  * - Filas importadas (legacy_id): se crean o actualizan con los datos del sistema viejo; las que el
  *   sistema viejo ya no tiene se borran. Lo creado desde el panel (legacy_id NULL) no se toca.
@@ -18,7 +18,7 @@ import { kbLen, KB_TEXTO_MAX } from "../core/domain/kbExtraer.js";
  *   viejo tiene una con el mismo nombre, se adopta esa columna en vez de duplicarla.
  * - responsable_id → ucday_staff por legacy_id (importado antes por E1); si no está, sin asignar.
  * - Imágenes: solo con `tareasDir` (copia de uploads/tareas). Se validan por contenido y se guardan
- *   con nombre por contenido (tarea_<sha256[0:20]>.<ext>) en <UCDAY_FILES_DIR>/tareas.
+ *   como tarea_<sha256(legacy_id + contenido)[0:20]>.<ext> en <UCDAY_FILES_DIR>/tareas.
  * - kb_texto: se copia a ucday_kb_textos de la edición (pisa el texto del panel: hasta el corte el
  *   sistema viejo es la fuente).
  */
@@ -273,7 +273,9 @@ export const importarTareasLegacy = async (
         continue;
       }
       presentes.push(lid);
-      const archivo = `tarea_${crypto.createHash("sha256").update(buf).digest("hex").slice(0, 20)}.${tipo}`;
+      // Nombre estable por fila y contenido (re-ejecutable, y dos filas nunca comparten archivo:
+      // borrar una imagen desde el panel no rompe otra).
+      const archivo = `tarea_${crypto.createHash("sha256").update(`${lid}:`).update(buf).digest("hex").slice(0, 20)}.${tipo}`;
       if (!nombreEnDiscoValido(archivo)) continue;
       const full = path.join(destino, archivo);
       if (opts.apply && !fs.existsSync(full)) {
