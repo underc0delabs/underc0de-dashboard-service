@@ -4,7 +4,9 @@
  * Reglas: src/modules/gestion/core/legacyImport.ts y infrastructure/legacyImporter.ts.
  *
  * Entrada: un JSON exportado (solo lectura) desde el servidor de gestión con
- *   { usuarios: [...], staff: [...], areas: [...], staff_area: [...] }.
+ *   { usuarios: [...], staff: [...], areas: [...], staff_area: [...] }
+ * y, opcionales (si no vienen, esa tabla no se toca):
+ *   institutos, tipos_donacion, proveedores, speakers, merchandising.
  * Tiene hashes de contraseñas: no se versiona, se copia con permisos 600 y se borra al terminar.
  *
  * Por defecto NO escribe: hace todo en una transacción y la deshace (muestra los conteos).
@@ -51,6 +53,9 @@ try {
   console.log("Staff:", JSON.stringify(s.staff));
   console.log("Áreas:", JSON.stringify(s.areas));
   console.log("Vínculos staff↔área importados:", s.links);
+  for (const [k, c] of Object.entries(s.catalogos)) {
+    console.log(`${k} (origen ${data[k].length}):`, JSON.stringify(c));
+  }
 } catch (e) {
   console.error("Falló la importación (no se escribió nada):", e?.message ?? e);
   process.exitCode = 1;

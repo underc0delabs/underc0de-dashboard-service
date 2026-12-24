@@ -65,6 +65,10 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-GES-002 | Gestión: un área o encargado elegido no existe |
 | UC-GES-404 | Gestión: el registro no existe |
 | UC-GES-409 | Gestión: no se puede borrar porque tiene registros asociados |
+| UC-GCA-001 | Gestión (institutos, tipos de donación, proveedores, speakers, merchandising): faltan datos obligatorios o tienen formato inválido |
+| UC-GCA-002 | Gestión: el responsable elegido no existe en el staff |
+| UC-GCA-404 | Gestión (catálogos): el registro no existe |
+| UC-GCA-409 | Gestión (catálogos): no se puede borrar porque tiene registros asociados |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)
 
