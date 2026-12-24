@@ -140,7 +140,9 @@ const toEdicion = (r: any): Edicion => ({
 });
 
 /** Tablas con datos de una edición (para no borrar una edición con datos). */
-const TABLAS_DATOS = ["ucday_empresas", "ucday_ingresos", "ucday_egresos", "ucday_staff", "ucday_asistentes"];
+// Con tareas o documentos de la base de conocimiento (E2) tampoco se borra: las imágenes de las
+// tareas viven en disco y se perderían sin rastro.
+const TABLAS_DATOS = ["ucday_empresas", "ucday_ingresos", "ucday_egresos", "ucday_staff", "ucday_asistentes", "ucday_tareas", "ucday_kb_archivos"];
 
 export const UcdayRepository = (): IUcdayRepository => ({
   /* ---------- Ediciones ---------- */

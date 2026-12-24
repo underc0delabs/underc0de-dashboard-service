@@ -181,6 +181,22 @@ export const ERROR_CODES = {
   GAR_LINK_INVALID: "UC-GAR-403", // enlace de descarga vencido o con firma inválida
   GAR_NOT_FOUND: "UC-GAR-404", // el registro no tiene ese archivo o no está en el disco
   GAR_STORAGE_FAILED: "UC-GAR-500", // no se pudo guardar el archivo en el servidor
+  // Underc0de Day: tareas, imágenes de tareas, base de conocimiento y asistente IA (/ucday/...)
+  UDY_TAR_INVALID: "UC-UDY-101", // tarea, columna o comentario con datos faltantes o inválidos
+  UDY_TAR_REFERENCE: "UC-UDY-102", // la columna o el responsable elegido no es de la edición
+  UDY_TAR_CONFLICT: "UC-UDY-103", // no se puede borrar la columna (tiene tarjetas o es la última)
+  UDY_TAR_NOT_FOUND: "UC-UDY-104", // la tarea, columna, comentario o imagen no existe en la edición
+  UDY_IMG_UPLOAD_FAILED: "UC-UDY-201", // no llegó la imagen
+  UDY_IMG_TOO_LARGE: "UC-UDY-202", // la imagen supera los 3 MB
+  UDY_IMG_BAD_FORMAT: "UC-UDY-203", // no es JPG, PNG, GIF ni WEBP (por contenido)
+  UDY_IMG_LINK_INVALID: "UC-UDY-204", // enlace de imagen vencido o con firma inválida
+  UDY_KB_INVALID: "UC-UDY-301", // archivo de la base de conocimiento no soportado o vacío
+  UDY_KB_TOO_LARGE: "UC-UDY-302", // supera los 12 MB (archivo) o el máximo de texto
+  UDY_KB_NO_TEXT: "UC-UDY-303", // no se pudo extraer texto (PDF escaneado, docx roto)
+  UDY_ASI_INVALID: "UC-UDY-501", // pregunta vacía o demasiado larga
+  UDY_ASI_NOT_CONFIGURED: "UC-UDY-502", // falta la API key de Claude en el servidor
+  UDY_ASI_LIMIT: "UC-UDY-503", // se alcanzó el tope de gasto mensual o de consultas por hora
+  UDY_ASI_UPSTREAM: "UC-UDY-504", // la API de Claude falló o no respondió
   // Underc0de Intelligence (/gestion/intel: analítica del foro, agentes, MCP)
   INT_DISABLED: "UC-INT-001", // el módulo está desactivado (INTEL_HABILITADO=false)
   INT_ACTION_REJECTED: "UC-INT-002", // la acción no se puede hacer en el estado actual (ciclo de vida, topes, validación)
