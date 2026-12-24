@@ -10,6 +10,8 @@ export interface IAdminUserRepository {
     getById: (id:string) => Promise<any>,
     /** Búsqueda por nombre de usuario sin distinguir mayúsculas. */
     getByUsername: (username: string, includePassword?: boolean) => Promise<any>,
+    /** Login por email: exacto y, si no hay, sin distinguir mayúsculas (si hay una sola cuenta). */
+    getByEmailLogin?: (email: string, includePassword?: boolean) => Promise<any>,
     /** "email" | "username" si otra cuenta ya los usa; null si están libres. */
     findConflict: (q: { email?: string | null; username?: string | null; excludeId?: string | number | null }) => Promise<"email" | "username" | null>,
     countActiveByRole: (rol: string, excludeId?: string | number | null) => Promise<number>,

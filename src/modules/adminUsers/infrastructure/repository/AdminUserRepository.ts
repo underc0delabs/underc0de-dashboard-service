@@ -4,8 +4,8 @@ import IAdminUser from "../../core/entities/IAdminUser.js";
 import { IAdminUserRepository } from "../../core/repository/IAdminUserRepository.js";
 import AdminUserModel from "../models/AdminUserModel.js";
 
-/** Columnas que nunca salen de la API (hash de la contraseña e id del sistema viejo). */
-const HIDDEN = ["password", "gestionLegacyId"];
+/** Columnas que nunca salen de la API (hash de la contraseña e ids de los sistemas viejos). */
+const HIDDEN = ["password", "gestionLegacyId", "ucdayLegacyId"];
 
 export const AdminUserRepository = (): IAdminUserRepository => ({
   async save(user) {
@@ -27,7 +27,7 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
       ...rest
     } = query ?? {};
 
-    const validFields = ['id', 'name', 'rol', 'email', 'username', 'status', 'createdAt', 'updatedAt'];
+    const validFields = ['id', 'name', 'rol', 'email', 'username', 'status', 'accesoUcday', 'createdAt', 'updatedAt'];
     const whereClause: any = {};
 
     Object.keys(rest).forEach(key => {
@@ -90,6 +90,16 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
       where: sqlWhere(fn("lower", col("username")), value),
       ...(includePassword ? {} : { attributes: { exclude: HIDDEN } }),
     });
+  },
+  async getByEmailLogin(email, includePassword = false) {
+    const value = String(email ?? "").trim();
+    if (!value) return null;
+    const attrs = includePassword ? {} : { attributes: { exclude: HIDDEN } };
+    const exact = await AdminUserModel.findOne({ where: { email: value }, ...attrs });
+    if (exact) return exact;
+    // Como el backoffice viejo de Underc0de Day (MySQL, sin distinguir mayúsculas).
+    const ci = await AdminUserModel.findAll({ where: sqlWhere(fn("lower", col("email")), value.toLowerCase()), limit: 2, ...attrs });
+    return ci.length === 1 ? ci[0] : null;
   },
   async findConflict({ email, username, excludeId }) {
     const or: any[] = [];

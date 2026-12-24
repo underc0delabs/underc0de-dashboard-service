@@ -34,6 +34,7 @@ export const publicAdminUser = (user: any) => ({
   email: user.email,
   username: user.username ?? null,
   role: user.rol,
+  accesoUcday: user.accesoUcday === true,
   status: user.status,
   createdAt: user.createdAt,
   updatedAt: user.updatedAt,
@@ -55,7 +56,9 @@ export const LoginUserAction = (
           let user: any = null;
           if (login && login.length <= 255) {
             user = login.includes("@")
-              ? await adminUserRepository.getOne({ email: login }, true)
+              ? adminUserRepository.getByEmailLogin
+                ? await adminUserRepository.getByEmailLogin(login, true)
+                : await adminUserRepository.getOne({ email: login }, true)
               : await adminUserRepository.getByUsername(login, true);
           }
           const validPassword = verifyPasswordNoEnumeration(

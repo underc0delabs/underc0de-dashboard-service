@@ -19,10 +19,12 @@ test("normalizeAdminRole: solo los cuatro roles; lo desconocido nunca es Admin",
   }
   assert.equal(toAuthRole("Root"), "");
   assert.equal(toAuthRole("GestionAdmin"), "gestionadmin");
+  assert.equal(normalizeAdminRole("UCDAY"), "UcDay");
+  assert.equal(toAuthRole("UcDay"), "ucday");
 });
 
 test("quién administra qué rol", () => {
-  assert.deepEqual([...manageableRoles("admin")].sort(), ["Admin", "Editor", "Gestion", "GestionAdmin"]);
+  assert.deepEqual([...manageableRoles("admin")].sort(), ["Admin", "Editor", "Gestion", "GestionAdmin", "UcDay"]);
   assert.deepEqual([...manageableRoles("gestionadmin")].sort(), ["Gestion", "GestionAdmin"]);
   assert.deepEqual([...manageableRoles("editor")], []);
   assert.deepEqual([...manageableRoles("gestion")], []);
@@ -64,4 +66,25 @@ test("rutas permitidas para los roles de gestión (lista cerrada)", () => {
   ]) {
     assert.equal(isPathAllowedForGestionRole(p), false, p);
   }
+});
+
+test("Underc0de Day: rol UcDay confinado; accesoUcday suma acceso a otros roles", async () => {
+  const { hasUcdayAccess, isConfinedRole, isUcdayOnlyRole } = await import("./adminRoles.js");
+  const { isPathAllowedForUcdayRole } = await import("../../../../middlewares/gestionConfinement.js");
+  assert.equal(isUcdayOnlyRole("ucday"), true);
+  assert.equal(isConfinedRole("ucday"), true);
+  assert.equal(isConfinedRole("gestion"), true);
+  assert.equal(isConfinedRole("editor"), false);
+  assert.equal(hasUcdayAccess("admin", false), true);
+  assert.equal(hasUcdayAccess("ucday", false), true);
+  assert.equal(hasUcdayAccess("editor", false), false);
+  assert.equal(hasUcdayAccess("editor", true), true);
+  assert.equal(hasUcdayAccess("gestion", true), true);
+  assert.equal(hasUcdayAccess("", true), false, "rol desconocido nunca");
+  assert.equal(hasUcdayAccess("editor", "true"), false, "solo booleano real");
+  for (const p of ["/api/v1/ucday", "/api/v1/ucday/ediciones", "/api/v1/admin-users/7"]) assert.equal(isPathAllowedForUcdayRole(p), true, p);
+  for (const p of ["/api/v1/admin-users", "/api/v1/gestion/staff", "/api/v1/users", "/api/v1/ucdayx", "/API/V1/ucday", "/api/v1/admin-users/users-metrics"])
+    assert.equal(isPathAllowedForUcdayRole(p), false, p);
+  assert.equal(canManageRole("gestionadmin", "UcDay"), false);
+  assert.equal(canManageRole("admin", "UcDay"), true);
 });

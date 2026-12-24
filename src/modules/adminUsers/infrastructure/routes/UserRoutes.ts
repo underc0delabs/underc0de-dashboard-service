@@ -10,7 +10,7 @@ import { clientIp } from "../../../../middlewares/clientIp.js";
 import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 
 /** Todos los roles del panel (el acceso fino a cada cuenta lo deciden las acciones). */
-const ADMIN_ROLES_LOWER: readonly AuthRole[] = ["admin", "editor", "gestionadmin", "gestion"];
+const ADMIN_ROLES_LOWER: readonly AuthRole[] = ["admin", "editor", "gestionadmin", "gestion", "ucday"];
 
 const getAdminUserRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = getJwtValidator(dependencyManager);

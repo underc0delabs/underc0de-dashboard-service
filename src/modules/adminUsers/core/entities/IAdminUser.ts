@@ -10,4 +10,6 @@ export default interface IAdminUser {
   role?: string;
   rol?: string;
   gestionLegacyId?: number | null;
+  accesoUcday?: boolean;
+  ucdayLegacyId?: number | null;
 }
