@@ -94,6 +94,21 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-GAR-403 | Archivo adjunto: el enlace de descarga venció o la firma no es válida (pedir uno nuevo) |
 | UC-GAR-404 | Archivo adjunto: el registro no tiene ese archivo o no está en el servidor |
 | UC-GAR-500 | Archivo adjunto: no se pudo guardar en el servidor |
+| UC-UDY-101 | Underc0de Day (tareas): título, columna, fecha o comentario faltantes o inválidos |
+| UC-UDY-102 | Underc0de Day (tareas): la columna o el responsable elegido no es de la edición |
+| UC-UDY-103 | Underc0de Day (tareas): no se puede borrar la columna (tiene tarjetas o es la última) |
+| UC-UDY-104 | Underc0de Day (tareas): la tarea, columna, comentario o imagen no existe en la edición |
+| UC-UDY-201 | Underc0de Day (imágenes de tareas): no llegó la imagen |
+| UC-UDY-202 | Underc0de Day (imágenes de tareas): supera los 3 MB |
+| UC-UDY-203 | Underc0de Day (imágenes de tareas): no es JPG, PNG, GIF ni WEBP |
+| UC-UDY-204 | Underc0de Day (imágenes de tareas): el enlace venció o la firma no es válida |
+| UC-UDY-301 | Underc0de Day (conocimiento): archivo no soportado, vacío o que no es de texto |
+| UC-UDY-302 | Underc0de Day (conocimiento): supera los 12 MB o el máximo de texto |
+| UC-UDY-303 | Underc0de Day (conocimiento): no se pudo extraer texto (PDF escaneado, docx roto) |
+| UC-UDY-501 | Underc0de Day (asistente IA): pregunta vacía o demasiado larga |
+| UC-UDY-502 | Underc0de Day (asistente IA): falta la API key de Claude en el servidor |
+| UC-UDY-503 | Underc0de Day (asistente IA): se alcanzó el tope de gasto mensual o de consultas por hora |
+| UC-UDY-504 | Underc0de Day (asistente IA): la API de Claude falló o no respondió |
 | UC-INT-001 | Intelligence: el módulo está desactivado (INTEL_HABILITADO=false) |
 | UC-INT-002 | Intelligence: la acción no se puede hacer en el estado actual (ciclo de vida, topes de gasto, validación) |
 | UC-INT-003 | Intelligence: sección o acción desconocida |

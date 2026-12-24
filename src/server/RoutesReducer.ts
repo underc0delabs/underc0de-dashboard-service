@@ -5,6 +5,7 @@ import getAdminUserRoutes from "../modules/adminUsers/infrastructure/routes/User
 import getGestionRoutes from "../modules/gestion/infrastructure/GestionRoutes.js"
 import getGestionCatalogosRoutes from "../modules/gestion/infrastructure/CatalogosRoutes.js"
 import getGestionE3Routes from "../modules/gestion/infrastructure/GestionE3Routes.js"
+import getUcdayTareasRoutes from "../modules/ucday/infrastructure/UcdayTareasRoutes.js"
 import getIntelRoutes from "../modules/intel/infrastructure/IntelRoutes.js"
 import getIntelMcpRoutes from "../modules/intel/infrastructure/mcp/McpRoutes.js"
 import getGestionEventosRoutes from "../modules/gestion/infrastructure/GestionEventosRoutes.js"
@@ -73,6 +74,8 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getGestionEventosRoutes(dependencyManager))
     // Underc0de Day (antes underc0deday.com/backoffice): Admin, rol UcDay y cuentas con accesoUcday.
     app.use(prefix, getUcdayRoutes(dependencyManager))
+    // Underc0de Day: tareas (kanban), base de conocimiento y asistente IA.
+    app.use(prefix, getUcdayTareasRoutes(dependencyManager))
     app.use(prefix, getMerchantRoutes(dependencyManager))
     // Antes que pushNotifications: GET /notifications con token del panel cae al listado viejo.
     app.use(prefix, getNotificationRoutes(dependencyManager))
