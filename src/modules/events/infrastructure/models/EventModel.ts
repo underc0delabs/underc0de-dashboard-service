@@ -59,6 +59,20 @@ const Event = sequelize.define(
       allowNull: false,
       defaultValue: true,
     },
+    // Gestión interna (migración 20261224140000). Nunca se mandan a la app: ver publicEvent.ts.
+    internalNotes: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+    },
+    origen: {
+      type: DataTypes.STRING(10),
+      allowNull: false,
+      defaultValue: "app",
+    },
+    legacyId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
     createdAt: {
       type: DataTypes.DATE,
       allowNull: false,

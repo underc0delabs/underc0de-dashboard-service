@@ -14,6 +14,8 @@ import { importCatalogos, type CatalogosImportSummary } from "./catalogosImporte
 import type { LegacyE3 } from "../core/legacyImportE3.js";
 import { GestionArchivosDisco } from "./gestionArchivos.js";
 import { finishE3Files, importE3, type E3FileOps, type E3ImportSummary } from "./legacyImporterE3.js";
+import type { LegacyE4 } from "../core/legacyImportE4.js";
+import { importE4, type E4ImportSummary } from "./legacyImporterE4.js";
 
 /**
  * Aplica la importación de gestión (ver core/legacyImport.ts) en UNA transacción.
@@ -35,6 +37,8 @@ export type ImportSummary = {
   catalogos: CatalogosImportSummary;
   /** Empresas, pasantes, pasantías, publicaciones y sus adjuntos (si el export los trae). */
   e3: E3ImportSummary;
+  /** Eventos y sus asignaciones de staff, merchandising y speakers (si el export los trae). */
+  e4: E4ImportSummary;
 };
 
 class Rollback extends Error {}
@@ -257,7 +261,7 @@ const importStaffAndAreas = async (data: LegacyExport, t: Transaction, s: Import
 };
 
 export const runLegacyImport = async (
-  data: LegacyExport & LegacyCatalogos & LegacyE3,
+  data: LegacyExport & LegacyCatalogos & LegacyE3 & LegacyE4,
   opts: { apply: boolean; syncPasswords?: boolean; archivosDir?: string | null },
 ): Promise<ImportSummary> => {
   const summary: ImportSummary = {
@@ -269,6 +273,7 @@ export const runLegacyImport = async (
     links: 0,
     catalogos: {},
     e3: { archivos: { copied: 0, unchanged: 0, removed: 0, missing: 0, withoutDir: 0 }, warnings: [] },
+    e4: { warnings: [] },
   };
   const disco = GestionArchivosDisco();
   const fileOps: E3FileOps = { copied: [], toDelete: [] };
@@ -278,6 +283,8 @@ export const runLegacyImport = async (
       await importStaffAndAreas(data, t, summary);
       summary.catalogos = await importCatalogos(data, t);
       summary.e3 = await importE3(data, t, { apply: opts.apply, archivosDir: opts.archivosDir, disco }, fileOps);
+      // Después de staff y catálogos: las asignaciones apuntan a staff, merchandising y speakers importados.
+      summary.e4 = await importE4(data, t);
       if (!opts.apply) throw new Rollback();
     });
     summary.applied = true;

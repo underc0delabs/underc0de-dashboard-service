@@ -7,6 +7,7 @@ import getGestionCatalogosRoutes from "../modules/gestion/infrastructure/Catalog
 import getGestionE3Routes from "../modules/gestion/infrastructure/GestionE3Routes.js"
 import getIntelRoutes from "../modules/intel/infrastructure/IntelRoutes.js"
 import getIntelMcpRoutes from "../modules/intel/infrastructure/mcp/McpRoutes.js"
+import getGestionEventosRoutes from "../modules/gestion/infrastructure/GestionEventosRoutes.js"
 import getMerchantRoutes from "../modules/merchants/infrastructure/routes/MerchantRoutes.js"
 import getNotificationRoutes from "../modules/notifications/infrastructure/routes/NotificationRoutes.js"
 import getPushNotificationRoutes from "../modules/pushNotifications/infrastructure/routes/PushNotificationRoutes.js"
@@ -67,6 +68,8 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getGestionE3Routes(dependencyManager))
     // Underc0de Intelligence (/gestion/intel): roles Admin y GestionAdmin.
     app.use(prefix, getIntelRoutes(dependencyManager))
+    // Gestión: eventos (los mismos de la app, con sus datos internos), calendario y tablero.
+    app.use(prefix, getGestionEventosRoutes(dependencyManager))
     app.use(prefix, getMerchantRoutes(dependencyManager))
     // Antes que pushNotifications: GET /notifications con token del panel cae al listado viejo.
     app.use(prefix, getNotificationRoutes(dependencyManager))

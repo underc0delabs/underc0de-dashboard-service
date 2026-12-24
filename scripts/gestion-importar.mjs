@@ -7,7 +7,8 @@
  *   { usuarios: [...], staff: [...], areas: [...], staff_area: [...] }
  * y, opcionales (si no vienen, esa tabla no se toca):
  *   institutos, tipos_donacion, proveedores, speakers, merchandising.
- * También opcionales: empresas, pasantes, pasantias, publicaciones (scripts/gestion-exportar-e3.php).
+ * También opcionales: empresas, pasantes, pasantias, publicaciones (scripts/gestion-exportar-e3.php)
+ * y eventos, evento_staff, evento_merchandising, evento_speakers (scripts/gestion-exportar-e4.php).
  * Se pueden pasar varios JSON: se combinan sus listas.
  * Tiene hashes de contraseñas: no se versiona, se copia con permisos 600 y se borra al terminar.
  *
@@ -23,6 +24,7 @@
  *   NODE_ENV=production node scripts/gestion-importar.mjs /root/gestion-export.json --apply     # escribe
  *   ... --apply --sync-passwords   # además copia de nuevo las contraseñas de gestión (cuentas de gestión)
  *   ... /root/gestion-e3.json --archivos=/root/gestion-uploads --apply   # empresas, pasantes… y adjuntos
+ *   ... /root/gestion-e4.json --apply   # eventos (entran SIN publicar en la app) y sus asignaciones
  */
 import fs from "fs";
 import path from "path";
@@ -78,6 +80,11 @@ try {
     console.log(`Adjuntos${archivosDir ? "" : " (sin --archivos: no se tocaron)"}:`, JSON.stringify(s.e3.archivos));
   }
   for (const w of s.e3.warnings) console.log("  ! ", w);
+  if (s.e4.eventos) {
+    console.log(`eventos (origen ${data.eventos.length}):`, JSON.stringify(s.e4.eventos));
+    console.log("Asignaciones de eventos:", JSON.stringify(s.e4.vinculos));
+  }
+  for (const w of s.e4.warnings) console.log("  ! ", w);
 } catch (e) {
   console.error("Falló la importación (no se escribió nada):", e?.message ?? e);
   process.exitCode = 1;

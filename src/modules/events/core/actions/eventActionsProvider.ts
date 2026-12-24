@@ -1,5 +1,7 @@
 import { getFileUrl } from "../../../../helpers/file-url.js";
+import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import IEvent from "../entities/IEvent.js";
+import { toAdminEvent, toAppEvent, type AppEvent } from "../publicEvent.js";
 import { IEventRepository } from "../repository/IEventRepository.js";
 
 export class EventNotFoundException extends Error {
@@ -9,10 +11,15 @@ export class EventNotFoundException extends Error {
   }
 }
 
-const mapEvent = (event: IEvent): IEvent => ({
+const withImageUrl = (event: IEvent): IEvent => ({
   ...event,
   imageUrl: getFileUrl(event.imageUrl ?? null),
 });
+
+/** Panel (Admin/Editor): sin notas internas ni asignaciones de gestión. */
+const mapEvent = (event: IEvent) => toAdminEvent(withImageUrl(event));
+
+export type AdminEvent = ReturnType<typeof toAdminEvent>;
 
 const parseBoolean = (value: unknown, fallback: boolean): boolean => {
   if (typeof value === "boolean") {
@@ -50,19 +57,20 @@ const parseDateRange = (from?: string, to?: string) => {
 };
 
 export interface IEventActions {
-  listAdmin: () => Promise<IEvent[]>;
-  getAdminById: (id: string) => Promise<IEvent>;
+  listAdmin: () => Promise<AdminEvent[]>;
+  getAdminById: (id: string) => Promise<AdminEvent>;
   createAdmin: (
     input: Partial<IEvent>,
     file?: Express.Multer.File,
-  ) => Promise<IEvent>;
+  ) => Promise<AdminEvent>;
   updateAdmin: (
     id: string,
     input: Partial<IEvent> & { removeImage?: boolean },
     file?: Express.Multer.File,
-  ) => Promise<IEvent>;
-  deleteAdmin: (id: string) => Promise<void>;
-  listApp: (from?: string, to?: string) => Promise<IEvent[]>;
+  ) => Promise<AdminEvent>;
+  /** actorRole: rol del panel en minúscula. Un Editor no borra eventos creados en gestión. */
+  deleteAdmin: (id: string, actorRole?: string) => Promise<void>;
+  listApp: (from?: string, to?: string) => Promise<AppEvent[]>;
 }
 
 export const EventActionsProvider = (
@@ -149,7 +157,20 @@ export const EventActionsProvider = (
     return mapEvent(updated);
   },
 
-  async deleteAdmin(id) {
+  async deleteAdmin(id, actorRole) {
+    const existing = await eventRepository.findById(id);
+    if (!existing) {
+      throw new EventNotFoundException();
+    }
+    // Un evento de la gestión interna tiene staff, speakers y notas que el Editor no ve:
+    // desde la sección de la app solo lo borra Admin (el Editor puede despublicarlo).
+    if (existing.origen === "gestion" && actorRole !== "admin") {
+      throw new CodedError(
+        ERROR_CODES.GEV_LOCKED,
+        "Este evento es de la gestión interna: solo un Admin puede borrarlo. Podés ocultarlo de la app.",
+        403,
+      );
+    }
     const deleted = await eventRepository.remove(id);
     if (!deleted) {
       throw new EventNotFoundException();
@@ -159,6 +180,8 @@ export const EventActionsProvider = (
   async listApp(from, to) {
     const range = parseDateRange(from, to);
     const rows = await eventRepository.listVisibleInRange(range.from, range.to);
-    return rows.map(mapEvent);
+    // Doble control: aunque el repositorio ya filtra, a la app solo sale lo publicado y solo
+    // los campos públicos.
+    return rows.filter(row => row.visibleInApp === true).map(row => toAppEvent(withImageUrl(row)));
   },
 });

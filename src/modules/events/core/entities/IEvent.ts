@@ -12,6 +12,10 @@ export default interface IEvent {
   notes?: string | null;
   imageUrl?: string | null;
   visibleInApp?: boolean;
+  /** Solo gestión interna: nunca sale por la app (ver publicEvent.ts). */
+  internalNotes?: string | null;
+  origen?: "app" | "gestion";
+  legacyId?: number | null;
   createdAt?: string;
   updatedAt?: string;
 }
