@@ -1,5 +1,5 @@
 /**
- * Underc0de Intelligence — proceso aparte (pm2 app `underc0de-intel-worker`, ver ecosystem.config.js).
+ * Underc0de Intelligence — proceso aparte (pm2 app `underc0de-intel-worker`, ver ecosystem.config.cjs).
  *
  * Decisión: los agentes corren trabajos de hasta ~50 minutos con decenas de llamadas a la API de Claude
  * de hasta 10 minutos cada una, y los informes programados leen el foro, GA4 y Search Console. Si eso

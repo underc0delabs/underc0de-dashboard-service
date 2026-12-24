@@ -31,7 +31,7 @@ Esto te mostrará:
 
 ### Paso 3: Actualizar PM2 para que cargue el .env
 
-El problema es que PM2 no está cargando el archivo `.env` automáticamente. Ya actualicé el `ecosystem.config.js` para que cargue las variables.
+El problema es que PM2 no está cargando el archivo `.env` automáticamente. Ya actualicé el `ecosystem.config.cjs` para que cargue las variables.
 
 **En la VPS, ejecuta:**
 
@@ -45,7 +45,7 @@ cat .env | grep DB_
 pm2 restart underc0de-dashboard-service --update-env
 
 # O si no está corriendo:
-pm2 start ecosystem.config.js --env production
+pm2 start ecosystem.config.cjs --env production
 
 # Ver los logs para verificar que funciona
 pm2 logs underc0de-dashboard-service --lines 50
@@ -115,7 +115,7 @@ Si el problema persiste, también puedes asegurarte de que el código carga el .
 ## 📋 Checklist
 
 - [ ] El `.env` tiene las credenciales correctas (DB_USERNAME=postgres, no root)
-- [ ] El `ecosystem.config.js` está actualizado (ya lo hice)
+- [ ] El `ecosystem.config.cjs` está actualizado (ya lo hice)
 - [ ] PM2 se reinició con `--update-env`
 - [ ] Los logs de PM2 no muestran errores de conexión
 - [ ] La aplicación responde en el endpoint `/health`
@@ -132,7 +132,7 @@ Si el problema persiste, también puedes asegurarte de que el código carga el .
 2. **Reiniciar completamente PM2:**
    ```bash
    pm2 delete underc0de-dashboard-service
-   pm2 start ecosystem.config.js --env production
+   pm2 start ecosystem.config.cjs --env production
    pm2 save
    ```
 

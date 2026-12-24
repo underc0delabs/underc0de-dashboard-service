@@ -91,7 +91,7 @@ npm run migrate:up || echo "No hay migraciones o falló"
 cd /var/www/underc0de-dashboard-service
 
 # Iniciar con el archivo de configuración
-pm2 start ecosystem.config.js --env production
+pm2 start ecosystem.config.cjs --env production
 
 # O manualmente:
 # pm2 start build/index.js --name underc0de-dashboard-service --env production
