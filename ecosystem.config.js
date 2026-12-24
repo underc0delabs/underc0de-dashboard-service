@@ -38,5 +38,29 @@ module.exports = {
     watch: false,
     max_memory_restart: '1G',
     instance_var: 'INSTANCE_ID'
+  }, {
+    // Underc0de Intelligence: cola de agentes (API de Claude) + informes programados.
+    // Proceso aparte para que los trabajos largos nunca frenen la API ni se corten con cada
+    // restart del servicio principal. Instancia única (además, advisory lock de Postgres).
+    // Apagado por defecto: INTEL_WORKER_ENABLED / INTEL_CRON_ENABLED en el .env (ver src/jobs/intelWorker.ts).
+    // El .env lo carga el propio proceso (src/configs.ts) con NODE_ENV=production.
+    name: 'underc0de-intel-worker',
+    script: './build/jobs/intelWorker.js',
+    instances: 1,
+    exec_mode: 'fork',
+    env: {
+      NODE_ENV: 'development'
+    },
+    env_production: {
+      NODE_ENV: 'production'
+    },
+    error_file: './logs/intel-worker-err.log',
+    out_file: './logs/intel-worker-out.log',
+    log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
+    merge_logs: true,
+    autorestart: true,
+    watch: false,
+    max_memory_restart: '512M',
+    kill_timeout: 10000
   }]
 };

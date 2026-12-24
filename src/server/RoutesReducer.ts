@@ -5,6 +5,8 @@ import getAdminUserRoutes from "../modules/adminUsers/infrastructure/routes/User
 import getGestionRoutes from "../modules/gestion/infrastructure/GestionRoutes.js"
 import getGestionCatalogosRoutes from "../modules/gestion/infrastructure/CatalogosRoutes.js"
 import getGestionE3Routes from "../modules/gestion/infrastructure/GestionE3Routes.js"
+import getIntelRoutes from "../modules/intel/infrastructure/IntelRoutes.js"
+import getIntelMcpRoutes from "../modules/intel/infrastructure/mcp/McpRoutes.js"
 import getMerchantRoutes from "../modules/merchants/infrastructure/routes/MerchantRoutes.js"
 import getNotificationRoutes from "../modules/notifications/infrastructure/routes/NotificationRoutes.js"
 import getPushNotificationRoutes from "../modules/pushNotifications/infrastructure/routes/PushNotificationRoutes.js"
@@ -43,6 +45,9 @@ import getEmailCampaignRoutes, { UnsubscribeRoutes } from "../modules/emailCampa
 
 const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
+    // Servidor MCP de Intelligence (POST /gestion/intel/mcp): primero de todo, con su propia
+    // autenticación por token (no usa el JWT del panel ni el confinamiento de roles de gestión).
+    app.use(prefix, getIntelMcpRoutes())
     app.use(WellKnownRoutes())
     app.use(ConnectRedirectRoute(dependencyManager))
     app.use(UnsubscribeRoutes())
@@ -60,6 +65,8 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getGestionCatalogosRoutes(dependencyManager))
     // Gestión: empresas, pasantes, pasantías, publicaciones y sus adjuntos (enlaces firmados).
     app.use(prefix, getGestionE3Routes(dependencyManager))
+    // Underc0de Intelligence (/gestion/intel): roles Admin y GestionAdmin.
+    app.use(prefix, getIntelRoutes(dependencyManager))
     app.use(prefix, getMerchantRoutes(dependencyManager))
     // Antes que pushNotifications: GET /notifications con token del panel cae al listado viejo.
     app.use(prefix, getNotificationRoutes(dependencyManager))
