@@ -69,6 +69,27 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-GCA-002 | Gestión: el responsable elegido no existe en el staff |
 | UC-GCA-404 | Gestión (catálogos): el registro no existe |
 | UC-GCA-409 | Gestión (catálogos): no se puede borrar porque tiene registros asociados |
+| UC-GEM-001 | Empresas: nombre, encargado, teléfono, web, Instagram o tipo de donación inválidos |
+| UC-GEM-002 | Empresas: el tipo de donación elegido no existe |
+| UC-GEM-404 | Empresas: la empresa no existe |
+| UC-GEM-409 | Empresas: no se puede borrar porque tiene pasantías asociadas |
+| UC-GPS-001 | Pasantes: nombre, teléfono, email o tipo de práctica inválidos |
+| UC-GPS-002 | Pasantes: la institución elegida no existe |
+| UC-GPS-404 | Pasantes: el pasante no existe |
+| UC-GPS-409 | Pasantes: no se puede borrar porque tiene pasantías asociadas |
+| UC-GPN-001 | Pasantías: pasante, empresa, fechas o modalidad inválidos |
+| UC-GPN-002 | Pasantías: el pasante o la empresa elegidos no existen |
+| UC-GPN-404 | Pasantías: la pasantía no existe |
+| UC-GPB-001 | Publicaciones: título, medios, estado o fecha inválidos |
+| UC-GPB-404 | Publicaciones: la publicación no existe |
+| UC-GAR-001 | Archivo adjunto: llegó vacío o cortado |
+| UC-GAR-002 | Archivo adjunto: supera el tamaño máximo (logo 2 MB; contrato, CV y flyer 5 MB) |
+| UC-GAR-003 | Archivo adjunto: extensión no permitida |
+| UC-GAR-004 | Archivo adjunto: el contenido no coincide con la extensión |
+| UC-GAR-005 | Archivo adjunto: campo desconocido o más de un archivo por campo |
+| UC-GAR-403 | Archivo adjunto: el enlace de descarga venció o la firma no es válida (pedir uno nuevo) |
+| UC-GAR-404 | Archivo adjunto: el registro no tiene ese archivo o no está en el servidor |
+| UC-GAR-500 | Archivo adjunto: no se pudo guardar en el servidor |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)
 

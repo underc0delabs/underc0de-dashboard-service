@@ -23,3 +23,6 @@ node_modules/
 *.cer
 *.key
 *.pkpass
+
+# Adjuntos de gestión (CV, contratos, logos, flyers): datos personales, nunca al repo
+/storage/
