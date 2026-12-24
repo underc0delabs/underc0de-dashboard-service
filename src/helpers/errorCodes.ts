@@ -18,6 +18,7 @@ export const ERROR_CODES = {
   AUTH_EXPIRED: "UC-AUTH-004", // token vencido
   AUTH_CLAIM_MISMATCH: "UC-AUTH-005", // X-User-Id no es el dueño del token
   AUTH_WRONG_CREDENTIALS: "UC-AUTH-006", // usuario o contraseña incorrectos (también si el usuario no existe)
+  AUTH_ROLE_FORBIDDEN: "UC-AUTH-007", // rol del panel sin acceso a esa sección (p. ej. Gestion fuera de /gestion) (403)
   AUTH_RATE_LIMITED: "UC-AUTH-429", // demasiados intentos de login desde la misma IP
   AUTH_NOT_CONFIGURED: "UC-AUTH-500", // el servidor no tiene secretos de JWT
   // Pedido mal formado
@@ -130,6 +131,25 @@ export const ERROR_CODES = {
   FEED_IMAGE_NOT_CONFIGURED: "UC-FEED-503", // falta IMGUR_CLIENT_IDS
   // Alta desde el panel
   ADM_FORUM_DUPLICATE: "UC-ADM-001", // el usuario o el email ya existen en el foro: confirmar
+  // Usuarios del panel (/admin-users)
+  ADM_INVALID_INPUT: "UC-ADM-002", // nombre, email, usuario, contraseña o rol inválidos
+  ADM_FORBIDDEN_TARGET: "UC-ADM-003", // esa cuenta o ese rol no los puede administrar tu rol (403)
+  ADM_SELF_PROTECTED: "UC-ADM-004", // no podés borrarte, desactivarte ni quitarte el rol de administrador
+  ADM_LAST_ADMIN: "UC-ADM-005", // es el último Admin activo: no se puede borrar, desactivar ni bajar de rol
+  ADM_DUPLICATE: "UC-ADM-006", // el email o el usuario ya los usa otra cuenta del panel (409)
+  ADM_WRONG_CURRENT_PASSWORD: "UC-ADM-007", // para cambiar tu contraseña hace falta la actual correcta
+  ADM_NOT_FOUND: "UC-ADM-404", // la cuenta del panel no existe
+  ADM_IN_USE: "UC-ADM-409", // no se puede borrar: tiene registros asociados (p. ej. notificaciones que creó); desactivarla
+  // Gestión interna (/gestion: staff, áreas)
+  GES_INVALID_INPUT: "UC-GES-001", // datos obligatorios faltantes o con formato inválido
+  GES_INVALID_REFERENCE: "UC-GES-002", // un área o encargado elegido no existe
+  GES_NOT_FOUND: "UC-GES-404", // el registro no existe
+  GES_IN_USE: "UC-GES-409", // no se puede borrar: tiene registros asociados
+  // Gestión: institutos, tipos de donación, proveedores, speakers y merchandising
+  GCA_INVALID_INPUT: "UC-GCA-001", // datos obligatorios faltantes o con formato inválido
+  GCA_INVALID_REFERENCE: "UC-GCA-002", // el responsable elegido no existe en el staff
+  GCA_NOT_FOUND: "UC-GCA-404", // el registro no existe
+  GCA_IN_USE: "UC-GCA-409", // no se puede borrar: tiene registros asociados
   // Interno
   SRV_INTERNAL: "UC-SRV-500",
 } as const;

@@ -1,35 +1,135 @@
-import IAdminUser from "../entities/IAdminUser.js";
+import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
+import { verifyPasswordNoEnumeration } from "../../../../helpers/credentialCheck.js";
+import {
+  AdminActor,
+  assertAdminId,
+  forbiddenTarget,
+  isSelf,
+  lastAdmin,
+  managesTarget,
+  notFound,
+  recordOf,
+  requestedRole,
+  selfProtected,
+} from "../domain/adminActor.js";
+import {
+  isPlaceholderEmail,
+  parseEmail,
+  parseName,
+  parseNewPassword,
+  parseStatus,
+  parseUsername,
+} from "../domain/adminUserInput.js";
 import { IAdminUserRepository } from "../repository/IAdminUserRepository.js";
 import { IHashService } from "../services/IHashService.js";
 
 export interface IEditAdminUserAction {
-  execute: (body: IAdminUser, id: string) => Promise<any>;
+  /** Devuelve la cuenta actualizada; si cambiaste tu propia contraseña, también `passwordChangedBySelf`. */
+  execute: (body: any, id: string, actor: AdminActor) => Promise<any>;
 }
+
+/**
+ * Edición de una cuenta del panel.
+ *
+ * - Quien administra la cuenta (Admin: todas; GestionAdmin: Gestion/GestionAdmin) cambia
+ *   nombre, email, usuario, contraseña, rol y estado. El rol nuevo también tiene que poder asignarlo.
+ * - Sobre tu propia cuenta sin administrarla (Editor, Gestion): solo nombre y contraseña.
+ * - Nadie se desactiva ni se cambia el rol a sí mismo, y el último Admin activo no se baja.
+ * - Para cambiar tu propia contraseña hace falta la actual (como en el perfil de gestión).
+ * - Sin `role` en el body el rol no cambia (antes pasaba a Admin) y un rol desconocido es 400.
+ */
 export const EditAdminUserAction = (
   AdminUserRepository: IAdminUserRepository,
   hashService: IHashService
 ): IEditAdminUserAction => {
   return {
-    execute(body, id) {
-      return new Promise(async (resolve, reject) => {
-        try {
-          const { password } = body;
-          if (password) {
-            body.password = hashService.hash(password);
+    async execute(body, id, actor) {
+      const b = body ?? {};
+      const target = recordOf(await AdminUserRepository.getById(assertAdminId(id)));
+      if (!target) throw notFound();
+      const self = isSelf(actor, target);
+      const manager = managesTarget(actor, target);
+      if (!self && !manager) throw forbiddenTarget();
+
+      const changes: Record<string, unknown> = {};
+      if (b.name !== undefined) changes.name = parseName(b.name);
+
+      let passwordChangedBySelf = false;
+      if (b.password !== undefined && b.password !== null && b.password !== "") {
+        const password = parseNewPassword(b.password);
+        if (self) {
+          const withHash = recordOf(await AdminUserRepository.getOne({ id: target.id }, true));
+          const ok = verifyPasswordNoEnumeration(
+            (plain, hashed) => hashService.compare(plain, hashed),
+            b.currentPassword,
+            withHash?.password,
+          );
+          if (!ok) {
+            throw new CodedError(ERROR_CODES.ADM_WRONG_CURRENT_PASSWORD, "La contraseña actual no es correcta.", 400);
           }
-          // Antes: sin `role` en el body, el usuario pasaba a Admin.
-          const { role, ...rest } = body as any;
-          const changes: any = { ...rest, updatedAt: new Date() };
-          if (role !== undefined && role !== null && role !== "") {
-            changes.rol = String(role).toLowerCase() === "editor" ? "Editor" : "Admin";
-          }
-          await AdminUserRepository.edit(changes, id);
-          const result = await AdminUserRepository.getById(id);
-          resolve(result);
-        } catch (error) {
-          reject(error);
+          passwordChangedBySelf = true;
         }
-      });
+        changes.password = hashService.hash(password);
+      }
+
+      if (manager) {
+        if (b.email !== undefined) {
+          const email = parseEmail(b.email);
+          // Vacío: queda el email actual (las cuentas solo con usuario tienen un email reservado).
+          if (email && email !== target.email) changes.email = email;
+        }
+        if (b.username !== undefined) {
+          const username = parseUsername(b.username);
+          // Vacío: queda el usuario actual (no se puede dejar una cuenta sin forma de entrar).
+          if (username && username !== target.username) changes.username = username;
+        }
+        const roleInput = b.role ?? b.rol;
+        if (roleInput !== undefined && roleInput !== null && roleInput !== "") {
+          const rol = requestedRole(actor, roleInput);
+          if (rol !== target.rol) {
+            if (self) throw selfProtected("No podés cambiar tu propio rol.");
+            changes.rol = rol;
+          }
+        }
+        if (b.status !== undefined) {
+          const status = parseStatus(b.status);
+          if (status !== (target.status !== false)) {
+            if (self && status === false) throw selfProtected("No podés desactivar tu propio usuario.");
+            changes.status = status;
+          }
+        }
+        const losesAdmin =
+          target.rol === "Admin" &&
+          target.status !== false &&
+          ((changes.rol !== undefined && changes.rol !== "Admin") || changes.status === false);
+        if (losesAdmin && (await AdminUserRepository.countActiveByRole("Admin", target.id)) === 0) {
+          throw lastAdmin();
+        }
+        if (changes.email !== undefined || changes.username !== undefined) {
+          const conflict = await AdminUserRepository.findConflict({
+            email: (changes.email as string | undefined) ?? null,
+            username: (changes.username as string | undefined) ?? null,
+            excludeId: target.id,
+          });
+          if (conflict) {
+            throw new CodedError(
+              ERROR_CODES.ADM_DUPLICATE,
+              conflict === "email" ? "Ese email ya lo usa otra cuenta del panel." : "Ese nombre de usuario ya existe.",
+              409,
+            );
+          }
+        }
+        if (isPlaceholderEmail(changes.email ?? target.email) && !(changes.username ?? target.username)) {
+          throw new CodedError(ERROR_CODES.ADM_INVALID_INPUT, "Hace falta un email o un nombre de usuario.", 400);
+        }
+      }
+
+      if (Object.keys(changes).length) {
+        changes.updatedAt = new Date();
+        await AdminUserRepository.edit(changes as any, String(target.id));
+      }
+      const result = recordOf(await AdminUserRepository.getById(String(target.id)));
+      return passwordChangedBySelf ? { ...result, passwordChangedBySelf } : result;
     },
   };
 };

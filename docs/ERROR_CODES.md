@@ -21,6 +21,7 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-AUTH-004 | Token vencido |
 | UC-AUTH-005 | `X-User-Id` no corresponde al dueño del token |
 | UC-AUTH-006 | Usuario o contraseña incorrectos |
+| UC-AUTH-007 | Tu rol del panel no tiene acceso a esa sección (p. ej. Gestion fuera de la gestión interna) |
 | UC-AUTH-500 | El servidor no tiene configurados los secretos de JWT |
 | UC-REQ-001 | Id inválido |
 | UC-USR-001 | El usuario no existe |
@@ -52,6 +53,22 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-VER-400 | `GET /app/latest-version`: `platform` falta o no es `ios`/`android` |
 | UC-VER-429 | `GET /app/latest-version`: demasiados pedidos desde la misma IP |
 | UC-VER-503 | `GET /app/latest-version`: no se pudo armar la respuesta |
+| UC-ADM-002 | Usuario del panel: nombre, email, usuario, contraseña o rol inválidos |
+| UC-ADM-003 | Tu rol no puede administrar esa cuenta o asignar ese rol |
+| UC-ADM-004 | No podés borrarte, desactivarte ni quitarte el rol de administrador |
+| UC-ADM-005 | Es el último Admin activo: no se puede borrar, desactivar ni bajar de rol |
+| UC-ADM-006 | El email o el usuario ya los usa otra cuenta del panel |
+| UC-ADM-007 | Para cambiar tu contraseña hace falta la actual (y no coincide) |
+| UC-ADM-404 | La cuenta del panel no existe |
+| UC-ADM-409 | La cuenta del panel tiene registros asociados (p. ej. notificaciones que creó): desactivala en vez de borrarla |
+| UC-GES-001 | Gestión: faltan datos obligatorios o tienen formato inválido |
+| UC-GES-002 | Gestión: un área o encargado elegido no existe |
+| UC-GES-404 | Gestión: el registro no existe |
+| UC-GES-409 | Gestión: no se puede borrar porque tiene registros asociados |
+| UC-GCA-001 | Gestión (institutos, tipos de donación, proveedores, speakers, merchandising): faltan datos obligatorios o tienen formato inválido |
+| UC-GCA-002 | Gestión: el responsable elegido no existe en el staff |
+| UC-GCA-404 | Gestión (catálogos): el registro no existe |
+| UC-GCA-409 | Gestión (catálogos): no se puede borrar porque tiene registros asociados |
 
 ## App (`underc0demobileapp/src/Utils/errorCode.ts`)
 

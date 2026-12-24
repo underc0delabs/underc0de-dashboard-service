@@ -13,7 +13,8 @@ const AdminUser = sequelize.define('AdminUser', {
         allowNull: false
     },
     rol: {
-        type: DataTypes.ENUM('Admin', 'Editor'),
+        // Ver core/domain/adminRoles.ts. Gestion y GestionAdmin: migración 20261224100000.
+        type: DataTypes.ENUM('Admin', 'Editor', 'Gestion', 'GestionAdmin'),
         allowNull: false
     },
     email: {
@@ -23,6 +24,16 @@ const AdminUser = sequelize.define('AdminUser', {
         validate: {
             isEmail: true
         }
+    },
+    /** Nombre de usuario para entrar sin email (cuentas que vienen del sistema de gestión). Único sin distinguir mayúsculas. */
+    username: {
+        type: DataTypes.STRING(50),
+        allowNull: true
+    },
+    /** usuarios.id del sistema de gestión en PHP (importación re-ejecutable). Nunca lo escribe la API. */
+    gestionLegacyId: {
+        type: DataTypes.INTEGER,
+        allowNull: true
     },
     password: {
         type: DataTypes.STRING,
