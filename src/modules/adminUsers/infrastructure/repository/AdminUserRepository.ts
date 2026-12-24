@@ -1,13 +1,17 @@
+import { Op, fn, col, where as sqlWhere } from "sequelize";
 import configs from "../../../../configs.js";
 import IAdminUser from "../../core/entities/IAdminUser.js";
 import { IAdminUserRepository } from "../../core/repository/IAdminUserRepository.js";
 import AdminUserModel from "../models/AdminUserModel.js";
 
+/** Columnas que nunca salen de la API (hash de la contraseña e id del sistema viejo). */
+const HIDDEN = ["password", "gestionLegacyId"];
+
 export const AdminUserRepository = (): IAdminUserRepository => ({
   async save(user) {
     const newUser = await AdminUserModel.create(user as any);
     const userJson = newUser.toJSON() as any;
-    delete userJson.password;
+    for (const k of HIDDEN) delete userJson[k];
     return userJson as IAdminUser;
   },
   async edit(user, id) {
@@ -16,30 +20,41 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
   async remove(id) {
     return await AdminUserModel.destroy({ where: { id } });
   },
-  async get(query) {
+  async get(query, scope) {
     const {
       page_count = configs.api.default_page_count,
       page_number = 0,
       ...rest
-    } = query;
-    
-    const validFields = ['id', 'name', 'rol', 'email', 'status', 'createdAt', 'updatedAt'];
+    } = query ?? {};
+
+    const validFields = ['id', 'name', 'rol', 'email', 'username', 'status', 'createdAt', 'updatedAt'];
     const whereClause: any = {};
-    
+
     Object.keys(rest).forEach(key => {
-      if (validFields.includes(key) && rest[key] !== undefined && rest[key] !== null && rest[key] !== '') {
-        whereClause[key] = rest[key];
+      const value = rest[key];
+      // Solo valores simples: un objeto en el query string ({ "$ne": … }) no llega al where.
+      if (validFields.includes(key) && value !== undefined && value !== null && value !== '' && typeof value !== 'object') {
+        whereClause[key] = value;
       }
     });
-    
+    if (scope?.roles) {
+      // GestionAdmin solo ve cuentas de gestión, pida lo que pida en ?rol=.
+      const requested = whereClause.rol;
+      whereClause.rol =
+        requested !== undefined
+          ? scope.roles.includes(String(requested)) ? requested : { [Op.in]: [] }
+          : { [Op.in]: [...scope.roles] };
+    }
+
     const defaultPageCount = Number(configs.api.default_page_count) || 10;
     const pageCountNum = Number(page_count);
     const pageNumberNum = Number(page_number);
-    
+
     const total = await AdminUserModel.count({ where: whereClause });
     const users = await AdminUserModel.findAll({
       where: whereClause,
-      attributes: { exclude: ['password'] },
+      attributes: { exclude: HIDDEN },
+      order: [['id', 'ASC']],
       limit: isNaN(pageCountNum) ? defaultPageCount : pageCountNum,
       offset: isNaN(pageNumberNum) ? 0 : pageNumberNum,
     });
@@ -56,7 +71,7 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
   },
   async getById(id) {
     return await AdminUserModel.findByPk(id, {
-      attributes: { exclude: ['password'] },
+      attributes: { exclude: HIDDEN },
     });
   },
   async getOne(query, includePassword = false) {
@@ -64,8 +79,34 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
       where: query,
     };
     if (!includePassword) {
-      options.attributes = { exclude: ['password'] };
+      options.attributes = { exclude: HIDDEN };
     }
     return await AdminUserModel.findOne(options);
+  },
+  async getByUsername(username, includePassword = false) {
+    const value = String(username ?? "").trim().toLowerCase();
+    if (!value) return null;
+    return await AdminUserModel.findOne({
+      where: sqlWhere(fn("lower", col("username")), value),
+      ...(includePassword ? {} : { attributes: { exclude: HIDDEN } }),
+    });
+  },
+  async findConflict({ email, username, excludeId }) {
+    const or: any[] = [];
+    if (email) or.push({ email: String(email).trim() });
+    if (username) or.push(sqlWhere(fn("lower", col("username")), String(username).trim().toLowerCase()));
+    if (!or.length) return null;
+    const whereClause: any = { [Op.or]: or };
+    if (excludeId !== undefined && excludeId !== null) whereClause.id = { [Op.ne]: Number(excludeId) };
+    const found: any = await AdminUserModel.findOne({ where: whereClause, attributes: ["id", "email", "username"] });
+    if (!found) return null;
+    const row = found.toJSON ? found.toJSON() : found;
+    if (email && String(row.email).trim() === String(email).trim()) return "email";
+    return "username";
+  },
+  async countActiveByRole(rol, excludeId) {
+    const whereClause: any = { rol, status: true };
+    if (excludeId !== undefined && excludeId !== null) whereClause.id = { [Op.ne]: Number(excludeId) };
+    return await AdminUserModel.count({ where: whereClause });
   },
 });

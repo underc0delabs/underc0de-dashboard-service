@@ -1,8 +1,10 @@
 import { NextFunction, Request, Response } from "express";
 import { AuthPayload } from "./JwtValidator/infrastructure/GetJwtValidator.js";
+import { isGestionOnlyRole } from "../modules/adminUsers/core/domain/adminRoles.js";
 
 /**
- * Use after jwtValidator. Ensures the authenticated user is an admin.
+ * Use after jwtValidator. Ensures the authenticated user is an admin of the app panel
+ * (Admin or Editor). Gestion roles are rejected.
  */
 export const requireAdmin = (req: Request, res: Response, next: NextFunction) => {
   const auth = (req as any).auth as AuthPayload | undefined;
@@ -14,7 +16,8 @@ export const requireAdmin = (req: Request, res: Response, next: NextFunction) =>
       type: "auth",
     });
   }
-  if (!auth.isAdmin && !auth.isDashboardUser) {
+  // Los roles de gestión (Gestion / GestionAdmin) no entran a las rutas de la app.
+  if ((!auth.isAdmin && !auth.isDashboardUser) || isGestionOnlyRole(auth.role)) {
     return res.status(403).json({
       status: 403,
       success: false,
