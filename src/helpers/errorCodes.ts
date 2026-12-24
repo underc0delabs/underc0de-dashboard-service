@@ -167,6 +167,11 @@ export const ERROR_CODES = {
   // Gestión: publicaciones (/gestion/publicaciones)
   GPB_INVALID_INPUT: "UC-GPB-001", // título, medios, estado o fecha inválidos
   GPB_NOT_FOUND: "UC-GPB-404", // la publicación no existe
+  // Eventos fusionados (app + gestión: /gestion/eventos, /admin/events)
+  GEV_INVALID_INPUT: "UC-GEV-001", // título, tipo, fechas, horas o modalidad inválidos
+  GEV_INVALID_REFERENCE: "UC-GEV-002", // el staff, merchandising o speaker elegido no existe
+  GEV_LOCKED: "UC-GEV-403", // evento publicado en la app (o de gestión): solo Admin cambia sus datos públicos o lo borra
+  GEV_NOT_FOUND: "UC-GEV-404", // el evento no existe
   // Gestión: archivos adjuntos (logo, contrato, CV, flyer)
   GAR_UPLOAD_FAILED: "UC-GAR-001", // el archivo llegó vacío o cortado
   GAR_TOO_LARGE: "UC-GAR-002", // supera el máximo (logo 2 MB; contrato, CV y flyer 5 MB)

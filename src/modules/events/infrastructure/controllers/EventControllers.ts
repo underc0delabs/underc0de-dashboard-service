@@ -53,7 +53,7 @@ export const EventControllers = (actions: IEventActions) => {
 
     deleteAdmin(req: Request, res: Response) {
       actions
-        .deleteAdmin(req.params.id)
+        .deleteAdmin(req.params.id, String((req as any).auth?.role ?? ""))
         .then(() => SuccessResponse(res, 200, "Evento eliminado", null))
         .catch(error => handleError(res, error));
     },

@@ -82,6 +82,10 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-GPN-404 | Pasantías: la pasantía no existe |
 | UC-GPB-001 | Publicaciones: título, medios, estado o fecha inválidos |
 | UC-GPB-404 | Publicaciones: la publicación no existe |
+| UC-GEV-001 | Eventos (gestión): título, tipo, fechas, horas o modalidad inválidos |
+| UC-GEV-002 | Eventos (gestión): el staff, merchandising o speaker elegido no existe |
+| UC-GEV-403 | Eventos: el evento está publicado en la app (o es de la gestión interna); solo un Admin cambia sus datos públicos o lo borra |
+| UC-GEV-404 | Eventos (gestión): el evento no existe |
 | UC-GAR-001 | Archivo adjunto: llegó vacío o cortado |
 | UC-GAR-002 | Archivo adjunto: supera el tamaño máximo (logo 2 MB; contrato, CV y flyer 5 MB) |
 | UC-GAR-003 | Archivo adjunto: extensión no permitida |
