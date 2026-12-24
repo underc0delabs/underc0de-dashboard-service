@@ -145,6 +145,11 @@ export const ERROR_CODES = {
   GES_INVALID_REFERENCE: "UC-GES-002", // un área o encargado elegido no existe
   GES_NOT_FOUND: "UC-GES-404", // el registro no existe
   GES_IN_USE: "UC-GES-409", // no se puede borrar: tiene registros asociados
+  // Gestión: institutos, tipos de donación, proveedores, speakers y merchandising
+  GCA_INVALID_INPUT: "UC-GCA-001", // datos obligatorios faltantes o con formato inválido
+  GCA_INVALID_REFERENCE: "UC-GCA-002", // el responsable elegido no existe en el staff
+  GCA_NOT_FOUND: "UC-GCA-404", // el registro no existe
+  GCA_IN_USE: "UC-GCA-409", // no se puede borrar: tiene registros asociados
   // Interno
   SRV_INTERNAL: "UC-SRV-500",
 } as const;

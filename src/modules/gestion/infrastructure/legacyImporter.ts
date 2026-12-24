@@ -9,6 +9,8 @@ import {
   type ExistingAdmin,
   type LegacyExport,
 } from "../core/legacyImport.js";
+import type { LegacyCatalogos } from "../core/catalogosImport.js";
+import { importCatalogos, type CatalogosImportSummary } from "./catalogosImporter.js";
 
 /**
  * Aplica la importación de gestión (ver core/legacyImport.ts) en UNA transacción.
@@ -26,6 +28,8 @@ export type ImportSummary = {
   staff: { created: number; updated: number; deleted: number; total: number };
   areas: { created: number; updated: number; deleted: number; total: number };
   links: number;
+  /** Institutos, tipos de donación, proveedores, speakers y merchandising (las listas que traiga el export). */
+  catalogos: CatalogosImportSummary;
 };
 
 class Rollback extends Error {}
@@ -248,7 +252,7 @@ const importStaffAndAreas = async (data: LegacyExport, t: Transaction, s: Import
 };
 
 export const runLegacyImport = async (
-  data: LegacyExport,
+  data: LegacyExport & LegacyCatalogos,
   opts: { apply: boolean; syncPasswords?: boolean },
 ): Promise<ImportSummary> => {
   const summary: ImportSummary = {
@@ -258,11 +262,13 @@ export const runLegacyImport = async (
     staff: { created: 0, updated: 0, deleted: 0, total: 0 },
     areas: { created: 0, updated: 0, deleted: 0, total: 0 },
     links: 0,
+    catalogos: {},
   };
   try {
     await sequelize.transaction(async (t) => {
       await importUsers(data, { syncPasswords: !!opts.syncPasswords }, t, summary);
       await importStaffAndAreas(data, t, summary);
+      summary.catalogos = await importCatalogos(data, t);
       if (!opts.apply) throw new Rollback();
     });
     summary.applied = true;
