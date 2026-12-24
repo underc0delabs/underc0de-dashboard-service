@@ -4,7 +4,7 @@
  * (underc0deday.com/backoffice, MySQL) para scripts/ucday-importar-e2.mjs.
  *
  * Se corre en el servidor viejo leyendo el script por stdin (no se copia nada allá):
- *   ssh <servidor> '/opt/php8-3/bin/php' < scripts/ucday-exportar-e2.php > ucday-e2.json
+ *   ssh underc0de-vps '/opt/php8-3/bin/php -q' < scripts/ucday-exportar-e2.php > ucday-e2.json
  *
  * Solo hace SELECT dentro de una transacción READ ONLY. Lee las credenciales de config.php y NO
  * las imprime; de config.php solo se exporta CLAUDE_MODEL (nombre del modelo, no es secreto), nunca
