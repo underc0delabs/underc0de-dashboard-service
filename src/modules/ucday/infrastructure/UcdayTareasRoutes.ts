@@ -16,6 +16,11 @@ import { claudeLlamar } from "./asistenteClaude.js";
 import { AsistenteRepository, ConocimientoRepository } from "./conocimientoRepository.js";
 import { TareasDisco } from "./tareasDisco.js";
 import { TareasRepository } from "./tareasRepository.js";
+import { copiarColumnas } from "./legacyImporterTareas.js";
+import { copiaCatalogosHooks } from "./ucdayRepository.js";
+
+// Al crear una edición copiando catálogos de otra, también se copian las columnas del tablero.
+if (!copiaCatalogosHooks.includes(copiarColumnas)) copiaCatalogosHooks.push(copiarColumnas);
 
 /**
  * Underc0de Day: tareas (kanban), base de conocimiento y asistente IA, por edición.
