@@ -4,6 +4,7 @@ import getUserRoutes from "../modules/users/infrastructure/routes/UserRoutes.js"
 import getAdminUserRoutes from "../modules/adminUsers/infrastructure/routes/UserRoutes.js"
 import getGestionRoutes from "../modules/gestion/infrastructure/GestionRoutes.js"
 import getGestionCatalogosRoutes from "../modules/gestion/infrastructure/CatalogosRoutes.js"
+import getGestionE3Routes from "../modules/gestion/infrastructure/GestionE3Routes.js"
 import getMerchantRoutes from "../modules/merchants/infrastructure/routes/MerchantRoutes.js"
 import getNotificationRoutes from "../modules/notifications/infrastructure/routes/NotificationRoutes.js"
 import getPushNotificationRoutes from "../modules/pushNotifications/infrastructure/routes/PushNotificationRoutes.js"
@@ -56,6 +57,8 @@ const ReduceRouters = (app: Application, dependencyManager: DependencyManager) =
     app.use(prefix, getGestionRoutes(dependencyManager))
     // Gestión: institutos, tipos de donación, proveedores, speakers y merchandising.
     app.use(prefix, getGestionCatalogosRoutes(dependencyManager))
+    // Gestión: empresas, pasantes, pasantías, publicaciones y sus adjuntos (enlaces firmados).
+    app.use(prefix, getGestionE3Routes(dependencyManager))
     app.use(prefix, getMerchantRoutes(dependencyManager))
     // Antes que pushNotifications: GET /notifications con token del panel cae al listado viejo.
     app.use(prefix, getNotificationRoutes(dependencyManager))

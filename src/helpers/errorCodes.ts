@@ -150,6 +150,32 @@ export const ERROR_CODES = {
   GCA_INVALID_REFERENCE: "UC-GCA-002", // el responsable elegido no existe en el staff
   GCA_NOT_FOUND: "UC-GCA-404", // el registro no existe
   GCA_IN_USE: "UC-GCA-409", // no se puede borrar: tiene registros asociados
+  // Gestión: empresas (/gestion/empresas)
+  GEM_INVALID_INPUT: "UC-GEM-001", // nombre, encargado, teléfono, web, Instagram o tipo de donación inválidos
+  GEM_INVALID_REFERENCE: "UC-GEM-002", // el tipo de donación elegido no existe
+  GEM_NOT_FOUND: "UC-GEM-404", // la empresa no existe
+  GEM_IN_USE: "UC-GEM-409", // no se puede borrar: tiene pasantías asociadas
+  // Gestión: pasantes (/gestion/pasantes)
+  GPS_INVALID_INPUT: "UC-GPS-001", // nombre, teléfono, email o tipo de práctica inválidos
+  GPS_INVALID_REFERENCE: "UC-GPS-002", // la institución elegida no existe
+  GPS_NOT_FOUND: "UC-GPS-404", // el pasante no existe
+  GPS_IN_USE: "UC-GPS-409", // no se puede borrar: tiene pasantías asociadas
+  // Gestión: pasantías (/gestion/pasantias)
+  GPN_INVALID_INPUT: "UC-GPN-001", // pasante, empresa, fechas o modalidad inválidos
+  GPN_INVALID_REFERENCE: "UC-GPN-002", // el pasante o la empresa elegidos no existen
+  GPN_NOT_FOUND: "UC-GPN-404", // la pasantía no existe
+  // Gestión: publicaciones (/gestion/publicaciones)
+  GPB_INVALID_INPUT: "UC-GPB-001", // título, medios, estado o fecha inválidos
+  GPB_NOT_FOUND: "UC-GPB-404", // la publicación no existe
+  // Gestión: archivos adjuntos (logo, contrato, CV, flyer)
+  GAR_UPLOAD_FAILED: "UC-GAR-001", // el archivo llegó vacío o cortado
+  GAR_TOO_LARGE: "UC-GAR-002", // supera el máximo (logo 2 MB; contrato, CV y flyer 5 MB)
+  GAR_BAD_EXTENSION: "UC-GAR-003", // extensión no permitida para ese adjunto
+  GAR_BAD_CONTENT: "UC-GAR-004", // el contenido no coincide con la extensión
+  GAR_UNEXPECTED_FIELD: "UC-GAR-005", // campo de archivo desconocido o más de un archivo por campo
+  GAR_LINK_INVALID: "UC-GAR-403", // enlace de descarga vencido o con firma inválida
+  GAR_NOT_FOUND: "UC-GAR-404", // el registro no tiene ese archivo o no está en el disco
+  GAR_STORAGE_FAILED: "UC-GAR-500", // no se pudo guardar el archivo en el servidor
   // Interno
   SRV_INTERNAL: "UC-SRV-500",
 } as const;

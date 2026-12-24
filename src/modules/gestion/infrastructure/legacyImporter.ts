@@ -11,6 +11,9 @@ import {
 } from "../core/legacyImport.js";
 import type { LegacyCatalogos } from "../core/catalogosImport.js";
 import { importCatalogos, type CatalogosImportSummary } from "./catalogosImporter.js";
+import type { LegacyE3 } from "../core/legacyImportE3.js";
+import { GestionArchivosDisco } from "./gestionArchivos.js";
+import { finishE3Files, importE3, type E3FileOps, type E3ImportSummary } from "./legacyImporterE3.js";
 
 /**
  * Aplica la importación de gestión (ver core/legacyImport.ts) en UNA transacción.
@@ -30,6 +33,8 @@ export type ImportSummary = {
   links: number;
   /** Institutos, tipos de donación, proveedores, speakers y merchandising (las listas que traiga el export). */
   catalogos: CatalogosImportSummary;
+  /** Empresas, pasantes, pasantías, publicaciones y sus adjuntos (si el export los trae). */
+  e3: E3ImportSummary;
 };
 
 class Rollback extends Error {}
@@ -252,8 +257,8 @@ const importStaffAndAreas = async (data: LegacyExport, t: Transaction, s: Import
 };
 
 export const runLegacyImport = async (
-  data: LegacyExport & LegacyCatalogos,
-  opts: { apply: boolean; syncPasswords?: boolean },
+  data: LegacyExport & LegacyCatalogos & LegacyE3,
+  opts: { apply: boolean; syncPasswords?: boolean; archivosDir?: string | null },
 ): Promise<ImportSummary> => {
   const summary: ImportSummary = {
     applied: false,
@@ -263,17 +268,24 @@ export const runLegacyImport = async (
     areas: { created: 0, updated: 0, deleted: 0, total: 0 },
     links: 0,
     catalogos: {},
+    e3: { archivos: { copied: 0, unchanged: 0, removed: 0, missing: 0, withoutDir: 0 }, warnings: [] },
   };
+  const disco = GestionArchivosDisco();
+  const fileOps: E3FileOps = { copied: [], toDelete: [] };
   try {
     await sequelize.transaction(async (t) => {
       await importUsers(data, { syncPasswords: !!opts.syncPasswords }, t, summary);
       await importStaffAndAreas(data, t, summary);
       summary.catalogos = await importCatalogos(data, t);
+      summary.e3 = await importE3(data, t, { apply: opts.apply, archivosDir: opts.archivosDir, disco }, fileOps);
       if (!opts.apply) throw new Rollback();
     });
     summary.applied = true;
   } catch (e) {
     if (!(e instanceof Rollback)) throw e;
+  } finally {
+    // Confirmada: se borran los adjuntos reemplazados. Si no: se borran los recién copiados.
+    await finishE3Files(disco, fileOps, summary.applied);
   }
   return summary;
 };
