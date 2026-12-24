@@ -12,6 +12,8 @@
  */
 import crypto from "crypto";
 import fs from "fs";
+import http from "http";
+import https from "https";
 import path from "path";
 import { pathToFileURL } from "url";
 
@@ -38,6 +40,17 @@ const { GestionArchivosDisco } = await fromBuild("modules/gestion/infrastructure
 const { ARCHIVO_CONFIG } = await fromBuild("modules/gestion/core/domain/archivos.js");
 
 const service = GestionE3Service(GestionE3Repository(), GestionArchivosDisco(), { secret: String(configs.secret_key ?? "") });
+/** GET simple (Node 16 no tiene fetch). */
+const get = (url) =>
+  new Promise((resolve, reject) => {
+    (url.startsWith("https:") ? https : http)
+      .get(url, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      })
+      .on("error", reject);
+  });
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 let fallas = 0;
 const fail = (msg) => {
@@ -75,13 +88,13 @@ try {
           fail(`${quien}: no tiene el archivo importado (${e.message})`);
           continue;
         }
-        const res = await fetch(api + enlace.url);
-        const buf = Buffer.from(await res.arrayBuffer());
+        const res = await get(api + enlace.url);
+        const buf = res.body;
         if (res.status !== 200) {
           fail(`${quien}: la API respondió ${res.status}`);
           continue;
         }
-        if (!/sandbox/.test(res.headers.get("content-security-policy") ?? "") || res.headers.get("x-content-type-options") !== "nosniff") {
+        if (!/sandbox/.test(res.headers["content-security-policy"] ?? "") || res.headers["x-content-type-options"] !== "nosniff") {
           fail(`${quien}: faltan las cabeceras de seguridad`);
         }
         if (archivosDir) {
@@ -92,14 +105,14 @@ try {
         } else archivosOk++;
         // Firma alterada → 403.
         const malo = enlace.url.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
-        const r403 = await fetch(api + malo);
+        const r403 = await get(api + malo);
         if (r403.status !== 403) fail(`${quien}: una firma alterada respondió ${r403.status}`);
       }
     }
   }
-  const sinToken = await fetch(`${api}/gestion/empresas`);
+  const sinToken = await get(`${api}/gestion/empresas`);
   if (sinToken.status !== 401) fail(`GET /gestion/empresas sin token respondió ${sinToken.status}`);
-  const enlaceSinToken = await fetch(`${api}/gestion/archivos/cv/1/enlace`);
+  const enlaceSinToken = await get(`${api}/gestion/archivos/cv/1/enlace`);
   if (enlaceSinToken.status !== 401) fail(`GET /gestion/archivos/…/enlace sin token respondió ${enlaceSinToken.status}`);
   console.log(`Adjuntos descargados por la API y verificados: ${archivosOk}`);
   console.log(fallas ? `== ${fallas} problema(s) ==` : "== Todo coincide ==");
