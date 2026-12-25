@@ -2,15 +2,13 @@ import { Request, RequestHandler, Response, Router } from "express";
 import type { DependencyManager } from "../../../dependencyManager.js";
 import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
-import { requireRoles } from "../../../middlewares/RequireRoles.js";
-import { GESTION_ROLES } from "../../adminUsers/core/domain/adminRoles.js";
+import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
 import { GestionService, type IGestionService } from "../core/gestionService.js";
 import { GestionRepository } from "./gestionRepository.js";
 
 /**
- * Gestión interna (antes underc0de.com/gestion). Solo usuarios del panel con rol Admin,
- * GestionAdmin o Gestion (los mismos permisos que tenía cualquier usuario del sistema viejo
- * sobre staff y áreas). Editor y los usuarios de la app: 403.
+ * Gestión interna (antes underc0de.com/gestion). Admin o cuentas del panel con el permiso de la
+ * página ("gestion-staff", "gestion-areas"; ver panelRoutePermissions.ts). La app: 403.
  *
  *   GET    /gestion/staff?q=&areaId=&estado=      GET /gestion/staff/:id
  *   POST   /gestion/staff                         PATCH /gestion/staff/:id     DELETE /gestion/staff/:id
@@ -19,7 +17,7 @@ import { GestionRepository } from "./gestionRepository.js";
  */
 export const buildGestionRouter = (auth: RequestHandler, service: IGestionService): Router => {
   const router = Router();
-  const guard = [auth, requireRoles(GESTION_ROLES)];
+  const guard = [auth, requirePanelAccess];
 
   const handle =
     (status: number, msg: string, fn: (req: Request) => Promise<unknown>) => (req: Request, res: Response) => {

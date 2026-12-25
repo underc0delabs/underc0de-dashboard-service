@@ -2,7 +2,7 @@ import { Router } from "express";
 import { DependencyManager } from "../../../../dependencyManager.js";
 import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtValidator.js";
 import { requireAdmin } from "../../../../middlewares/RequireAdmin.js";
-import { requireAdminRole } from "../../../../middlewares/RequireAdminRole.js";
+import { requirePanelAccess } from "../../../../middlewares/RequirePanelAccess.js";
 import { getAdminMemberControllers } from "../controllers/controllersProvider.js";
 
 const getAdminMemberRoutes = (dependencyManager: DependencyManager) => {
@@ -48,7 +48,8 @@ const getAdminMemberRoutes = (dependencyManager: DependencyManager) => {
 
   // Vínculo cuenta de la app ↔ miembro del foro (ForumAccountLinks). Vincular decide
   // quién entra a la cuenta con el login del foro: solo rol Admin del panel (no Editor).
-  const adminRole = [jwtValidator, requireAdminRole];
+  // Admin o el permiso "alta-miembro" (ver panelRoutePermissions.ts).
+  const adminRole = [jwtValidator, requirePanelAccess];
   router.get(`/${base}/forum-members/:idMember`, adminRole, previewForumMember);
   router.get(`/${base}/by-app-user/:appUserId/forum-link`, adminRole, getForumAccountLink);
   router.post(`/${base}/by-app-user/:appUserId/forum-link`, adminRole, linkForumAccount);

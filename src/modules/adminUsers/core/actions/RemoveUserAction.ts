@@ -7,6 +7,7 @@ import {
   lastAdmin,
   managesTarget,
   notFound,
+  presentAdminUser,
   recordOf,
   selfProtected,
 } from "../domain/adminActor.js";
@@ -16,7 +17,7 @@ export interface IRemoveAdminUserAction {
   execute: (id: string, actor: AdminActor) => Promise<any>;
 }
 
-/** Baja de una cuenta del panel: nunca la propia, solo si tu rol la administra y nunca el último Admin activo. */
+/** Baja de una cuenta del panel: nunca la propia, solo si la administrás (managesTarget) y nunca el último Admin activo. */
 export const RemoveUserAction = (
   AdminUserRepository: IAdminUserRepository
 ): IRemoveAdminUserAction => {
@@ -45,7 +46,7 @@ export const RemoveUserAction = (
         }
         throw error;
       }
-      return user;
+      return presentAdminUser(user);
     },
   };
 };

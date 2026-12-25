@@ -7,7 +7,7 @@ import { clientIp } from "../../../middlewares/clientIp.js";
 import { jwtOrAppKeyAuth } from "../../../middlewares/JwtOrAppKeyAuth.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
 import { requireAdmin } from "../../../middlewares/RequireAdmin.js";
-import { requireAdminRole } from "../../../middlewares/RequireAdminRole.js";
+import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
 import { requireFeedModerator } from "../../../middlewares/RequireFeedModerator.js";
 import { createSimpleWindowRateLimiter } from "../../../middlewares/simpleApiRateLimiter.js";
 import { getActorId } from "../../connections/infrastructure/controllers/ConnectionControllers.js";
@@ -274,10 +274,10 @@ export const buildFeedRouter = (
   router.post("/feed/admin/bans", admin, adminHandler((adminId, req) => a.createBan(adminId, req.body), "Usuario suspendido"));
   // Ver: editores y admins. Dar o quitar el rol: solo rol Admin (es dar permisos a otra persona).
   router.get("/feed/admin/moderators", admin, adminHandler(() => a.moderators(), "Moderadores del feed"));
-  router.post("/feed/admin/moderators", [auth, requireAdminRole], adminHandler((adminId, req) => a.addModerator(adminId, req.body), "Moderador agregado"));
+  router.post("/feed/admin/moderators", [auth, requirePanelAccess], adminHandler((adminId, req) => a.addModerator(adminId, req.body), "Moderador agregado"));
   router.delete(
     "/feed/admin/moderators/:userId",
-    [auth, requireAdminRole],
+    [auth, requirePanelAccess],
     adminHandler((adminId, req) => a.removeModerator(adminId, req.params.userId), "Moderador quitado"),
   );
   router.get("/feed/admin/moderation-log", admin, adminHandler((_, req) => a.moderationLog(req.query), "Historial de moderación"));

@@ -1,19 +1,18 @@
 import { NextFunction, Request, Response } from "express";
 import { ERROR_CODES } from "../helpers/errorCodes.js";
-import { hasUcdayAccess } from "../modules/adminUsers/core/domain/adminRoles.js";
 import { AuthPayload } from "./JwtValidator/infrastructure/GetJwtValidator.js";
+import { hasPermission } from "./panelRoutePermissions.js";
 
 /**
- * Usar después de jwtValidator. Underc0de Day (/ucday): usuarios del panel con rol Admin o UcDay,
- * o cualquier otra cuenta del panel con acceso a Underc0de Day (AdminUsers.accesoUcday, que el
- * jwtValidator lee de la base y deja en req.auth.ucday). Usuarios de la app: nunca.
+ * Usar después de jwtValidator. Underc0de Day (/ucday): Admin o cuentas del panel con el permiso
+ * "ucday". Usuarios de la app: nunca.
  */
 export const requireUcday = (req: Request, res: Response, next: NextFunction) => {
   const auth = (req as any).auth as AuthPayload | undefined;
   if (!auth) {
     return res.status(401).json({ status: 401, success: false, msg: "No autorizado", type: "auth" });
   }
-  if (!auth.isDashboardUser || !hasUcdayAccess(auth.role, auth.ucday === true)) {
+  if (!auth.isDashboardUser || !hasPermission(auth, "ucday")) {
     return res.status(403).json({
       status: 403,
       success: false,

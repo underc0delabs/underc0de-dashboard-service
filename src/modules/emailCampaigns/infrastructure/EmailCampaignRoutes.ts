@@ -1,7 +1,7 @@
 import { Request, Response, Router } from "express";
 import { DependencyManager } from "../../../dependencyManager.js";
 import { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
-import { requireAdminRole } from "../../../middlewares/RequireAdminRole.js";
+import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
 import { escapeHtml } from "../../../helpers/publicProfilePage.js";
 import { AUDIENCE_LABELS, AUDIENCES, normalizeEmail, validateCampaignInput } from "../core/campaignInput.js";
 import { publicConfigView, readMailConfig } from "../core/mailConfig.js";
@@ -61,7 +61,8 @@ const handle =
 
 const getEmailCampaignRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = dependencyManager.resolve("jwtValidator") as IJwtValidator;
-  const admin = [jwtValidator, requireAdminRole] as any[];
+  // Admin o el permiso "mails" (ver panelRoutePermissions.ts).
+  const admin = [jwtValidator, requirePanelAccess] as any[];
   const router = Router();
   const base = "/email-campaigns";
 

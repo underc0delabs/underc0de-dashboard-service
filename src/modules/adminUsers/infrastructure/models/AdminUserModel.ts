@@ -35,7 +35,15 @@ const AdminUser = sequelize.define('AdminUser', {
         type: DataTypes.INTEGER,
         allowNull: true
     },
-    /** Acceso a Underc0de Day para cuentas de otro rol (Admin y UcDay ya lo tienen). Solo lo cambia un Admin. */
+    /**
+     * Permisos (páginas del panel) separados por coma; ver core/domain/permissions.ts. NULL = la
+     * plantilla de `rol`. Admin no los usa (tiene todo). Migración 20261225130000.
+     */
+    permisos: {
+        type: DataTypes.TEXT,
+        allowNull: true
+    },
+    /** Columna de antes: suma "ucday" a los permisos. Se guarda igual a la lista (la leen los importadores). */
     accesoUcday: {
         type: DataTypes.BOOLEAN,
         allowNull: false,

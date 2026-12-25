@@ -6,6 +6,7 @@ import { UserNotActiveException } from "../exceptions/UserNotActiveException.js"
 import { WrongCredentialsException } from "../exceptions/WrongCredentialsException.js";
 import { verifyPasswordNoEnumeration } from "../../../../helpers/credentialCheck.js";
 import { normalizeAdminRole } from "../domain/adminRoles.js";
+import { PERMISSION_KEYS, effectivePermissions } from "../domain/permissions.js";
 import { passwordFingerprint } from "../domain/passwordFingerprint.js";
 
 export interface ILoginUserAction {
@@ -34,7 +35,8 @@ export const publicAdminUser = (user: any) => ({
   email: user.email,
   username: user.username ?? null,
   role: user.rol,
-  accesoUcday: user.accesoUcday === true,
+  /** Páginas del panel que ve (Admin: todas). Lo que manda es la API; esto arma el menú. */
+  permisos: normalizeAdminRole(user.rol) === "Admin" ? [...PERMISSION_KEYS] : effectivePermissions(user),
   status: user.status,
   createdAt: user.createdAt,
   updatedAt: user.updatedAt,
