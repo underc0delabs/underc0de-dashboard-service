@@ -177,9 +177,15 @@ allow("DELETE", "/admin-users/:n", "admins");
 
 export const ROUTE_PERMISSIONS: readonly RoutePermission[] = rules;
 
-/** Su propia cuenta (ver y editar nombre/contraseña): cualquier cuenta del panel. La acción revisa a quién toca. */
+/**
+ * Lo propio de cada cuenta, para cualquier cuenta del panel (la acción revisa a quién toca):
+ *  - su cuenta (ver y editar nombre/contraseña);
+ *  - sus tokens del MCP ("Mi perfil"): solo los suyos, y actúan con sus mismos permisos.
+ */
 const SELF_ROUTES: readonly { methods: readonly Method[]; re: RegExp }[] = [
   { methods: ["GET", "PATCH"], re: toRegExp("/admin-users/:n") },
+  { methods: ["GET", "POST"], re: toRegExp("/gestion/intel/mis-tokens") },
+  { methods: ["DELETE"], re: toRegExp("/gestion/intel/mis-tokens/:n") },
 ];
 
 export const requestPathOf = (req: Request): string => {

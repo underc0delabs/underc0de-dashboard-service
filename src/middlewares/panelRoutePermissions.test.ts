@@ -279,6 +279,15 @@ test("Intelligence: un permiso por página; las rutas comunes con cualquiera de 
   assert.equal(panelMayAccess(solo("intel-plan"), "POST", "/api/v1/gestion/intel/s/agentes/agente_cancelar"), false);
   assert.equal(panelMayAccess(solo("intel-plan"), "GET", "/api/v1/gestion/intel/s/agentes"), false);
   assert.equal(panelMayAccess(solo("gestion-staff"), "GET", "/api/v1/gestion/intel/vivo"), false);
+  // Tokens MCP propios ("Mi perfil"): cualquier cuenta; la acción filtra por la cuenta del JWT.
+  for (const perm of ["gestion-staff", "ucday", "usuarios"]) {
+    assert.equal(panelMayAccess(solo(perm), "GET", "/api/v1/gestion/intel/mis-tokens"), true);
+    assert.equal(panelMayAccess(solo(perm), "POST", "/api/v1/gestion/intel/mis-tokens"), true);
+    assert.equal(panelMayAccess(solo(perm), "DELETE", "/api/v1/gestion/intel/mis-tokens/5"), true);
+    assert.equal(panelMayAccess(solo(perm), "PATCH", "/api/v1/gestion/intel/mis-tokens/5"), false);
+    assert.equal(panelMayAccess(solo(perm), "DELETE", "/api/v1/gestion/intel/mis-tokens/abc"), false);
+    assert.equal(panelMayAccess(solo(perm), "POST", "/api/v1/gestion/intel/s/configuracion/revocar_token"), false);
+  }
 });
 
 test("rutas raras: mayúsculas, segmentos vacíos o con puntos y métodos inventados no abren nada", () => {

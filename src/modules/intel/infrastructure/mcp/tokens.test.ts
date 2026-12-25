@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { INTEL_PAGES } from "../../../adminUsers/core/domain/permissions.js";
-import { creadorVigente, esVerdadero, generarToken, hashToken, NOMBRE_TOKEN_RE, TOKEN_RE, tokenVigente, type TokenFila } from "./tokens.js";
+import { creadorVigente, esVerdadero, generarToken, hashToken, NOMBRE_TOKEN_RE, TOKEN_RE, tokenPermisos, tokenVigente, type TokenFila } from "./tokens.js";
+import { tiene } from "./permisos.js";
 import { tokenDelPedido } from "./McpRoutes.js";
 
 const base: TokenFila = {
@@ -10,7 +10,6 @@ const base: TokenFila = {
   nombre: "claude-code",
   prefijo: "u0i_12345678",
   permite_escritura: true,
-  alcances: ["intel"],
   creado_por: "admin",
   creado_por_admin_id: 7,
   creado_en: new Date(),
@@ -41,25 +40,36 @@ test("nombre del token: 3 a 40 caracteres, letras, números, punto y guiones", (
   for (const mal of ["ab", "-abc", ".abc", "a b c", "a".repeat(41), "ñandú", "abc\n"]) assert.ok(!NOMBRE_TOKEN_RE.test(mal), mal);
 });
 
-test("el token deja de valer si la cuenta creadora no existe, está inactiva o perdió el rol", () => {
+test("el token deja de valer si su cuenta no existe o está inactiva; los permisos no lo invalidan", () => {
   assert.equal(tokenVigente(base), true);
-  assert.equal(tokenVigente({ ...base, admin_rol: "GestionAdmin" }), true);
-  assert.equal(tokenVigente({ ...base, admin_rol: "Editor" }), false);
-  assert.equal(tokenVigente({ ...base, admin_rol: "Gestion" }), false);
-  assert.equal(tokenVigente({ ...base, admin_rol: "admin" }), false); // el enum guarda "Admin"
+  // Cualquier cuenta activa: el token actúa con sus permisos (aunque no tenga ninguno).
+  for (const admin_rol of ["GestionAdmin", "Editor", "Gestion", "UcDay"]) assert.equal(tokenVigente({ ...base, admin_rol }), true, admin_rol);
+  assert.equal(tokenVigente({ ...base, admin_rol: "Editor", admin_permisos: "" }), true);
   assert.equal(tokenVigente({ ...base, admin_status: false }), false);
   assert.equal(creadorVigente({ ...base, admin_status: "f" as any }), false);
+  assert.equal(creadorVigente({ ...base, admin_status: null }), false);
   assert.equal(tokenVigente({ ...base, admin_id: null, admin_status: null, admin_rol: null }), false);
   assert.equal(tokenVigente({ ...base, revocado_en: new Date() }), false);
   assert.equal(tokenVigente(null), false);
-  // Con lista de permisos propia: hace falta TODO Intelligence (el rol es solo una etiqueta).
-  const intel = INTEL_PAGES.join(",");
-  assert.equal(tokenVigente({ ...base, admin_rol: "GestionAdmin", admin_permisos: "" }), false);
-  assert.equal(tokenVigente({ ...base, admin_rol: "GestionAdmin", admin_permisos: "intel-configuracion" }), false);
-  assert.equal(tokenVigente({ ...base, admin_rol: "Editor", admin_permisos: intel }), true);
-  assert.equal(tokenVigente({ ...base, admin_rol: "GestionAdmin", admin_permisos: intel.replace("intel-seo,", "") }), false);
   // Sin cuenta asociada (importados sin dueño en el panel): no valen.
   assert.equal(tokenVigente({ ...base, creado_por_admin_id: null, admin_id: null, admin_status: null, admin_rol: null }), false);
+});
+
+test("permisos del token = los de su cuenta hoy (Admin todo; el resto su lista o su plantilla)", () => {
+  const admin = tokenPermisos(base);
+  assert.equal(admin.admin, true);
+  assert.equal(tiene(admin, "usuarios"), true);
+  assert.equal(tiene(admin, "solo-admin"), true);
+  const gestion = tokenPermisos({ admin_rol: "Gestion", admin_permisos: null });
+  assert.equal(tiene(gestion, "gestion-staff"), true);
+  assert.equal(tiene(gestion, "usuarios"), false);
+  assert.equal(tiene(gestion, "intel-temas"), false);
+  assert.equal(tiene(gestion, "solo-admin"), false);
+  const propia = tokenPermisos({ admin_rol: "GestionAdmin", admin_permisos: "ucday,intel-seo,inventado" });
+  assert.deepEqual([...propia.claves], ["ucday", "intel-seo"]);
+  assert.equal(tiene(tokenPermisos({ admin_rol: "Editor", admin_permisos: null, admin_acceso_ucday: true }), "ucday"), true);
+  // "admin" en minúsculas no es Admin (el enum guarda "Admin").
+  assert.equal(tokenPermisos({ admin_rol: "admin", admin_permisos: "" }).admin, false);
 });
 
 test("booleanos de la base", () => {

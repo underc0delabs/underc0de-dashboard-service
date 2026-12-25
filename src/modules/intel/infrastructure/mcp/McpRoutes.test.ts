@@ -25,7 +25,6 @@ const fila = (id: number, nombre: string, escritura: boolean, admin: Partial<Tok
   nombre,
   prefijo: "u0i_xxxxxxxx",
   permite_escritura: escritura,
-  alcances: ["intel"],
   creado_por: "admin",
   creado_por_admin_id: 7,
   creado_en: new Date(),
@@ -51,6 +50,7 @@ const herramientasFalsas = (llamadas: Array<[string, unknown, string]>): Herrami
     descripcion: "Lee algo.",
     esquema: { type: "object", properties: { n: { type: "integer", minimum: 1 } }, required: [], additionalProperties: false },
     escribe: false,
+    permisos: ["intel-temas"],
     fn: async (a, ctx) => {
       llamadas.push(["leer", a, ctx.agente]);
       return { valor: a.n ?? 0, ruta: "a/b", _aviso: "x" };
@@ -60,6 +60,7 @@ const herramientasFalsas = (llamadas: Array<[string, unknown, string]>): Herrami
     descripcion: "Escribe algo.",
     esquema: { type: "object", properties: { texto: { type: "string", minLength: 3 } }, required: ["texto"], additionalProperties: false },
     escribe: true,
+    permisos: ["intel-estudio"],
     fn: async (a, ctx) => {
       llamadas.push(["escribir", a, ctx.actor.usuario]);
       return { ok: true };
@@ -69,6 +70,7 @@ const herramientasFalsas = (llamadas: Array<[string, unknown, string]>): Herrami
     descripcion: "Falla con un mensaje para el cliente.",
     esquema: { type: "object", properties: {}, required: [], additionalProperties: false },
     escribe: false,
+    permisos: ["intel-informes"],
     fn: async () => {
       throw new IntelError("El informe no existe.");
     },
@@ -77,6 +79,7 @@ const herramientasFalsas = (llamadas: Array<[string, unknown, string]>): Herrami
     descripcion: "Error interno.",
     esquema: { type: "object", properties: {}, required: [], additionalProperties: false },
     escribe: false,
+    permisos: ["intel-informes"],
     fn: async () => {
       throw new Error("ECONNREFUSED 10.0.0.1:5432 /root/secreto");
     },
@@ -165,7 +168,7 @@ test("tools/call: éxito, auditoría con los argumentos y structuredContent", as
     assert.deepEqual(r.json.result.structuredContent, { valor: 5, ruta: "a/b", _aviso: "x" });
     assert.equal(r.json.result.content[0].text, '{"valor":5,"ruta":"a/b","_aviso":"x"}');
     assert.deepEqual(s.llamadas[0], ["leer", { n: 5 }, "escritor"]);
-    assert.deepEqual(s.auditoria, [["mcp:escritor", "mcp:leer", '{"n":5}']]);
+    assert.deepEqual(s.auditoria, [["mcp:2:escritor", "mcp:leer", '{"n":5}']]);
     // arguments [] (objeto vacío en PHP) se acepta
     const r2 = await s.pedir(rpc("tools/call", { name: "leer", arguments: [] }));
     assert.equal(r2.json.result.isError, false);
@@ -215,7 +218,7 @@ test("tools/call: IntelError → isError; error interno → 500 genérico sin de
     let r = await s.pedir(rpc("tools/call", { name: "falla" }));
     assert.equal(r.status, 200);
     assert.deepEqual(r.json.result, { isError: true, content: [{ type: "text", text: "El informe no existe." }] });
-    assert.deepEqual(s.auditoria.at(-1), ["mcp:escritor", "mcp:falla", "error: El informe no existe."]);
+    assert.deepEqual(s.auditoria.at(-1), ["mcp:2:escritor", "mcp:falla", "error: El informe no existe."]);
     r = await s.pedir(rpc("tools/call", { name: "rompe" }));
     assert.equal(r.status, 500);
     assert.deepEqual(r.json, { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Error interno del servidor." } });
@@ -270,7 +273,7 @@ test("GET, DELETE y OPTIONS → 405 Allow: POST (sin CORS)", async () => {
   }
 });
 
-test("autenticación: falta, inválido, revocado por la cuenta creadora; sin cuenta creadora no vale", async () => {
+test("autenticación: falta, inválido, cuenta inactiva o borrada; sin cuenta creadora no vale", async () => {
   const s = await iniciar();
   try {
     let r = await s.pedir(rpc("ping"), {});
@@ -285,19 +288,57 @@ test("autenticación: falta, inválido, revocado por la cuenta creadora; sin cue
     assert.equal(r.json.error.message, "Token inválido o revocado.");
     assert.equal(r.headers.get("www-authenticate"), 'Bearer realm="underc0de-intel", error="invalid_token"');
     assert.equal(s.demoras(), 1);
-    for (const tok of [TOK_ADMIN_INACTIVO, TOK_ADMIN_EDITOR, TOK_ADMIN_BORRADO]) {
+    for (const tok of [TOK_ADMIN_INACTIVO, TOK_ADMIN_BORRADO]) {
       r = await s.pedir(rpc("ping"), { "X-Intel-Token": tok });
       assert.equal(r.status, 401, tok);
     }
-    assert.equal(s.demoras(), 4);
+    assert.equal(s.demoras(), 3);
     r = await s.pedir(rpc("ping"), { "X-Intel-Token": TOK_IMPORTADO });
     assert.equal(r.status, 401);
-    assert.equal(s.demoras(), 5);
+    assert.equal(s.demoras(), 4);
+    // Una cuenta activa sin páginas de Intelligence: el token vale, pero no ve ni llama nada.
+    r = await s.pedir(rpc("tools/list"), { "X-Intel-Token": TOK_ADMIN_EDITOR });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.result.tools, []);
+    r = await s.pedir(rpc("tools/call", { name: "leer", arguments: {} }), { "X-Intel-Token": TOK_ADMIN_EDITOR });
+    assert.equal(r.json.error.code, -32003);
+    assert.match(r.json.error.message, /Tu cuenta no tiene el permiso que necesita esta herramienta \(intel-temas\)/);
+    assert.deepEqual(s.auditoria.at(-1), ["mcp:4:editor", "mcp:leer", "rechazado: sin permiso intel-temas"]);
     // Authorization gana sobre X-Intel-Token (como el PHP)
     r = await s.pedir(rpc("tools/list"), { Authorization: `Bearer ${TOK_LECTURA}`, "X-Intel-Token": TOK_ESCRITURA });
     assert.ok(!r.json.result.tools.some((t: any) => t.name === "escribir"));
-    assert.deepEqual(s.usos, [1]);
+    assert.deepEqual(s.usos, [4, 4, 1]);
   } finally {
+    await s.cerrar();
+  }
+});
+
+test("permisos de la cuenta: cada herramienta según su página; un cambio vale en el pedido siguiente", async () => {
+  const h = hashToken(TOK_ADMIN_EDITOR);
+  const antes = TOKENS.get(h)!;
+  const s = await iniciar();
+  const lista = async () => (await s.pedir(rpc("tools/list"), { "X-Intel-Token": TOK_ADMIN_EDITOR })).json.result.tools.map((t: any) => t.name);
+  try {
+    TOKENS.set(h, { ...antes, admin_permisos: "intel-temas" });
+    assert.deepEqual(await lista(), ["leer"]);
+    TOKENS.set(h, { ...antes, admin_permisos: "intel-temas,intel-estudio,intel-informes" });
+    assert.deepEqual(await lista(), ["leer", "escribir", "falla", "rompe"]);
+    let r = await s.pedir(rpc("tools/call", { name: "escribir", arguments: { texto: "hola" } }), { "X-Intel-Token": TOK_ADMIN_EDITOR });
+    assert.equal(r.json.result.isError, false);
+    // Le sacan "Estudio": la herramienta desaparece y ya no se puede llamar.
+    TOKENS.set(h, { ...antes, admin_permisos: "intel-temas,intel-informes" });
+    assert.deepEqual(await lista(), ["leer", "falla", "rompe"]);
+    r = await s.pedir(rpc("tools/call", { name: "escribir", arguments: { texto: "hola" } }), { "X-Intel-Token": TOK_ADMIN_EDITOR });
+    assert.equal(r.json.error.code, -32003);
+    // Desactivan la cuenta: 401.
+    TOKENS.set(h, { ...antes, admin_permisos: "intel-temas", admin_status: false });
+    r = await s.pedir(rpc("tools/list"), { "X-Intel-Token": TOK_ADMIN_EDITOR });
+    assert.equal(r.status, 401);
+    // Admin: todo, sin lista.
+    TOKENS.set(h, { ...antes, admin_rol: "Admin", admin_permisos: "" });
+    assert.deepEqual(await lista(), ["leer", "escribir", "falla", "rompe"]);
+  } finally {
+    TOKENS.set(h, antes);
     await s.cerrar();
   }
 });

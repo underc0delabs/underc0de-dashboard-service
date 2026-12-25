@@ -4,33 +4,26 @@ import { textoError } from "../../core/errores.js";
 import { auditar } from "../auditoria.js";
 import { dbOne } from "../db.js";
 import { ga4Configurado, gscConfigurado } from "../google.js";
-import { ALCANCES, alcanceInfo, alcancesDeCuenta, alcancesEfectivos, parseAlcances, type CuentaCreadora } from "../mcp/alcances.js";
-import { tokenCrear, tokenRevocar, tokensListar } from "../mcp/tokens.js";
+import { tokenRevocar, tokensListar } from "../mcp/tokens.js";
 import { puente } from "../puente.js";
-import { comandoClaudeCode, DONDE_SE_CONFIGURA, idObligatorio, prompt, promptFallo, URL_MCP, validarNombreToken, confirmado } from "./flujos.js";
+import { DONDE_SE_CONFIGURA, idObligatorio, prompt, promptFallo, URL_MCP } from "./flujos.js";
 import { rechazo, type IntelSeccion, type ResultadoAccion, type SeccionCtx } from "./tipos.js";
 
 /**
  * Sección "Configuración" (antes intel/vistas/configuracion.php): estado de las conexiones del módulo
- * y tokens del servidor MCP. Los secretos NUNCA salen de la API: solo si están cargados (booleanos),
- * el id de la propiedad de GA4, el sitio de Search Console y la URL del MCP del foro (como el PHP).
+ * y vista de Admin de todos los tokens del servidor MCP. Los secretos NUNCA salen de la API: solo si
+ * están cargados (booleanos), el id de la propiedad de GA4, el sitio de Search Console y la URL del MCP
+ * del foro (como el PHP).
+ *
+ * Los tokens son personales: cada cuenta los crea en "Mi perfil" (mcp/misTokens.ts) y actúan con sus
+ * permisos. Acá se ven todos (dueño, creado, último uso) y se pueden revocar.
  *
  * GET  s/configuracion                 → { integraciones, salud, modulo, tokens, urlMcp }
- * POST s/configuracion/crear_token     { nombre, escritura, alcances? } → { token: { id, nombre, prefijo, token, comando, alcances } }
- *                                      (alcances: "intel", claves de permisos del panel con datos y "pii"; sin la lista, solo intel)
- *                                      (el token en claro se devuelve UNA sola vez; en la base queda solo su hash)
  * POST s/configuracion/revocar_token   { id }
  * "Probar conexión" = POST /gestion/intel/puente/probar; "Actualizar" = POST /gestion/intel/cache/vaciar.
  */
 
-/** Rol y permisos de la cuenta del panel, para saber qué alcances puede dar. */
-const cuentaDe = async (id: number | null): Promise<CuentaCreadora | null> => {
-  if (!id) return null;
-  const f = await dbOne(`SELECT rol::text AS rol, permisos, "accesoUcday" AS acceso FROM "AdminUsers" WHERE id = :id AND status = true`, { id });
-  return f ? { rol: f.rol, permisos: f.permisos, accesoUcday: f.acceso === true || f.acceso === "t" } : null;
-};
-
-export const dep = { tokenCrear, tokenRevocar, tokensListar, auditar, cuentaDe };
+export const dep = { tokenRevocar, tokensListar, auditar };
 
 /** Columnas de un token que puede ver el panel (nunca el hash). */
 export const tokenPublico = (t: Record<string, any>) => ({
@@ -38,41 +31,18 @@ export const tokenPublico = (t: Record<string, any>) => ({
   nombre: String(t.nombre ?? ""),
   prefijo: String(t.prefijo ?? ""),
   permite_escritura: t.permite_escritura === true || t.permite_escritura === 1 || t.permite_escritura === "1" || t.permite_escritura === "t",
-  /** Alcances guardados (los tokens viejos: solo intel). */
-  alcances: parseAlcances(t.alcances ?? "intel"),
-  /** Los que valen hoy según el rol actual de la cuenta creadora. */
-  alcances_vigentes:
-    t.admin_rol === undefined
-      ? parseAlcances(t.alcances ?? "intel")
-      : [...alcancesEfectivos(t.alcances ?? "intel", { rol: t.admin_rol, permisos: t.admin_permisos, accesoUcday: t.admin_acceso_ucday === true })],
   creado_en: t.creado_en ?? null,
   creado_por: String(t.creado_por ?? ""),
+  /** Cuenta del panel dueña del token (con la que actúa). */
+  cuenta_id: t.creado_por_admin_id === null || t.creado_por_admin_id === undefined ? null : Number(t.creado_por_admin_id),
+  cuenta: t.admin_usuario === null || t.admin_usuario === undefined ? null : String(t.admin_usuario),
+  cuenta_rol: t.admin_rol === null || t.admin_rol === undefined ? null : String(t.admin_rol),
+  cuenta_activa: t.admin_id === null || t.admin_id === undefined ? false : t.admin_status === true,
   ultimo_uso: t.ultimo_uso ?? null,
   revocado_en: t.revocado_en ?? null,
-  /** Sirve hoy: no revocado y la cuenta del panel que lo creó sigue activa con un rol válido. */
+  /** Sirve hoy: no revocado y su cuenta del panel sigue activa. */
   vigente: t.vigente === undefined ? !t.revocado_en : !!t.vigente,
 });
-
-const crearToken = async (ctx: SeccionCtx): Promise<ResultadoAccion> => {
-  const nombre = validarNombreToken(ctx.body.nombre);
-  const escritura = confirmado(ctx.body.escritura);
-  let alcances: string[] | undefined;
-  if (ctx.body.alcances !== undefined) {
-    const v = ctx.body.alcances;
-    if (!Array.isArray(v) || v.length > ALCANCES.length || v.some((x) => typeof x !== "string" || x.length > 30)) throw rechazo("Alcances inválidos.");
-    alcances = v as string[];
-  }
-  const t = await dep.tokenCrear({ nombre, permiteEscritura: escritura, ...(alcances ? { alcances } : {}) }, ctx.actor);
-  if (!t || typeof t.token !== "string" || !t.token) throw rechazo("No se pudo crear el token.");
-  const dados = parseAlcances((t as { alcances?: unknown }).alcances ?? "intel");
-  // Auditoría: solo nombre, permisos y alcances (nunca el token).
-  await dep.auditar(ctx.actor, "crear_token_mcp", `${nombre}${escritura ? " (lectura y escritura)" : " (solo lectura)"} [${dados.join(",")}]`);
-  return {
-    tipo: "ok",
-    mensaje: `Token "${nombre}" creado. Copialo ahora: no se vuelve a mostrar.`,
-    token: { id: Number(t.id), nombre, prefijo: String(t.prefijo ?? ""), token: t.token, comando: comandoClaudeCode(t.token), alcances: dados },
-  };
-};
 
 const revocarToken = async (ctx: SeccionCtx): Promise<ResultadoAccion> => {
   const id = idObligatorio(ctx.body.id, "Falta el token.");
@@ -109,7 +79,7 @@ export const integracion = (nombre: string, estado: Integracion["estado"], detal
         : prompt("mejora", `configurar la conexión "${nombre}" del panel`, [["Qué falta", detalle], ["Dónde se configura", DONDE_SE_CONFIGURA]], PEDIDO_CONFIGURAR),
 });
 
-const cargar = async (ctx: SeccionCtx) => {
+const cargar = async () => {
   const tokens = (await dep.tokensListar()).map(tokenPublico).sort((a, b) => Number(!!a.revocado_en) - Number(!!b.revocado_en) || b.id - a.id);
   const conf = puenteConfigurado();
   const salud = conf ? await puente("salud") : null;
@@ -170,15 +140,10 @@ const cargar = async (ctx: SeccionCtx) => {
     },
     tokens,
     urlMcp: URL_MCP,
-    alcancesDisponibles: await (async () => {
-      const c = await dep.cuentaDe(ctx.actor.id).catch(() => null);
-      const permitidos = c ? alcancesDeCuenta(c) : new Set<string>();
-      return ALCANCES.map((a) => ({ ...alcanceInfo(a), permitido: permitidos.has(a) }));
-    })(),
   };
 };
 
 export const seccion: IntelSeccion = {
   cargar,
-  acciones: { crear_token: crearToken, revocar_token: revocarToken },
+  acciones: { revocar_token: revocarToken },
 };

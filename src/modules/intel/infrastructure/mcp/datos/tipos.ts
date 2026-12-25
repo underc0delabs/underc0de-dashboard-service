@@ -1,19 +1,27 @@
+import type { PermisosMcp } from "../permisos.js";
 import type { ObjectSchema } from "../../../core/validar.js";
-import type { Alcance } from "../alcances.js";
 
-/** Contexto de una herramienta de datos: alcances efectivos del token y si puede ver datos personales. */
-export type DatosCtx = { pii: boolean; alcances: ReadonlySet<Alcance> };
+/**
+ * Contexto de una herramienta de datos: los permisos actuales de la cuenta dueña del token y si ve
+ * los datos personales (los ve si la página del panel de esos datos se los muestra: ver piiCon).
+ */
+export type DatosCtx = { pii: boolean; tiene: (permiso: string) => boolean; permisos: PermisosMcp };
 
 export type HerramientaDatos = {
   descripcion: string;
   esquema: ObjectSchema;
   /**
-   * Permisos del panel (alcances del token) que habilitan la herramienta: alcanza con UNO.
-   * "datos": cualquier sección de datos (resumen_general arma solo las partes permitidas).
+   * Permisos del panel que habilitan la herramienta: alcanza con UNO (los de la página del panel que
+   * muestra esos datos). SOLO_ADMIN: solo Admin. "datos": cualquier sección de datos (resumen_general
+   * arma solo las partes permitidas).
    */
   permisos: readonly string[] | "datos";
-  /** Solo tiene sentido con datos personales: sin el alcance pii la herramienta ni se lista. */
-  requierePii?: boolean;
+  /**
+   * Permisos cuya página del panel muestra los datos personales (email, teléfono, nacimiento,
+   * contacto, dirección) de esta herramienta: con alguno, salen como en el panel; sin ninguno,
+   * enmascarados. Por defecto, los mismos `permisos`. [] = siempre enmascarados (el panel no los muestra).
+   */
+  piiCon?: readonly string[] | ((args: Record<string, any>) => readonly string[]);
   fn: (args: Record<string, any>, ctx: DatosCtx) => Promise<unknown>;
 };
 

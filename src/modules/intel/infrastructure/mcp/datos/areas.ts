@@ -1,5 +1,6 @@
 import { IntelError } from "../../../core/errores.js";
 import { P, buscarEnFilas, esquema, num, paginar, qSeguro } from "./sanitizar.js";
+import { INTEL_PAGES, type PermisosMcp } from "../permisos.js";
 import type { DatosDeps, HerramientaDatos } from "./tipos.js";
 
 /**
@@ -7,7 +8,7 @@ import type { DatosDeps, HerramientaDatos } from "./tipos.js";
  * panel (mismos filtros); las listas son chicas, se pagina en memoria.
  */
 
-const GESTION_ENTIDADES = [
+export const GESTION_ENTIDADES = [
   "staff",
   "areas",
   "empresas",
@@ -23,8 +24,18 @@ const GESTION_ENTIDADES = [
 type GestionEntidad = (typeof GESTION_ENTIDADES)[number];
 
 /** Permiso del panel de cada entidad de Gestión (gestion-staff, gestion-tipos-donacion…). */
-const permisoGestion = (e: string): string => `gestion-${e.replace(/_/g, "-")}`;
+export const permisoGestion = (e: string): string => `gestion-${e.replace(/_/g, "-")}`;
 const PERMISOS_GESTION = GESTION_ENTIDADES.map(permisoGestion);
+/**
+ * Quién lee cada entidad: su página y, como en panelRoutePermissions.ts (GET /gestion/staff y
+ * /gestion/areas), las páginas que las usan en sus selectores. Los datos personales, solo con la
+ * página propia de la entidad (la que los muestra).
+ */
+const LECTORES_GESTION: Partial<Record<GestionEntidad, readonly string[]>> = {
+  staff: ["gestion-areas", "gestion-merchandising"],
+  areas: ["gestion-staff"],
+};
+export const lectoresGestion = (e: string): readonly string[] => [permisoGestion(e), ...(LECTORES_GESTION[e as GestionEntidad] ?? [])];
 
 /** Campos de un evento que son datos internos de Gestión (permiso eventos-gestion). */
 const EVENTO_INTERNO = ["staff", "speakers", "merchandising", "internalNotes", "notes"];
@@ -84,7 +95,7 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
   gestion_listar: {
     permisos: PERMISOS_GESTION,
     descripcion:
-      "Lista una entidad de Gestión con búsqueda y paginado. Entidades: staff (miembros, estado, áreas), areas (encargado), empresas (contacto, donación, acuerdo), pasantes (instituto, práctica), pasantias (pasante, empresa, fechas, estado), publicaciones (medios, estado, fecha), institutos, tipos_donacion, proveedores, speakers (temas, modalidad) y merchandising (stock, responsable). Teléfonos, emails y nacimiento enmascarados sin pii; archivos solo como true/false.",
+      "Lista una entidad de Gestión con búsqueda y paginado. Entidades: staff (miembros, estado, áreas), areas (encargado), empresas (contacto, donación, acuerdo), pasantes (instituto, práctica), pasantias (pasante, empresa, fechas, estado), publicaciones (medios, estado, fecha), institutos, tipos_donacion, proveedores, speakers (temas, modalidad) y merchandising (stock, responsable). Teléfonos, emails y nacimiento como en el panel: solo con el permiso de la página de esa entidad; archivos solo como true/false.",
     esquema: esquema(
       {
         entidad: { type: "string", enum: GESTION_ENTIDADES, description: "Qué listar." },
@@ -95,11 +106,12 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
       },
       ["entidad"],
     ),
+    piiCon: (a) => [permisoGestion(String(a.entidad ?? ""))],
     fn: async (a, ctx) => {
-      const permiso = permisoGestion(a.entidad);
-      if (!ctx.alcances.has(permiso)) throw new IntelError(`Este token no tiene el alcance ${permiso}.`);
+      const lectores = lectoresGestion(a.entidad);
+      if (!lectores.some((k) => ctx.tiene(k))) throw new IntelError(`Tu cuenta no tiene permiso para ${permisoGestion(a.entidad)}.`);
       const q = qSeguro(a.q, ctx.pii);
-      // La búsqueda se hace acá y no en el servicio: sin pii no se busca en teléfonos ni emails.
+      // La búsqueda se hace acá y no en el servicio: sin ver datos personales no se busca en teléfonos ni emails.
       let filas = await listarGestion(d, a.entidad as GestionEntidad, {});
       if (a.id) filas = filas.filter((f) => Number(f?.id) === Number(a.id));
       if (q) filas = buscarEnFilas(filas, q, ctx.pii);
@@ -110,6 +122,8 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
   /* ---------------- Eventos ---------------- */
   eventos_listar: {
     permisos: ["eventos", "eventos-gestion"],
+    // Staff, speakers y notas (con contactos) solo salen con eventos-gestion.
+    piiCon: ["eventos-gestion"],
     descripcion:
       "Todos los eventos (los de la app y los de Gestión): título, tipo, fechas, horario, lugar, modalidad, si se ve en la app, origen, staff, speakers y merchandising asignados. Filtros: texto, tipo, modalidad, visible en la app, próximos/pasados, origen y rango de fechas.",
     esquema: esquema({
@@ -133,7 +147,7 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
       if (typeof a.visible_en_app === "boolean") query.visibleInApp = a.visible_en_app ? "1" : "0";
       if (a.cuando) query.when = a.cuando === "proximos" ? "upcoming" : "past";
       let filas = await d.eventos.listar(query);
-      const interno = ctx.alcances.has("eventos-gestion");
+      const interno = ctx.tiene("eventos-gestion");
       // Sin eventos-gestion: solo los eventos publicados en la app y sin sus datos internos.
       if (!interno) filas = filas.filter((e) => e?.visibleInApp === true);
       if (a.origen) filas = filas.filter((e) => e?.origen === a.origen);
@@ -148,12 +162,13 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
 
   eventos_detalle: {
     permisos: ["eventos", "eventos-gestion"],
+    piiCon: ["eventos-gestion"],
     descripcion:
       "Un evento con su detalle. Con el permiso eventos-gestion incluye notas, notas internas, staff, speakers y merchandising; con solo eventos, únicamente los publicados en la app.",
     esquema: esquema({ id: P.uuid }, ["id"]),
     fn: async (a, ctx) => {
       const e = await d.eventos.detalle(a.id);
-      const interno = ctx.alcances.has("eventos-gestion");
+      const interno = ctx.tiene("eventos-gestion");
       if (!e || (!interno && e.visibleInApp !== true)) throw new IntelError("No existe ese evento.");
       return { evento: eventoPara(e, interno) };
     },
@@ -161,7 +176,7 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
 
   eventos_calendario: {
     permisos: ["gestion-calendario"],
-    descripcion: "Calendario de un mes (YYYY-MM, por defecto el actual): eventos, publicaciones programadas y cumpleaños del staff de Gestión (la fecha de nacimiento y la edad solo con pii).",
+    descripcion: "Calendario de un mes (YYYY-MM, por defecto el actual): eventos, publicaciones programadas y cumpleaños del staff de Gestión (con fecha de nacimiento y edad, como en el panel).",
     esquema: esquema({ mes: { type: "string", pattern: MES, description: "Mes YYYY-MM." } }),
     fn: async (a) => d.eventos.calendario(a.mes),
   },
@@ -180,7 +195,7 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
   ucday_listar: {
     permisos: ["ucday"],
     descripcion:
-      "Lista una entidad de una edición de Underc0de Day (por defecto la más reciente): empresas (estado de confirmación, stand, área, sponsor, pago), ingresos (empresa, nivel, monto ARS/USD, estado de pago), egresos (presupuesto, previsto, estado), staff, asistentes, areas (espacios, encargado, equipo), niveles_sponsoreo, tipos_stand y tareas (tablero: columna, responsable, prioridad, fecha). Teléfonos, mails y contactos enmascarados sin pii.",
+      "Lista una entidad de una edición de Underc0de Day (por defecto la más reciente): empresas (estado de confirmación, stand, área, sponsor, pago), ingresos (empresa, nivel, monto ARS/USD, estado de pago), egresos (presupuesto, previsto, estado), staff, asistentes, areas (espacios, encargado, equipo), niveles_sponsoreo, tipos_stand y tareas (tablero: columna, responsable, prioridad, fecha). Teléfonos, mails y contactos como en el panel de Underc0de Day.",
     esquema: esquema(
       {
         entidad: { type: "string", enum: UCDAY_ENTIDADES, description: "Qué listar." },
@@ -202,7 +217,7 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
           filas = filas.filter((f) => `${f?.titulo ?? ""} ${f?.descripcion ?? ""}`.toLowerCase().includes(t));
         }
       } else {
-        // Búsqueda acá (no en el repositorio): sin pii no se busca en teléfonos, mails ni contactos.
+        // Búsqueda acá (no en el repositorio): sin ver datos personales no se busca en teléfonos, mails ni contactos.
         filas = await d.ucday.listar(a.entidad, Number(ed.id), null);
         if (q) filas = buscarEnFilas(filas, q, ctx.pii);
       }
@@ -230,15 +245,17 @@ export const herramientasAreas = (d: DatosDeps): Record<string, HerramientaDatos
   },
 });
 
-/** Resumen general: una llamada con lo principal de cada área a la que el token tiene acceso. */
-export const herramientaResumen = (d: DatosDeps, base: () => Promise<Record<string, unknown>>): HerramientaDatos => ({
-  // Se lista con cualquier sección de datos; cada parte se arma solo si el token tiene su permiso.
+/** Resumen general: una llamada con lo principal de cada área a la que tu cuenta tiene acceso. */
+export const herramientaResumen = (d: DatosDeps, base: (p: PermisosMcp) => Promise<Record<string, unknown>>): HerramientaDatos => ({
+  // Se lista con cualquier sección del panel; cada parte se arma solo si la cuenta tiene su permiso.
   permisos: "datos",
+  // Solo conteos y títulos: nada personal que mostrar.
+  piiCon: [],
   descripcion:
-    "Panorama general en una sola llamada, con lo principal de cada área a la que el token tiene acceso (app, gestión, eventos, Underc0de Day, Intelligence). Ideal para empezar; después usá las herramientas de cada área para el detalle.",
+    "Panorama general en una sola llamada, con lo principal de cada área a la que tu cuenta tiene acceso (app, gestión, eventos, Underc0de Day, Intelligence). Ideal para empezar; después usá las herramientas de cada área para el detalle.",
   esquema: esquema({}),
   fn: async (_a, ctx) => {
-    const secciones: Record<string, unknown> = { alcances: [...ctx.alcances] };
+    const secciones: Record<string, unknown> = {};
     const intento = async (nombre: string, f: () => Promise<unknown>) => {
       try {
         secciones[nombre] = await f();
@@ -247,13 +264,13 @@ export const herramientaResumen = (d: DatosDeps, base: () => Promise<Record<stri
       }
     };
     const tareas: Promise<void>[] = [];
-    if (ctx.alcances.has("intel")) tareas.push(intento("intel", base));
-    if (ctx.alcances.has("dashboard")) {
+    if (INTEL_PAGES.some((k) => ctx.tiene(k))) tareas.push(intento("intel", () => base(ctx.permisos)));
+    if (ctx.tiene("dashboard")) {
       tareas.push(
         intento("app", async () => {
           const s = await d.app.dashboardStats();
           // Los conteos del feed, solo con el permiso feed.
-          const [feed] = ctx.alcances.has("feed")
+          const [feed] = ctx.tiene("feed")
             ? await d.filas(
                 `SELECT (SELECT COUNT(*) FROM "FeedPosts" WHERE "createdAt" > now() - interval '7 days') AS posts_7d,
                         (SELECT COUNT(*) FROM "FeedReports" WHERE status = 'open') AS denuncias_abiertas`,
@@ -278,7 +295,7 @@ export const herramientaResumen = (d: DatosDeps, base: () => Promise<Record<stri
       ["pasantias", "gestion-pasantias", () => d.gestion.pasantias({}), "estado"],
       ["publicaciones", "gestion-publicaciones", () => d.gestion.publicaciones({}), "estado"],
     ];
-    const gestionPermitida = gestion.filter(([, k]) => ctx.alcances.has(k));
+    const gestionPermitida = gestion.filter(([, k]) => ctx.tiene(k));
     if (gestionPermitida.length) {
       tareas.push(
         intento("gestion", async () => {
@@ -297,11 +314,11 @@ export const herramientaResumen = (d: DatosDeps, base: () => Promise<Record<stri
         }),
       );
     }
-    if (ctx.alcances.has("eventos") || ctx.alcances.has("eventos-gestion")) {
+    if (ctx.tiene("eventos") || ctx.tiene("eventos-gestion")) {
       tareas.push(
         intento("eventos", async () => {
           let prox = await d.eventos.listar({ when: "upcoming" });
-          if (!ctx.alcances.has("eventos-gestion")) prox = prox.filter((e) => e?.visibleInApp === true);
+          if (!ctx.tiene("eventos-gestion")) prox = prox.filter((e) => e?.visibleInApp === true);
           return {
             proximos: prox.length,
             siguientes: prox.slice(0, 5).map((e) => ({ id: e.id, titulo: e.title, tipo: e.eventType, fecha: e.startDate, lugar: e.place, origen: e.origen })),
@@ -309,7 +326,7 @@ export const herramientaResumen = (d: DatosDeps, base: () => Promise<Record<stri
         }),
       );
     }
-    if (ctx.alcances.has("ucday")) {
+    if (ctx.tiene("ucday")) {
       tareas.push(
         intento("ucday", async () => {
           const eds = await d.ucday.ediciones();

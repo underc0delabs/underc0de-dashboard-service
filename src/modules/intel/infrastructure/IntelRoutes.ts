@@ -4,14 +4,14 @@ import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
 import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
-import { hasPermission, isSuperAdmin } from "../../../middlewares/panelRoutePermissions.js";
-import { INTEL_PAGES } from "../../adminUsers/core/domain/permissions.js";
+import { hasPermission } from "../../../middlewares/panelRoutePermissions.js";
 import { clientIp } from "../../../middlewares/clientIp.js";
 import { intelConfig } from "../core/config.js";
 import { esErrorMostrable, IntelError, textoError } from "../core/errores.js";
 import { auditar, type IntelActor } from "./auditoria.js";
 import { cacheVaciar } from "./cache.js";
 import { dbOne } from "./db.js";
+import { miTokenCrear, miTokenRevocar, misTokensListar } from "./mcp/misTokens.js";
 import { puente } from "./puente.js";
 import { SECCIONES } from "./secciones/index.js";
 import { textoDe, unoDe, type SeccionCtx } from "./secciones/tipos.js";
@@ -27,6 +27,8 @@ import { vivoDatos } from "./vivo.js";
  *   POST /gestion/intel/cache/vaciar          volver a consultar el foro y Google
  *   POST /gestion/intel/puente/probar         probar la conexión con el puente del foro
  *   POST /gestion/intel/exportacion           registra en la auditoría una exportación CSV/JSON del panel
+ *   GET/POST /gestion/intel/mis-tokens         tokens MCP propios ("Mi perfil", cualquier cuenta del panel)
+ *   DELETE   /gestion/intel/mis-tokens/:id     revocar uno propio
  *
  * El servidor MCP (/gestion/intel/mcp) usa tokens propios: ver mcp/McpRoutes.ts.
  */
@@ -101,15 +103,6 @@ export const buildIntelRouter = (auth: RequestHandler, resolverActor: ActorResol
       ) {
         throw new IntelError("Tu cuenta no tiene permiso para esta sección", 403, ERROR_CODES.AUTH_ROLE_FORBIDDEN);
       }
-      // Un token MCP ve todo Intelligence: lo crea solo quien tiene todas sus páginas (o Admin).
-      if (
-        String(req.params.seccion) === "configuracion" &&
-        accion === "crear_token" &&
-        !isSuperAdmin((req as any).auth) &&
-        !INTEL_PAGES.every((k) => hasPermission((req as any).auth, k))
-      ) {
-        throw new IntelError("Para crear tokens MCP necesitás todas las secciones de Intelligence.", 403, ERROR_CODES.AUTH_ROLE_FORBIDDEN);
-      }
       return fn(ctxDe(req, actor));
     }),
   );
@@ -153,6 +146,23 @@ export const buildIntelRouter = (auth: RequestHandler, resolverActor: ActorResol
       await auditar(actor, "exportar", `${nombre}.${formato} (${filas} filas)`);
       return { ok: true };
     }),
+  );
+
+  // Tokens MCP personales: cada cuenta solo los suyos (la acción filtra por la cuenta del JWT).
+  router.get(
+    "/gestion/intel/mis-tokens",
+    guard,
+    handle("Tokens obtenidos", (_req, actor) => misTokensListar(actor)),
+  );
+  router.post(
+    "/gestion/intel/mis-tokens",
+    guard,
+    handle("Token creado", (req, actor) => miTokenCrear(objeto(req.body), actor)),
+  );
+  router.delete(
+    "/gestion/intel/mis-tokens/:id",
+    guard,
+    handle("Token revocado", (req, actor) => miTokenRevocar(req.params.id, actor)),
   );
 
   return router;
