@@ -9,7 +9,7 @@ import { MAX_TOKENS_POR_CUENTA, tokenCrear, tokenRevocar, tokensListar } from ".
  * (Admin) está en Intelligence › Configuración.
  *
  *   GET    /gestion/intel/mis-tokens        → { tokens, urlMcp, maximo }
- *   POST   /gestion/intel/mis-tokens        { nombre, escritura } → { token: { id, nombre, prefijo, token, comando, escritura } }
+ *   POST   /gestion/intel/mis-tokens        { nombre, escritura, password } → { token: { id, nombre, prefijo, token, comando, escritura } }
  *                                           (el token en claro se devuelve UNA sola vez; en la base queda solo su hash)
  *   DELETE /gestion/intel/mis-tokens/:id    revoca uno propio
  */
@@ -45,7 +45,8 @@ export const miTokenCrear = async (body: Record<string, unknown>, actor: IntelAc
   const nombre = validarNombreToken(body.nombre);
   if (body.escritura !== undefined && typeof body.escritura !== "boolean") throw new IntelError("escritura debe ser true o false.");
   const escritura = body.escritura === true;
-  const t = await dep.tokenCrear({ nombre, permiteEscritura: escritura }, actor);
+  if (typeof body.password !== "string" || !body.password) throw new IntelError("Escribí tu contraseña para crear el token.");
+  const t = await dep.tokenCrear({ nombre, permiteEscritura: escritura, password: body.password }, actor);
   if (!t || typeof t.token !== "string" || !t.token) throw new IntelError("No se pudo crear el token.");
   // Auditoría: solo nombre y tipo (nunca el token).
   await dep.auditar(actor, "crear_token_mcp", `${nombre}${escritura ? " (lectura y escritura)" : " (solo lectura)"} id ${Number(t.id)}`);

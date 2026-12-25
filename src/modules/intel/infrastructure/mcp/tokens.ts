@@ -1,8 +1,12 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import bcryptjs from "bcryptjs";
+import configs from "../../../../configs.js";
+import { verifyPasswordNoEnumeration } from "../../../../helpers/credentialCheck.js";
 import { IntelError } from "../../core/errores.js";
 import { sha256 } from "../../core/validar.js";
 import type { IntelActor } from "../auditoria.js";
 import { dbExec, dbInsertId, dbOne, dbRows } from "../db.js";
+import { normalizeAdminRole } from "../../../adminUsers/core/domain/adminRoles.js";
 import { permisosDeCuenta, type PermisosMcp } from "./permisos.js";
 
 /**
@@ -15,6 +19,10 @@ import { permisosDeCuenta, type PermisosMcp } from "./permisos.js";
  *   esa cuenta (creado_por_admin_id): en cada llamada valen los permisos ACTUALES de la cuenta
  *   (permisos.ts; Admin = todo). Deja de valer si la cuenta ya no existe o está inactiva (status=false).
  *   Sin cuenta asociada (importados del sistema viejo) no vale.
+ * - Atado a la contraseña: al crearlo se pide la contraseña actual y se guarda una huella (HMAC) del
+ *   hash de la contraseña (columna pwv). Si la contraseña cambia (la cambia el dueño o un Admin),
+ *   todos sus tokens dejan de valer, igual que las sesiones del panel. Los tokens de antes (pwv NULL)
+ *   siguen valiendo hasta que se revoquen.
  * - La auditoría (crear_token_mcp / revocar_token_mcp, mismos nombres que el PHP) la registra quien
  *   atiende el pedido del panel: acá no se audita para no duplicar las filas.
  */
@@ -42,7 +50,20 @@ export type TokenFila = {
   admin_acceso_ucday?: boolean | null;
   /** Usuario o email de la cuenta dueña (para la lista de Admin). */
   admin_usuario?: string | null;
+  /** Huella de la contraseña al crearlo (null en los de antes). */
+  pwv?: string | null;
+  /** ¿La contraseña de la cuenta sigue siendo la de cuando se creó? (solo tokenPorHash; el hash nunca sale). */
+  pw_vigente?: boolean;
 };
+
+/** Huella de la contraseña guardada (HMAC con el secreto de la API; no revela el hash). null sin secreto. */
+export const huellaPassword = (hash: unknown): string | null => {
+  const secreto = configs.secret_key;
+  if (!secreto || typeof hash !== "string" || !hash) return null;
+  return createHmac("sha256", secreto).update(`mcp-token:${hash}`).digest("hex").slice(0, 32);
+};
+
+const mismaHuella = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /** Booleano de Postgres/MySQL (true, 1, "1", "t", "true"). */
 export const esVerdadero = (v: unknown): boolean => v === true || v === 1 || v === "1" || v === "t" || v === "true";
@@ -58,9 +79,15 @@ export const hashToken = (token: string): string => sha256(token);
  *  - la cuenta no existe o está inactiva: no.
  * Los permisos no se miran acá: cada herramienta pide los suyos (una cuenta sin permisos ve una lista vacía).
  */
-export const creadorVigente = (t: Pick<TokenFila, "creado_por_admin_id" | "admin_id" | "admin_status">): boolean => {
+export const creadorVigente = (
+  t: Pick<TokenFila, "creado_por_admin_id" | "admin_id" | "admin_status" | "admin_rol" | "pw_vigente">,
+): boolean => {
   if (t.creado_por_admin_id === null || t.creado_por_admin_id === undefined) return false;
   if (t.admin_id === null || t.admin_id === undefined) return false;
+  // Igual que el panel: una cuenta con un rol que no se reconoce no entra.
+  if (!normalizeAdminRole(t.admin_rol)) return false;
+  // La contraseña cambió desde que se creó el token.
+  if (t.pw_vigente === false) return false;
   return esVerdadero(t.admin_status);
 };
 
@@ -71,12 +98,14 @@ export const tokenVigente = (t: TokenFila | null): boolean => !!t && !t.revocado
 export const tokenPermisos = (t: Pick<TokenFila, "admin_rol" | "admin_permisos" | "admin_acceso_ucday">): PermisosMcp =>
   permisosDeCuenta({ rol: t.admin_rol, permisos: t.admin_permisos, accesoUcday: t.admin_acceso_ucday === true });
 
-const COLUMNAS = `t.id, t.nombre, t.prefijo, t.permite_escritura, t.creado_por, t.creado_por_admin_id, t.creado_en, t.ultimo_uso, t.revocado_en,
+const COLUMNAS = `t.id, t.nombre, t.prefijo, t.permite_escritura, t.pwv, t.creado_por, t.creado_por_admin_id, t.creado_en, t.ultimo_uso, t.revocado_en,
   a.id AS admin_id, a.status AS admin_status, a.rol::text AS admin_rol, a.permisos AS admin_permisos, a."accesoUcday" AS admin_acceso_ucday,
   COALESCE(a.username, a.email) AS admin_usuario`;
 
-const normalizar = (f: any): TokenFila => ({
+const normalizar = ({ admin_password, ...f }: any): TokenFila => ({
   ...f,
+  // Solo con el hash leído (tokenPorHash): se compara y se descarta acá, nunca sale de esta función.
+  ...(admin_password !== undefined && f.pwv ? { pw_vigente: !!huellaPassword(admin_password) && mismaHuella(String(huellaPassword(admin_password)), String(f.pwv)) } : {}),
   id: Number(f.id),
   permite_escritura: esVerdadero(f.permite_escritura),
   creado_por_admin_id: f.creado_por_admin_id === null || f.creado_por_admin_id === undefined ? null : Number(f.creado_por_admin_id),
@@ -88,7 +117,7 @@ const normalizar = (f: any): TokenFila => ({
 /** Token activo (no revocado) por su hash, con los datos de la cuenta creadora. Nunca devuelve el hash. */
 export const tokenPorHash = async (hash: string): Promise<TokenFila | null> => {
   const f = await dbOne(
-    `SELECT ${COLUMNAS} FROM intel_mcp_tokens t LEFT JOIN "AdminUsers" a ON a.id = t.creado_por_admin_id
+    `SELECT ${COLUMNAS}, a.password AS admin_password FROM intel_mcp_tokens t LEFT JOIN "AdminUsers" a ON a.id = t.creado_por_admin_id
       WHERE t.hash = :hash AND t.revocado_en IS NULL`,
     { hash },
   );
@@ -104,8 +133,9 @@ export const tokenMarcarUso = (id: number): Promise<number> => dbExec(`UPDATE in
 export const tokensListar = async (cuentaId?: number): Promise<Array<TokenFila & { vigente: boolean }>> => {
   const propia = cuentaId !== undefined;
   if (propia && (!Number.isSafeInteger(cuentaId) || cuentaId <= 0)) return [];
+  // El hash de la contraseña se lee solo para saber si el token sigue valiendo (normalizar lo descarta).
   const filas = await dbRows(
-    `SELECT ${COLUMNAS} FROM intel_mcp_tokens t LEFT JOIN "AdminUsers" a ON a.id = t.creado_por_admin_id
+    `SELECT ${COLUMNAS}, a.password AS admin_password FROM intel_mcp_tokens t LEFT JOIN "AdminUsers" a ON a.id = t.creado_por_admin_id
       ${propia ? "WHERE t.creado_por_admin_id = :cuenta" : ""}
       ORDER BY (t.revocado_en IS NULL) DESC, t.id DESC`,
     propia ? { cuenta: cuentaId } : {},
@@ -118,7 +148,7 @@ export const tokensListar = async (cuentaId?: number): Promise<Array<TokenFila &
 
 /** Crea un token personal para la cuenta del actor. Devuelve el token en claro (única vez que se ve). */
 export const tokenCrear = async (
-  d: { nombre: string; permiteEscritura: boolean },
+  d: { nombre: string; permiteEscritura: boolean; password: unknown },
   actor: IntelActor,
 ): Promise<{ id: number; token: string; prefijo: string }> => {
   const nombre = typeof d.nombre === "string" ? d.nombre.trim() : "";
@@ -127,8 +157,14 @@ export const tokenCrear = async (
   }
   const cuentaId = Number(actor.id);
   if (!Number.isSafeInteger(cuentaId) || cuentaId <= 0) throw new IntelError("No se pudo identificar la cuenta que crea el token.");
-  const cuenta = await dbOne(`SELECT status FROM "AdminUsers" WHERE id = :id`, { id: cuentaId });
+  const cuenta = await dbOne(`SELECT status, password FROM "AdminUsers" WHERE id = :id`, { id: cuentaId });
   if (!cuenta || !esVerdadero(cuenta.status)) throw new IntelError("No se pudo identificar la cuenta que crea el token.");
+  // Contraseña actual: una sesión robada del panel no alcanza para sacar un token que dura.
+  if (!verifyPasswordNoEnumeration((p, h) => bcryptjs.compareSync(p, h), d.password, cuenta.password)) {
+    throw new IntelError("La contraseña no es correcta.", 403);
+  }
+  const pwv = huellaPassword(cuenta.password);
+  if (!pwv) throw new IntelError("No se pudo crear el token (falta configuración del servidor).", 500);
   const activos = Number(
     (await dbOne(`SELECT COUNT(*) AS n FROM intel_mcp_tokens WHERE creado_por_admin_id = :id AND revocado_en IS NULL`, { id: cuentaId }))?.n ?? 0,
   );
@@ -136,13 +172,14 @@ export const tokenCrear = async (
   const token = generarToken();
   const prefijo = token.slice(0, 12);
   const id = await dbInsertId(
-    `INSERT INTO intel_mcp_tokens (nombre, hash, prefijo, permite_escritura, creado_por, creado_por_admin_id)
-     VALUES (:nombre, :hash, :prefijo, :escritura, :creado_por, :admin_id)`,
+    `INSERT INTO intel_mcp_tokens (nombre, hash, prefijo, permite_escritura, pwv, creado_por, creado_por_admin_id)
+     VALUES (:nombre, :hash, :prefijo, :escritura, :pwv, :creado_por, :admin_id)`,
     {
       nombre,
       hash: hashToken(token),
       prefijo,
       escritura: d.permiteEscritura === true,
+      pwv,
       creado_por: String(actor.usuario ?? "").slice(0, 50),
       admin_id: cuentaId,
     },

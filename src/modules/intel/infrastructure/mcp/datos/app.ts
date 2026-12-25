@@ -266,9 +266,10 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     },
 
     app_pagos: {
-      permisos: ["dashboard"],
+      // El historial de pagos por usuario es de la página Usuarios (el Dashboard muestra solo los últimos 10).
+      permisos: ["usuarios"],
       descripcion:
-        "Lista de pagos de suscripciones (los mismos del Dashboard del panel): monto, moneda, estado, fecha, motivo de falla, proveedor y usuario. Filtros: rango de fechas, estado (approved, rejected, …) y usuario.",
+        "Lista de pagos de suscripciones (como en la página Usuarios del panel): monto, moneda, estado, fecha, motivo de falla, proveedor y usuario. Filtros: rango de fechas, estado (approved, rejected, …) y usuario.",
       esquema: esquema({ desde: P.desde, hasta: P.hasta, estado: P.estado, usuario_id: P.id, limite: P.limite, offset: P.offset }),
       fn: async (a) => {
         const rep: Record<string, unknown> = { limite: limiteDe(a), offset: offsetDe(a) };

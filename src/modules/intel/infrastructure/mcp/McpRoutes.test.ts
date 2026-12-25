@@ -167,7 +167,7 @@ test("tools/call: éxito, auditoría con los argumentos y structuredContent", as
     assert.equal(r.json.result.isError, false);
     assert.deepEqual(r.json.result.structuredContent, { valor: 5, ruta: "a/b", _aviso: "x" });
     assert.equal(r.json.result.content[0].text, '{"valor":5,"ruta":"a/b","_aviso":"x"}');
-    assert.deepEqual(s.llamadas[0], ["leer", { n: 5 }, "escritor"]);
+    assert.deepEqual(s.llamadas[0], ["leer", { n: 5 }, "2:escritor"]);
     assert.deepEqual(s.auditoria, [["mcp:2:escritor", "mcp:leer", '{"n":5}']]);
     // arguments [] (objeto vacío en PHP) se acepta
     const r2 = await s.pedir(rpc("tools/call", { name: "leer", arguments: [] }));

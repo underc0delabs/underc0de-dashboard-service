@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { creadorVigente, esVerdadero, generarToken, hashToken, NOMBRE_TOKEN_RE, TOKEN_RE, tokenPermisos, tokenVigente, type TokenFila } from "./tokens.js";
+import configs from "../../../../configs.js";
+import { creadorVigente, esVerdadero, generarToken, hashToken, NOMBRE_TOKEN_RE, TOKEN_RE, tokenPermisos, tokenVigente, huellaPassword, type TokenFila } from "./tokens.js";
 import { tiene } from "./permisos.js";
 import { tokenDelPedido } from "./McpRoutes.js";
 
@@ -53,6 +54,28 @@ test("el token deja de valer si su cuenta no existe o está inactiva; los permis
   assert.equal(tokenVigente(null), false);
   // Sin cuenta asociada (importados sin dueño en el panel): no valen.
   assert.equal(tokenVigente({ ...base, creado_por_admin_id: null, admin_id: null, admin_status: null, admin_rol: null }), false);
+  // Rol que el panel no reconoce: tampoco (igual que el login del panel).
+  assert.equal(tokenVigente({ ...base, admin_rol: "Raro" }), false);
+  assert.equal(tokenVigente({ ...base, admin_rol: null }), false);
+  // La contraseña cambió desde que se creó: no vale.
+  assert.equal(tokenVigente({ ...base, pw_vigente: false }), false);
+  assert.equal(tokenVigente({ ...base, pw_vigente: true }), true);
+});
+
+test("huella de la contraseña: estable, distinta por hash y nunca el hash", () => {
+  const antes = configs.secret_key;
+  (configs as any).secret_key = "secreto-de-prueba";
+  const h1 = "$2b$10$" + "a".repeat(53);
+  const h2 = "$2b$10$" + "b".repeat(53);
+  const a = huellaPassword(h1);
+  assert.ok(a && /^[0-9a-f]{32}$/.test(a));
+  assert.equal(huellaPassword(h1), a);
+  assert.notEqual(huellaPassword(h2), a);
+  assert.ok(!a!.includes("aaaa"));
+  assert.equal(huellaPassword(null), null);
+  (configs as any).secret_key = undefined;
+  assert.equal(huellaPassword(h1), null, "sin secreto no hay huella (no se crea el token)");
+  (configs as any).secret_key = antes;
 });
 
 test("permisos del token = los de su cuenta hoy (Admin todo; el resto su lista o su plantilla)", () => {
@@ -68,8 +91,10 @@ test("permisos del token = los de su cuenta hoy (Admin todo; el resto su lista o
   const propia = tokenPermisos({ admin_rol: "GestionAdmin", admin_permisos: "ucday,intel-seo,inventado" });
   assert.deepEqual([...propia.claves], ["ucday", "intel-seo"]);
   assert.equal(tiene(tokenPermisos({ admin_rol: "Editor", admin_permisos: null, admin_acceso_ucday: true }), "ucday"), true);
-  // "admin" en minúsculas no es Admin (el enum guarda "Admin").
-  assert.equal(tokenPermisos({ admin_rol: "admin", admin_permisos: "" }).admin, false);
+  // Como en el panel: el rol se normaliza; uno desconocido no tiene nada aunque tenga lista.
+  assert.equal(tokenPermisos({ admin_rol: "admin", admin_permisos: "" }).admin, true);
+  assert.equal(tokenPermisos({ admin_rol: "Raro", admin_permisos: "usuarios" }).claves.size, 0);
+  assert.equal(tokenPermisos({ admin_rol: null, admin_permisos: "usuarios" }).claves.size, 0);
 });
 
 test("booleanos de la base", () => {

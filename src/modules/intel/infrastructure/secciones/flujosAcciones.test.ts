@@ -335,8 +335,8 @@ test("mis tokens: crea para la propia cuenta; el token en claro solo en la respu
   let actorRecibido: IntelActor | null = null;
   const restaurar = mock(misTokens.dep, {
     auditar: au.auditar,
-    tokenCrear: (async (d: { nombre: string; permiteEscritura: boolean }, actor: IntelActor) => {
-      assert.deepEqual(d, { nombre: "claude-code", permiteEscritura: false });
+    tokenCrear: (async (d: { nombre: string; permiteEscritura: boolean; password: string }, actor: IntelActor) => {
+      assert.deepEqual(d, { nombre: "claude-code", permiteEscritura: false, password: "clave-actual" });
       actorRecibido = actor;
       return { id: 4, token: PLANO, prefijo: PLANO.slice(0, 12) };
     }) as any,
@@ -344,8 +344,9 @@ test("mis tokens: crea para la propia cuenta; el token en claro solo en la respu
   try {
     await falla(misTokens.miTokenCrear({ nombre: "x" }, ACTOR), "entre 3 y 40");
     await falla(misTokens.miTokenCrear({ nombre: "claude-code", escritura: "si" }, ACTOR), "true o false");
-    await falla(misTokens.miTokenCrear({ nombre: "claude-code" }, { ...ACTOR, id: null }), "tu cuenta", 401);
-    const r = await misTokens.miTokenCrear({ nombre: "claude-code", escritura: false }, ACTOR);
+    await falla(misTokens.miTokenCrear({ nombre: "claude-code", password: "x" }, { ...ACTOR, id: null }), "tu cuenta", 401);
+    await falla(misTokens.miTokenCrear({ nombre: "claude-code" }, ACTOR), "contraseña");
+    const r = await misTokens.miTokenCrear({ nombre: "claude-code", escritura: false, password: "clave-actual" }, ACTOR);
     assert.equal(actorRecibido, ACTOR);
     assert.deepEqual(r.token, {
       id: 4,
@@ -357,7 +358,7 @@ test("mis tokens: crea para la propia cuenta; el token en claro solo en la respu
     });
     assert.ok(!r.mensaje.includes(PLANO));
     assert.deepEqual(au.lista, [["crear_token_mcp", "claude-code (solo lectura) id 4"]]);
-    assert.ok(!JSON.stringify(au.lista).includes(PLANO));
+    assert.ok(!JSON.stringify(au.lista).includes(PLANO) && !JSON.stringify(au.lista).includes("clave-actual"));
   } finally {
     restaurar();
   }

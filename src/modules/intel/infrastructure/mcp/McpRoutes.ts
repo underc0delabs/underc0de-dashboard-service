@@ -24,7 +24,7 @@ import { hashToken, tokenMarcarUso, tokenPermisos, tokenPorHash, tokenVigente, t
  * Autenticación propia (NO usa el JWT del panel): X-Intel-Token: <token> o
  * Authorization: Bearer <token>. Cada cuenta del panel crea sus tokens en "Mi perfil"; se guardan
  * hasheados (SHA-256). Un token deja de valer si se revoca o si su cuenta ya no existe o está inactiva.
- * Límite: 120 llamadas a herramientas por minuto y por token (contadas en intel_auditoria).
+ * Límite: 120 llamadas a herramientas por minuto y por cuenta, con todos sus tokens (contadas en intel_auditoria).
  * Cada llamada queda en la auditoría del módulo como "mcp:<herramienta>".
  *
  * Permisos (permisos.ts): el token actúa como su cuenta. En cada mensaje se leen los permisos actuales
@@ -40,6 +40,7 @@ import { hashToken, tokenMarcarUso, tokenPermisos, tokenPorHash, tokenVigente, t
 
 export const MCP_PROTOCOLOS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 export const MCP_POR_DEFECTO = "2025-06-18";
+/** Llamadas a herramientas por minuto y por cuenta (sumando todos sus tokens). */
 export const MCP_LIMITE_MIN = 120;
 export const MCP_MAX_CUERPO = 1_048_576;
 export const MCP_MAX_LOTE = 20;
@@ -51,8 +52,11 @@ export type McpDeps = {
   habilitado: () => boolean;
   buscarToken: (hash: string) => Promise<TokenFila | null>;
   marcarUso: (id: number) => Promise<unknown>;
-  /** Llamadas a herramientas (filas "mcp:%" de la auditoría) del último minuto para ese usuario. */
-  llamadasUltimoMinuto: (usuario: string) => Promise<number>;
+  /**
+   * Llamadas a herramientas (filas "mcp:%" de la auditoría) del último minuto de la cuenta dueña
+   * (todos sus tokens juntos: crear más tokens no da más llamadas).
+   */
+  llamadasUltimoMinuto: (actor: IntelActor) => Promise<number>;
   auditar: (actor: IntelActor, accion: string, detalle?: string) => Promise<void>;
   herramientas: () => Herramientas;
   /** Demora ante un token inválido (dificulta la enumeración por tiempos). */
@@ -63,12 +67,15 @@ export const mcpDepsReales: McpDeps = {
   habilitado: () => intelConfig.habilitado(),
   buscarToken: tokenPorHash,
   marcarUso: tokenMarcarUso,
-  llamadasUltimoMinuto: async (usuario) =>
+  llamadasUltimoMinuto: async (actor) =>
     Number(
       await dbValue(
-        `SELECT COUNT(*) FROM intel_auditoria
-          WHERE usuario = :usuario AND accion LIKE 'mcp:%' AND creado_en > now() - interval '1 minute'`,
-        { usuario: mbSub(usuario, 0, 50) },
+        actor.id
+          ? `SELECT COUNT(*) FROM intel_auditoria
+              WHERE usuario_id = :id AND accion LIKE 'mcp:%' AND creado_en > now() - interval '1 minute'`
+          : `SELECT COUNT(*) FROM intel_auditoria
+              WHERE usuario = :usuario AND accion LIKE 'mcp:%' AND creado_en > now() - interval '1 minute'`,
+        { id: actor.id, usuario: mbSub(actor.usuario, 0, 50) },
       ),
     ),
   auditar,
@@ -78,6 +85,9 @@ export const mcpDepsReales: McpDeps = {
 
 /** Usuario de la auditoría de un token: "mcp:<id>:<nombre>" (único por token, máx. 50). */
 export const actorMcp = (t: Pick<TokenFila, "id" | "nombre">): string => mbSub(`mcp:${t.id}:${t.nombre}`, 0, 50);
+
+/** Nombre de agente de un token ("<id>:<nombre>", máx. 40: entra en las columnas agente y "agente:…" de 50). */
+export const agenteMcp = (t: Pick<TokenFila, "id" | "nombre">): string => mbSub(`${t.id}:${t.nombre}`, 0, 40);
 
 type RpcError = { jsonrpc: "2.0"; id: unknown; error: { code: number; message: string } };
 export const mcpError = (id: unknown, code: number, message: string): RpcError => ({ jsonrpc: "2.0", id, error: { code, message } });
@@ -180,7 +190,7 @@ export const mcpProcesar = async (m: Record<string, any>, ctx: Contexto): Promis
       if (!esObjetoPlano(args)) return mcpError(id, -32602, "arguments debe ser un objeto.");
       const h = herramientas[nombre];
       // Límite por token.
-      if ((await deps.llamadasUltimoMinuto(actor.usuario)) >= MCP_LIMITE_MIN) {
+      if ((await deps.llamadasUltimoMinuto(actor)) >= MCP_LIMITE_MIN) {
         return mcpError(id, -32029, "Límite de llamadas por minuto alcanzado. Esperá un momento.");
       }
 
@@ -200,7 +210,8 @@ export const mcpProcesar = async (m: Record<string, any>, ctx: Contexto): Promis
         return { jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: `Argumentos inválidos: ${errores.join("; ")}` }] } };
       }
       try {
-        const crudo = await h.fn(limpios, { agente: token.nombre, actor, permisos });
+        // agente: el token (id y nombre), así un nombre repetido no se hace pasar por otro token o por un agente del sistema.
+        const crudo = await h.fn(limpios, { agente: agenteMcp(token), actor, permisos });
         // Herramientas de datos: segunda pasada del sanitizador (las de Intelligence quedan como estaban).
         const datos = h.datos === true ? sanitizar(crudo, { pii: verPii(h, limpios, permisos) }) : crudo;
         await deps.auditar(actor, `mcp:${nombre}`, mbSub(JSON.stringify(redactarAuditoria(limpios)), 0, 450));
@@ -306,8 +317,9 @@ export const buildMcpRouter = (deps: McpDeps = mcpDepsReales): Router => {
       });
     }
     await deps.marcarUso(token!.id);
-    // En la auditoría: el token (id y nombre; los nombres se repiten entre cuentas). El límite por minuto se cuenta por este valor.
-    const actor: IntelActor = { id: null, usuario: actorMcp(token!), ip: clientIp(req) };
+    // En la auditoría: la cuenta dueña (usuario_id) y el token (id y nombre; los nombres se repiten entre cuentas).
+    // El límite por minuto se cuenta por cuenta.
+    const actor: IntelActor = { id: token!.creado_por_admin_id, usuario: actorMcp(token!), ip: clientIp(req) };
 
     // Mensaje (hasta 1 MiB).
     leerCuerpo(req, res, (err?: any) => {

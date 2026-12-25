@@ -189,6 +189,12 @@ export const fusionarCuentas = async (
             transaction: t,
           },
         );
+        // 3a. Los tokens del MCP actúan con los permisos de su cuenta: los de la repetida se revocan
+        //     (si pasaran a la que queda, podrían ganar sus permisos). La fila se mueve igual (historial).
+        await sequelize.query(`UPDATE intel_mcp_tokens SET revocado_en = now() WHERE creado_por_admin_id = :id AND revocado_en IS NULL`, {
+          replacements: { id: remove.id },
+          transaction: t,
+        });
         // 3. Referencias a la cuenta repetida → la que queda.
         const referencias: Record<string, number> = {};
         for (const r of refs) {

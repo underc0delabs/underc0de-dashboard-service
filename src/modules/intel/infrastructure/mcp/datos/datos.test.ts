@@ -168,7 +168,7 @@ const RUTAS_PANEL: Record<string, Array<[string, string]>> = {
   app_dashboard: [["GET", "/admin/dashboard/stats"]],
   app_metricas_uso: [["GET", "/admin/dashboard/metrics"]],
   app_suscripciones: [["GET", "/admin/dashboard/stats"]],
-  app_pagos: [["GET", "/admin/dashboard/stats"]],
+  app_pagos: [["GET", "/users"], ["GET", "/users/5"]],
   app_cumpleanios: [["GET", "/admin/users/birthdays"]],
   app_feed_posts: [["GET", "/feed/admin/posts"]],
   app_feed_moderacion: [["GET", "/feed/admin/reports"]],

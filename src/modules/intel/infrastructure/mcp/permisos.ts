@@ -1,3 +1,4 @@
+import { normalizeAdminRole } from "../../../adminUsers/core/domain/adminRoles.js";
 import { INTEL_PAGES, PERMISSION_KEYS, effectivePermissions } from "../../../adminUsers/core/domain/permissions.js";
 
 /**
@@ -25,9 +26,11 @@ export type CuentaMcp = { rol?: unknown; permisos?: unknown; accesoUcday?: unkno
 export type PermisosMcp = { readonly admin: boolean; readonly claves: ReadonlySet<string> };
 
 export const permisosDeCuenta = (c: CuentaMcp | null | undefined): PermisosMcp => {
-  if (!c) return { admin: false, claves: new Set() };
-  if (String(c.rol ?? "") === "Admin") return { admin: true, claves: new Set(PERMISSION_KEYS) };
-  return { admin: false, claves: new Set(effectivePermissions(c)) };
+  // Igual que el panel: un rol que no se reconoce no tiene nada; "admin" en cualquier forma es Admin.
+  const rol = c ? normalizeAdminRole(c.rol) : null;
+  if (!c || !rol) return { admin: false, claves: new Set() };
+  if (rol === "Admin") return { admin: true, claves: new Set(PERMISSION_KEYS) };
+  return { admin: false, claves: new Set(effectivePermissions({ ...c, rol })) };
 };
 
 /** ¿La cuenta tiene este permiso? (Admin: todos, incluido SOLO_ADMIN.) */
@@ -95,7 +98,8 @@ export const PAGINAS_INTEL: Readonly<Record<string, readonly string[]>> = {
   content_list_opportunities: I("oportunidades"),
   content_create_opportunity: I(),
   // Borradores: el Estudio de contenido edita, cambia de estado (y aprueba y publica, que el MCP no hace).
-  content_generate_draft: I("estudio"),
+  // Crear un borrador nuevo lo hace el agente redactor (el Estudio edita los que ya existen).
+  content_generate_draft: I(),
   content_update_draft: I("estudio"),
   content_advance_draft: I("estudio"),
   content_list_drafts: I("estudio"),
