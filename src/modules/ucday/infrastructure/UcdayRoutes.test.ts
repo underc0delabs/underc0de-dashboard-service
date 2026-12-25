@@ -5,8 +5,9 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { PNG } from "../../gestion/core/domain/archivos.fixtures.js";
 import type { IUcdayService } from "../core/ucdayService.js";
 import { buildUcdayRouter } from "./UcdayRoutes.js";
+import { effectivePermissions } from "../../adminUsers/core/domain/permissions.js";
 
-/** x-test-token: app:<id> | panel-<rol>:<id>[:ucday] (como el jwtValidator: auth.role y auth.ucday). */
+/** x-test-token: app:<id> | panel-<rol>:<id>[:ucday] (como el jwtValidator: auth.role y auth.permisos). */
 const fakeAuth = (req: Request, res: Response, next: NextFunction) => {
   const [kind, id, extra] = String(req.header("x-test-token") ?? "").split(":");
   if (kind === "app") (req as any).auth = { id, isAdmin: false };
@@ -14,10 +15,17 @@ const fakeAuth = (req: Request, res: Response, next: NextFunction) => {
     const role = kind.slice("panel-".length);
     (req as any).auth = {
       id,
-      isAdmin: !["gestion", "gestionadmin", "ucday"].includes(role),
+      isAdmin: true,
       isDashboardUser: true,
       role,
-      ucday: role === "admin" || role === "ucday" || extra === "ucday",
+      ...(role === "admin"
+        ? {}
+        : {
+            permisos: effectivePermissions({
+              rol: ({ editor: "Editor", gestion: "Gestion", gestionadmin: "GestionAdmin", ucday: "UcDay" } as Record<string, string>)[role] ?? role,
+              accesoUcday: extra === "ucday",
+            }),
+          }),
     };
   } else return res.status(401).json({ status: 401 });
   next();

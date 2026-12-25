@@ -16,7 +16,9 @@ const fakeAuth = (req: Request, res: Response, next: NextFunction) => {
   const [kind, id] = raw.split(":");
   if (kind === "app") (req as any).auth = { id, isAdmin: false };
   else if (kind === "panel-admin") (req as any).auth = { id, isAdmin: true, isDashboardUser: true, role: "admin" };
-  else if (kind === "panel-editor") (req as any).auth = { id, isAdmin: false, isDashboardUser: true, role: "editor" };
+  else if (kind === "panel-editor") (req as any).auth = { id, isAdmin: true, isDashboardUser: true, role: "editor" };
+  // Cuenta del panel con el permiso "feed" (y nada más).
+  else if (kind === "panel-feed") (req as any).auth = { id, isAdmin: true, isDashboardUser: true, role: "editor", permisos: ["feed"] };
   else return res.status(401).json({ status: 401 });
   next();
 };
@@ -88,7 +90,7 @@ test("rutas /feed/mod/*: tokens del panel no pasan (un AdminUsers.id no es un Us
   }
 });
 
-test("moderadores en el panel: la app no puede ni ver ni asignarse el rol; el editor ve pero no asigna; el admin sí", async () => {
+test("moderadores en el panel: la app no puede ni ver ni asignarse el rol; sin el permiso \"feed\" (Editor) nada; con el permiso y Admin sí", async () => {
   const s = await start();
   try {
     const manage: Array<[string, string, unknown?]> = [
@@ -102,9 +104,10 @@ test("moderadores en el panel: la app no puede ni ver ni asignarse el rol; el ed
     for (const token of ["app:1", "app:2"]) {
       for (const [m, p, b] of [...manage, ...read]) assert.equal((await s.call(m, p, token, b)).status, 403, `${token} ${m} ${p}`);
     }
-    for (const [m, p, b] of manage) assert.equal((await s.call(m, p, "panel-editor:3", b)).status, 403, `editor ${m} ${p}`);
-    for (const [m, p] of read) assert.equal((await s.call(m, p, "panel-editor:3")).status, 200, `editor ${m} ${p}`);
+    for (const [m, p, b] of [...manage, ...read]) assert.equal((await s.call(m, p, "panel-editor:3", b)).status, 403, `editor ${m} ${p}`);
+    for (const [m, p] of read) assert.equal((await s.call(m, p, "panel-feed:4")).status, 200, `feed ${m} ${p}`);
     assert.ok(!s.calls.some((c) => c.startsWith("admin.addModerator") || c.startsWith("admin.removeModerator")));
+    for (const [m, p, b] of manage) assert.equal((await s.call(m, p, "panel-feed:4", b)).status, 200);
     for (const [m, p, b] of manage) assert.equal((await s.call(m, p, "panel-admin:7", b)).status, 200);
     assert.ok(s.calls.includes("admin.addModerator:7") && s.calls.includes("admin.removeModerator:7"), "se audita con el id del admin");
   } finally {

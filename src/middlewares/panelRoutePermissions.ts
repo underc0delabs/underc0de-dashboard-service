@@ -21,6 +21,8 @@ export type RoutePermission = { methods: readonly Method[]; pattern: string; re:
 
 const ALL: readonly Method[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const PREFIX = "/api/v1";
+/** Un segmento de ruta no vacío que no es "." ni ".." (por si algo delante no normaliza la URL). */
+const SEG = "(?!\\.\\.?(?:\\/|$))[^/]+";
 
 /**
  * "/gestion/staff/:id" → /^\/api\/v1\/gestion\/staff\/[^/]+\/?$/. ":n" = solo dígitos.
@@ -32,11 +34,11 @@ const toRegExp = (pattern: string): RegExp => {
     .split("/")
     .map((seg) => {
       if (seg === ":n") return "\\d+";
-      if (seg.startsWith(":")) return "[^/]+";
+      if (seg.startsWith(":")) return SEG;
       return seg.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
     })
     .join("\\/");
-  return new RegExp(`^(?:${PREFIX.replace(/\//g, "\\/")})?${body}${deep ? "(?:\\/[^/]+)*" : ""}\\/?$`);
+  return new RegExp(`^(?:${PREFIX.replace(/\//g, "\\/")})?${body}${deep ? `(?:\\/${SEG})*` : ""}\\/?$`);
 };
 
 const rules: RoutePermission[] = [];

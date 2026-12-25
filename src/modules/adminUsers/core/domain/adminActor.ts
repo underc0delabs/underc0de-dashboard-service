@@ -97,7 +97,8 @@ export const parsePermissionsInput = (value: unknown): string[] => {
   if (!list || list.length > PERMISSION_KEYS.length * 2) throw invalid("Los permisos no son válidos.");
   const out: string[] = [];
   for (const raw of list) {
-    const k = typeof raw === "string" ? raw.trim() : "";
+    if (typeof raw !== "string") throw invalid("Los permisos no son válidos.");
+    const k = raw.trim();
     if (!k) continue;
     if (!isPermissionKey(k)) throw invalid("Hay un permiso que no existe.");
     out.push(k);
@@ -147,6 +148,9 @@ export const requestedAccess = (
   else if (touchesPerms) {
     if (!isPresetName(b.preset)) throw invalid("La plantilla no es válida.");
     permisos = [...PRESETS[b.preset as keyof typeof PRESETS]];
+  } else if (rol && isPresetName(rol) && (!target || isAdminRecord(target) || normalizeAdminRole(target.rol) !== rol)) {
+    // Solo un rol de los de antes (alta, o cambio de rol): sus permisos son los de la plantilla.
+    permisos = [...PRESETS[rol]];
   } else if (target && !isAdminRecord(target)) permisos = current;
   else throw invalid("Elegí los permisos de la cuenta.");
 

@@ -5,6 +5,8 @@ import { AdminForumAccountLinkActions, AdminForumLinkDeps } from "./AdminForumAc
 import type { ForumLink, ForumMember } from "../../../forumLink/core/forumLinkPolicy.js";
 import { ForumLinkError } from "../../../forumLink/core/manualForumLink.js";
 import { requireAdminRole } from "../../../../middlewares/RequireAdminRole.js";
+import { requirePanelAccess } from "../../../../middlewares/RequirePanelAccess.js";
+import { panelMayAccess } from "../../../../middlewares/panelRoutePermissions.js";
 import getAdminMemberRoutes from "../../infrastructure/routes/AdminMemberRoutes.js";
 
 const T0 = 1_700_000_000;
@@ -225,7 +227,22 @@ describe("panel - autorización de las rutas del vínculo", () => {
     assert.equal(run({ id: "1", isAdmin: true, isDashboardUser: true, role: "admin" }).nextCalled, true);
   });
 
-  it("las rutas forum-link y forum-members usan jwtValidator + requireAdminRole", () => {
+  it("forum-link y forum-members: Admin o el permiso alta-miembro (Editor no)", () => {
+    const paths: Array<[string, string]> = [
+      ["GET", "/api/v1/admin/members/forum-members/5"],
+      ["GET", "/api/v1/admin/members/by-app-user/10/forum-link"],
+      ["POST", "/api/v1/admin/members/by-app-user/10/forum-link"],
+      ["DELETE", "/api/v1/admin/members/by-app-user/10/forum-link"],
+    ];
+    for (const [m, p] of paths) {
+      assert.equal(panelMayAccess({ isDashboardUser: true, role: "admin" }, m, p), true, p);
+      assert.equal(panelMayAccess({ isDashboardUser: true, role: "editor" }, m, p), false, p);
+      assert.equal(panelMayAccess({ isDashboardUser: true, role: "editor", permisos: ["alta-miembro"] }, m, p), true, p);
+      assert.equal(panelMayAccess({ isDashboardUser: false, role: "admin" }, m, p), false, p);
+    }
+  });
+
+  it("las rutas forum-link y forum-members usan jwtValidator + requirePanelAccess", () => {
     const jwtValidator = (_req: any, _res: any, next: any) => next();
     const dm: any = { resolve: (name: string) => (name === "jwtValidator" ? jwtValidator : {}) };
     const router = getAdminMemberRoutes(dm) as express.Router;
@@ -235,7 +252,7 @@ describe("panel - autorización de las rutas del vínculo", () => {
     for (const r of forum) {
       const handlers = r.stack.map((s: any) => s.handle);
       assert.equal(handlers[0], jwtValidator, r.path);
-      assert.equal(handlers[1], requireAdminRole, r.path);
+      assert.equal(handlers[1], requirePanelAccess, r.path);
     }
     const methods = forum.map((r: any) => Object.keys(r.methods)[0] + " " + r.path).sort();
     assert.deepEqual(methods, [
