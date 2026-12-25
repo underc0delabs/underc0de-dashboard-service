@@ -4,7 +4,8 @@ import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
 import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
-import { hasPermission } from "../../../middlewares/panelRoutePermissions.js";
+import { hasPermission, isSuperAdmin } from "../../../middlewares/panelRoutePermissions.js";
+import { INTEL_PAGES } from "../../adminUsers/core/domain/permissions.js";
 import { clientIp } from "../../../middlewares/clientIp.js";
 import { intelConfig } from "../core/config.js";
 import { esErrorMostrable, IntelError, textoError } from "../core/errores.js";
@@ -99,6 +100,15 @@ export const buildIntelRouter = (auth: RequestHandler, resolverActor: ActorResol
         objeto(req.body).tarea !== "informe-mejora"
       ) {
         throw new IntelError("Tu cuenta no tiene permiso para esta sección", 403, ERROR_CODES.AUTH_ROLE_FORBIDDEN);
+      }
+      // Un token MCP ve todo Intelligence: lo crea solo quien tiene todas sus páginas (o Admin).
+      if (
+        String(req.params.seccion) === "configuracion" &&
+        accion === "crear_token" &&
+        !isSuperAdmin((req as any).auth) &&
+        !INTEL_PAGES.every((k) => hasPermission((req as any).auth, k))
+      ) {
+        throw new IntelError("Para crear tokens MCP necesitás todas las secciones de Intelligence.", 403, ERROR_CODES.AUTH_ROLE_FORBIDDEN);
       }
       return fn(ctxDe(req, actor));
     }),

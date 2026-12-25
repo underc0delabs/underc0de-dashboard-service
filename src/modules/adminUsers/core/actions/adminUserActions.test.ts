@@ -322,10 +322,11 @@ test("permisos: solo edita y borra cuentas con permisos que tiene todos; nunca A
   await edit.execute({ name: "Enc 2", permisos: ["comercios", "ucday", "admins", "categorias"], role: "admin", status: false }, "20", ENC);
   const me = repo.db.find((r) => r.id === 20)!;
   assert.deepEqual([me.name, me.permisos, me.rol, me.status], ["Enc 2", "comercios,ucday,admins", "Editor", true]);
-  // Un par que también administra cuentas: puede editarlo, pero no sacarle "admins".
+  // Un par que también administra cuentas: solo lo toca un Admin (ni editarlo, ni su contraseña, ni borrarlo).
   await rejects(edit.execute({ permisos: ["comercios"] }, "23", ENC), "UC-ADM-003", 403);
-  await edit.execute({ permisos: ["comercios", "ucday", "admins"] }, "23", ENC);
-  assert.equal(repo.db.find((r) => r.id === 23)!.permisos, "comercios,ucday,admins");
+  await rejects(edit.execute({ password: "otra-clave-larga-999" }, "23", ENC), "UC-ADM-003", 403);
+  await rejects(edit.execute({ status: true }, "23", ENC), "UC-ADM-003", 403);
+  await rejects(remove.execute("23", ENC), "UC-ADM-003", 403);
   // Cuenta vieja sin lista (Gestion + accesoUcday): tiene gestión, que ENC no tiene.
   await rejects(edit.execute({ name: "x" }, "24", ENC), "UC-ADM-003", 403);
   await remove.execute("21", ENC);
@@ -336,8 +337,8 @@ test("permisos: el listado de quien no es Admin muestra la suya y las que admini
   const repo = seedPerms();
   const list = GetAllUsersAction(repo as any);
   const mine = await list.execute({ rol: "Admin" }, ENC);
-  assert.deepEqual(mine.users.map((u: any) => u.id).sort((a: number, b: number) => a - b), [20, 21, 23]);
-  assert.equal(mine.pagination.total, 3);
+  assert.deepEqual(mine.users.map((u: any) => u.id).sort((a: number, b: number) => a - b), [20, 21]);
+  assert.equal(mine.pagination.total, 2);
   assert.ok(mine.users.every((u: any) => Array.isArray(u.permisos) && u.accesoUcday === undefined && u.password === undefined));
   await rejects(list.execute({}, { id: "21", role: "editor", permisos: ["comercios"] }), "UC-ADM-003", 403);
   const all = await list.execute({}, ADMIN);

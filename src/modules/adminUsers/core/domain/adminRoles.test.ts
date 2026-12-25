@@ -44,14 +44,16 @@ test("permisos: claves únicas; las plantillas usan claves que existen; la migra
   assert.equal(mig.permisosPara("Inventado", false), "");
 });
 
-test("permisos guardados: lo desconocido se ignora; NULL = plantilla del rol; accesoUcday suma ucday", () => {
+test("permisos guardados: lo desconocido se ignora; NULL = plantilla del rol (+ accesoUcday); con lista, accesoUcday no suma", () => {
   assert.equal(parseStoredPermissions(null), null);
   assert.deepEqual(parseStoredPermissions(""), []);
   assert.deepEqual(parseStoredPermissions("ucday, comercios,admin,*,__proto__,comercios"), ["comercios", "ucday"]);
   assert.deepEqual(parseStoredPermissions(5 as any), []);
   assert.deepEqual(effectivePermissions({ rol: "UcDay", permisos: null }), ["ucday"]);
   assert.deepEqual(effectivePermissions({ rol: "Editor", permisos: "" }), []);
-  assert.deepEqual(effectivePermissions({ rol: "Editor", permisos: "", accesoUcday: true }), ["ucday"]);
+  assert.deepEqual(effectivePermissions({ rol: "Editor", permisos: "", accesoUcday: true }), []);
+  assert.deepEqual(effectivePermissions({ rol: "UcDay", permisos: null, accesoUcday: true }), ["ucday"]);
+  assert.ok(effectivePermissions({ rol: "Gestion", permisos: null, accesoUcday: true }).includes("ucday"));
   assert.deepEqual(effectivePermissions({ rol: "Inventado", permisos: null }), []);
   assert.deepEqual(effectivePermissions({ rol: "Admin", permisos: null }), [], "Admin no usa la lista (tiene todo por el rol)");
   assert.equal(presetMatching([...PRESETS.Gestion].reverse()), "Gestion");
@@ -91,4 +93,19 @@ test("fusión de cuentas repetidas: unión de permisos, usuario de gestión, ids
     ]),
     [[1, 2, 3]],
   );
+});
+
+test("permisos delicados: solo los da un Admin aunque el que administra los tenga", async () => {
+  const { grantablePermissions, requestedAccess } = await import("./adminActor.js");
+  const { ADMIN_ONLY_GRANTS } = await import("./permissions.js");
+  const todo = ["comercios", "admins", ...ADMIN_ONLY_GRANTS];
+  const actor = { id: "5", role: "editor", permisos: todo };
+  assert.deepEqual(grantablePermissions(actor), ["comercios"]);
+  for (const k of ADMIN_ONLY_GRANTS) {
+    assert.throws(() => requestedAccess(actor, { permisos: ["comercios", k] }, { rol: "Editor", permisos: "comercios" }), /No podés/);
+    // Tampoco sacarlo.
+    assert.throws(() => requestedAccess(actor, { permisos: ["comercios"] }, { rol: "Editor", permisos: `comercios,${k}` }), /No podés/);
+  }
+  // Admin sí.
+  assert.ok(requestedAccess({ id: "1", role: "admin" }, { permisos: ["feed", "mails"] }, { rol: "Editor", permisos: "comercios" }));
 });

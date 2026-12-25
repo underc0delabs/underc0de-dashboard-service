@@ -3,6 +3,7 @@ import { normalizeAdminRole, type AdminRole } from "./adminRoles.js";
 import {
   PERMISSION_KEYS,
   PRESETS,
+  ADMIN_ONLY_GRANTS,
   USER_ADMIN_PERMISSION,
   effectivePermissions,
   isPermissionKey,
@@ -55,11 +56,11 @@ export const canManageUsers = (actor: AdminActor): boolean =>
   isActorAdmin(actor) || actorPermissions(actor).includes(USER_ADMIN_PERMISSION);
 
 /**
- * Permisos que el actor puede dar o quitar: Admin, todos; el resto, los que tiene, menos
- * "admins" (administrar cuentas solo lo da un Admin).
+ * Permisos que el actor puede dar o quitar: Admin, todos; el resto, los que tiene, menos los
+ * que solo da un Admin (ADMIN_ONLY_GRANTS: administrar cuentas y los que cubren algo delicado).
  */
 export const grantablePermissions = (actor: AdminActor): readonly string[] =>
-  isActorAdmin(actor) ? PERMISSION_KEYS : actorPermissions(actor).filter((k) => k !== USER_ADMIN_PERMISSION);
+  isActorAdmin(actor) ? PERMISSION_KEYS : actorPermissions(actor).filter((k) => !ADMIN_ONLY_GRANTS.includes(k));
 
 export const isAdminRecord = (target: { rol?: unknown }) => normalizeAdminRole(target?.rol) === "Admin";
 
@@ -81,14 +82,16 @@ export const presentAdminUser = (row: any): any => {
 
 /**
  * ¿El actor administra la cuenta `target`? Admin: todas. Con "admins": cuentas que no son Admin,
- * que no son la suya (la propia se edita como perfil) y cuyos permisos tiene todos (así nunca toca
- * a alguien con más acceso que él).
+ * que no son la suya (la propia se edita como perfil), que no administran cuentas (un par suyo:
+ * solo lo toca un Admin) y cuyos permisos tiene todos (así nunca toca a alguien con más acceso).
  */
 export const managesTarget = (actor: AdminActor, target: { id?: unknown; rol?: unknown; permisos?: unknown; accesoUcday?: unknown }) => {
   if (isActorAdmin(actor)) return true;
   if (!canManageUsers(actor) || !target || isAdminRecord(target) || isSelf(actor, target)) return false;
+  const theirs = targetPermissions(target);
+  if (theirs.includes(USER_ADMIN_PERMISSION)) return false;
   const mine = new Set(actorPermissions(actor));
-  return targetPermissions(target).every((k) => mine.has(k));
+  return theirs.every((k) => mine.has(k));
 };
 
 /** Lista de permisos del body: array de claves conocidas (o texto separado por comas). */

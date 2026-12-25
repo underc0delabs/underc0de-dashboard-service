@@ -4,7 +4,7 @@ import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import { getFileUrl } from "../../../helpers/file-url.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
 import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
-import { hasPermission, isSuperAdmin } from "../../../middlewares/panelRoutePermissions.js";
+import { isSuperAdmin } from "../../../middlewares/panelRoutePermissions.js";
 import { withEventImageUpload } from "../../events/infrastructure/middlewares/withEventImageUpload.js";
 import { GestionEventosService, type IGestionEventosService, type ImagenSubida } from "../core/eventosService.js";
 import { GestionEventosRepository } from "./eventosRepository.js";
@@ -30,12 +30,11 @@ import { GestionEventosRepository } from "./eventosRepository.js";
 export const buildGestionEventosRouter = (auth: RequestHandler, service: IGestionEventosService): Router => {
   const router = Router();
   const guard = [auth, requirePanelAccess];
-  // Para los permisos de cada evento (eventosService.permisosDe) cuenta como "admin" quien además
-  // maneja el calendario de la app (permiso "eventos"): ya puede publicar, cambiar la foto y borrar
-  // esos eventos desde /admin/events, así que acá no gana nada nuevo.
+  // Para los permisos de cada evento (eventosService.permisosDe) solo el Admin cuenta como "admin";
+  // el resto con "eventos-gestion" tiene las reglas de la gestión interna.
   const roleOf = (req: Request) => {
     const auth = (req as any).auth;
-    return isSuperAdmin(auth) || hasPermission(auth, "eventos") ? "admin" : String(auth?.role ?? "");
+    return isSuperAdmin(auth) ? "admin" : String(auth?.role ?? "");
   };
   const imageOf = (req: Request): ImagenSubida | undefined => {
     const f = (req as any).file as Express.Multer.File | undefined;

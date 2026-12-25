@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { INTEL_PAGES } from "../../../adminUsers/core/domain/permissions.js";
 import { creadorVigente, esVerdadero, generarToken, hashToken, NOMBRE_TOKEN_RE, TOKEN_RE, tokenVigente, type TokenFila } from "./tokens.js";
 import { tokenDelPedido } from "./McpRoutes.js";
 
@@ -50,6 +51,12 @@ test("el token deja de valer si la cuenta creadora no existe, está inactiva o p
   assert.equal(tokenVigente({ ...base, admin_id: null, admin_status: null, admin_rol: null }), false);
   assert.equal(tokenVigente({ ...base, revocado_en: new Date() }), false);
   assert.equal(tokenVigente(null), false);
+  // Con lista de permisos propia: hace falta TODO Intelligence (el rol es solo una etiqueta).
+  const intel = INTEL_PAGES.join(",");
+  assert.equal(tokenVigente({ ...base, admin_rol: "GestionAdmin", admin_permisos: "" }), false);
+  assert.equal(tokenVigente({ ...base, admin_rol: "GestionAdmin", admin_permisos: "intel-configuracion" }), false);
+  assert.equal(tokenVigente({ ...base, admin_rol: "Editor", admin_permisos: intel }), true);
+  assert.equal(tokenVigente({ ...base, admin_rol: "GestionAdmin", admin_permisos: intel.replace("intel-seo,", "") }), false);
   // Sin cuenta asociada (importados sin dueño en el panel): no valen.
   assert.equal(tokenVigente({ ...base, creado_por_admin_id: null, admin_id: null, admin_status: null, admin_rol: null }), false);
 });

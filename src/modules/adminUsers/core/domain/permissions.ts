@@ -94,6 +94,25 @@ export const isPermissionKey = (v: unknown): v is string => typeof v === "string
 /** Administrar cuentas del panel. Solo un Admin lo da. */
 export const USER_ADMIN_PERMISSION = "admins";
 
+/**
+ * Permisos que solo da (o saca) un Admin: además de su página cubren algo más delicado.
+ *  - admins: administrar cuentas del panel.
+ *  - alta-miembro: vincular cuentas del foro con cuentas de la app (quién entra a qué cuenta).
+ *  - feed: nombrar moderadores del feed.
+ *  - notificaciones / mails: envíos masivos a todos los usuarios.
+ *  - intel-agentes: agentes que usan todas las herramientas de Intelligence (incluidas las de escritura).
+ *  - intel-configuracion: tokens del MCP de Intelligence.
+ */
+export const ADMIN_ONLY_GRANTS: readonly string[] = [
+  "admins",
+  "alta-miembro",
+  "feed",
+  "notificaciones",
+  "mails",
+  "intel-agentes",
+  "intel-configuracion",
+];
+
 export const GESTION_PAGES = PERMISSION_KEYS.filter((k) => k.startsWith("gestion-"));
 export const INTEL_PAGES = PERMISSION_KEYS.filter((k) => k.startsWith("intel-"));
 
@@ -130,12 +149,13 @@ export const serializePermissions = (keys: Iterable<string>): string => sortPerm
 
 /**
  * Permisos efectivos de una cuenta que NO es Admin (para Admin, ver isSuperAdmin).
- * Lista propia (o, si es NULL, la plantilla de `rol`) + "ucday" si tiene accesoUcday.
+ * Lista propia; si es NULL (cuenta de antes de los permisos), la plantilla de `rol` + "ucday" si
+ * tiene accesoUcday. Con lista propia, accesoUcday no suma nada (es solo un espejo de "ucday").
  */
 export const effectivePermissions = (record: { rol?: unknown; permisos?: unknown; accesoUcday?: unknown }): string[] => {
   const own = parseStoredPermissions(record.permisos);
   const base = own ?? (isPresetName(record.rol) ? [...PRESETS[record.rol]] : []);
-  if (record.accesoUcday === true) base.push("ucday");
+  if (own === null && record.accesoUcday === true) base.push("ucday");
   return sortPermissions(base);
 };
 

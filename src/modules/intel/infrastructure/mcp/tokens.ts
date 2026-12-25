@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { effectivePermissions, INTEL_PAGES } from "../../../adminUsers/core/domain/permissions.js";
 import { IntelError } from "../../core/errores.js";
 import { sha256 } from "../../core/validar.js";
 import type { IntelActor } from "../auditoria.js";
@@ -12,7 +13,8 @@ import { dbExec, dbInsertId, dbOne, dbRows } from "../db.js";
  *   UNA sola vez, al crearlo.
  * - Mejora pedida por el dueño: cada token queda atado a la cuenta del panel que lo creó
  *   (creado_por_admin_id). Deja de valer si esa cuenta ya no existe, está inactiva (status=false)
- *   o su rol ya no es Admin ni GestionAdmin. Los tokens importados del sistema viejo no tienen
+ *   o ya no es Admin ni tiene todas las páginas de Intelligence (el MCP las cubre todas; se mira
+ *   en cada uso, así sacarle un permiso a la cuenta corta sus tokens al instante). Los tokens importados del sistema viejo no tienen
  *   cuenta (NULL) y siguen valiendo hasta que se revoquen.
  * - La auditoría (crear_token_mcp / revocar_token_mcp, mismos nombres que el PHP) la registra la
  *   sección Configuración, que es la que conoce el pedido del admin: acá no se audita para no
@@ -21,7 +23,12 @@ import { dbExec, dbInsertId, dbOne, dbRows } from "../db.js";
 
 export const TOKEN_RE = /^u0i_[A-Za-z0-9_-]{20,100}$/;
 export const NOMBRE_TOKEN_RE = /^[a-z0-9][a-z0-9._-]{2,39}$/i;
-export const ROLES_CREADOR_VALIDOS = ["Admin", "GestionAdmin"] as const;
+/** ¿Puede respaldar tokens MCP? Admin, o quien tiene todas las páginas de Intelligence. */
+export const cuentaCubreIntel = (c: { rol?: unknown; permisos?: unknown; accesoUcday?: unknown }): boolean => {
+  if (String(c.rol ?? "") === "Admin") return true;
+  const mine = new Set(effectivePermissions(c));
+  return INTEL_PAGES.every((k) => mine.has(k));
+};
 
 export type TokenFila = {
   id: number;
@@ -37,6 +44,8 @@ export type TokenFila = {
   admin_id?: number | null;
   admin_status?: boolean | null;
   admin_rol?: string | null;
+  admin_permisos?: string | null;
+  admin_acceso_ucday?: boolean | null;
 };
 
 /** Booleano de Postgres/MySQL (true, 1, "1", "t", "true"). */
@@ -50,20 +59,22 @@ export const hashToken = (token: string): string => sha256(token);
 /**
  * ¿La cuenta que creó el token lo sigue respaldando? (parte pura)
  *  - sin cuenta asociada: no (el importador revoca los tokens viejos cuyo creador no tiene cuenta en el panel);
- *  - la cuenta no existe, está inactiva o su rol no es Admin/GestionAdmin: no.
+ *  - la cuenta no existe, está inactiva o no es Admin ni tiene todas las páginas de Intelligence: no.
  */
-export const creadorVigente = (t: Pick<TokenFila, "creado_por_admin_id" | "admin_id" | "admin_status" | "admin_rol">): boolean => {
+export const creadorVigente = (
+  t: Pick<TokenFila, "creado_por_admin_id" | "admin_id" | "admin_status" | "admin_rol" | "admin_permisos">,
+): boolean => {
   if (t.creado_por_admin_id === null || t.creado_por_admin_id === undefined) return false;
   if (t.admin_id === null || t.admin_id === undefined) return false;
   if (t.admin_status === false || (t.admin_status as unknown) === "f" || (t.admin_status as unknown) === 0) return false;
-  return (ROLES_CREADOR_VALIDOS as readonly string[]).includes(String(t.admin_rol ?? ""));
+  return cuentaCubreIntel({ rol: t.admin_rol, permisos: t.admin_permisos });
 };
 
 /** Token utilizable: no revocado y con su creador vigente. */
 export const tokenVigente = (t: TokenFila | null): boolean => !!t && !t.revocado_en && creadorVigente(t);
 
 const COLUMNAS = `t.id, t.nombre, t.prefijo, t.permite_escritura, t.creado_por, t.creado_por_admin_id, t.creado_en, t.ultimo_uso, t.revocado_en,
-  a.id AS admin_id, a.status AS admin_status, a.rol::text AS admin_rol`;
+  a.id AS admin_id, a.status AS admin_status, a.rol::text AS admin_rol, a.permisos AS admin_permisos`;
 
 const normalizar = (f: any): TokenFila => ({
   ...f,
