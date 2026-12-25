@@ -4,6 +4,7 @@ import { IntelError } from "../../core/errores.js";
 import { sha256 } from "../../core/validar.js";
 import type { IntelActor } from "../auditoria.js";
 import { dbExec, dbInsertId, dbOne, dbRows } from "../db.js";
+import { alcancesDeCuenta, alcancesEfectivos, parseAlcances, serializarAlcances, tieneDatos, type Alcance } from "./alcances.js";
 
 /**
  * Tokens del servidor MCP de Intelligence (intel_mcp_tokens). Antes en intel/vistas/configuracion.php.
@@ -35,6 +36,8 @@ export type TokenFila = {
   nombre: string;
   prefijo: string;
   permite_escritura: boolean;
+  /** Alcances guardados (ver alcances.ts): "intel", permisos del panel y "pii". Los anteriores: solo "intel". */
+  alcances: Alcance[];
   creado_por: string;
   creado_por_admin_id: number | null;
   creado_en: Date | string;
@@ -73,15 +76,21 @@ export const creadorVigente = (
 /** Token utilizable: no revocado y con su creador vigente. */
 export const tokenVigente = (t: TokenFila | null): boolean => !!t && !t.revocado_en && creadorVigente(t);
 
-const COLUMNAS = `t.id, t.nombre, t.prefijo, t.permite_escritura, t.creado_por, t.creado_por_admin_id, t.creado_en, t.ultimo_uso, t.revocado_en,
-  a.id AS admin_id, a.status AS admin_status, a.rol::text AS admin_rol, a.permisos AS admin_permisos`;
+/** Alcances que valen hoy: los guardados que la cuenta creadora todavía puede dar (permisos actuales). */
+export const tokenAlcances = (t: Pick<TokenFila, "alcances" | "admin_rol" | "admin_permisos" | "admin_acceso_ucday">): Set<Alcance> =>
+  alcancesEfectivos(t.alcances, { rol: t.admin_rol, permisos: t.admin_permisos, accesoUcday: t.admin_acceso_ucday === true });
+
+const COLUMNAS = `t.id, t.nombre, t.prefijo, t.permite_escritura, t.alcances, t.creado_por, t.creado_por_admin_id, t.creado_en, t.ultimo_uso, t.revocado_en,
+  a.id AS admin_id, a.status AS admin_status, a.rol::text AS admin_rol, a.permisos AS admin_permisos, a."accesoUcday" AS admin_acceso_ucday`;
 
 const normalizar = (f: any): TokenFila => ({
   ...f,
   id: Number(f.id),
   permite_escritura: esVerdadero(f.permite_escritura),
+  alcances: parseAlcances(f.alcances ?? "intel"),
   creado_por_admin_id: f.creado_por_admin_id === null || f.creado_por_admin_id === undefined ? null : Number(f.creado_por_admin_id),
   admin_id: f.admin_id === null || f.admin_id === undefined ? null : Number(f.admin_id),
+  admin_acceso_ucday: f.admin_acceso_ucday === undefined ? undefined : esVerdadero(f.admin_acceso_ucday),
 });
 
 /** Token activo (no revocado) por su hash, con los datos de la cuenta creadora. Nunca devuelve el hash. */
@@ -113,9 +122,9 @@ export const tokensListar = async (): Promise<Array<TokenFila & { vigente: boole
 
 /** Crea un token. Devuelve el token en claro (única vez que se ve). */
 export const tokenCrear = async (
-  d: { nombre: string; permiteEscritura: boolean },
+  d: { nombre: string; permiteEscritura: boolean; alcances?: readonly string[] },
   actor: IntelActor,
-): Promise<{ id: number; token: string; prefijo: string }> => {
+): Promise<{ id: number; token: string; prefijo: string; alcances: Alcance[] }> => {
   const nombre = typeof d.nombre === "string" ? d.nombre.trim() : "";
   if (!NOMBRE_TOKEN_RE.test(nombre)) {
     throw new IntelError("El nombre del token debe tener entre 3 y 40 caracteres (letras, números, punto, guión).");
@@ -123,21 +132,43 @@ export const tokenCrear = async (
   if (!Number.isSafeInteger(Number(actor.id)) || Number(actor.id) <= 0) {
     throw new IntelError("No se pudo identificar la cuenta que crea el token.");
   }
+  // Alcances: por defecto solo Intelligence. Cada uno tiene que poder darlo HOY la cuenta que crea
+  // (Admin: todos; el resto: sus permisos del panel, sin pii).
+  const pedidos = d.alcances === undefined ? (["intel"] as Alcance[]) : parseAlcances([...d.alcances]);
+  if (d.alcances !== undefined && pedidos.length !== new Set(d.alcances.map((x) => String(x).trim().toLowerCase())).size) {
+    throw new IntelError("Hay alcances inválidos.");
+  }
+  if (!pedidos.some((a) => a !== "pii")) throw new IntelError("Elegí al menos una sección para el token.");
+  const cuenta = await dbOne(`SELECT rol::text AS rol, status, permisos, "accesoUcday" AS acceso_ucday FROM "AdminUsers" WHERE id = :id`, {
+    id: Number(actor.id),
+  });
+  if (!cuenta || !esVerdadero(cuenta.status)) throw new IntelError("No se pudo identificar la cuenta que crea el token.");
+  const puede = alcancesDeCuenta({ rol: cuenta.rol, permisos: cuenta.permisos, accesoUcday: esVerdadero(cuenta.acceso_ucday) });
+  const negados = pedidos.filter((a) => !puede.has(a));
+  if (negados.length) throw new IntelError(`Tu cuenta no puede dar estos alcances: ${negados.join(", ")}.`, 403);
+  if (d.permiteEscritura === true) {
+    if (!pedidos.includes("intel")) throw new IntelError("La escritura solo aplica a Intelligence: agregá el alcance intel.");
+    // Un token que lee datos internos no escribe: el texto de esos datos no puede empujar escrituras.
+    if (tieneDatos(new Set(pedidos)) || pedidos.includes("pii")) {
+      throw new IntelError("Un token con escritura solo puede tener Intelligence. Creá otro token, de solo lectura, para los datos.");
+    }
+  }
   const token = generarToken();
   const prefijo = token.slice(0, 12);
   const id = await dbInsertId(
-    `INSERT INTO intel_mcp_tokens (nombre, hash, prefijo, permite_escritura, creado_por, creado_por_admin_id)
-     VALUES (:nombre, :hash, :prefijo, :escritura, :creado_por, :admin_id)`,
+    `INSERT INTO intel_mcp_tokens (nombre, hash, prefijo, permite_escritura, alcances, creado_por, creado_por_admin_id)
+     VALUES (:nombre, :hash, :prefijo, :escritura, :alcances, :creado_por, :admin_id)`,
     {
       nombre,
       hash: hashToken(token),
       prefijo,
       escritura: d.permiteEscritura === true,
+      alcances: serializarAlcances(pedidos),
       creado_por: String(actor.usuario ?? "").slice(0, 50),
       admin_id: actor.id,
     },
   );
-  return { id, token, prefijo };
+  return { id, token, prefijo, alcances: pedidos };
 };
 
 /** Revoca un token activo. true si se revocó, false si no existía o ya estaba revocado. */

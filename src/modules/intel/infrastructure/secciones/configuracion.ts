@@ -4,6 +4,7 @@ import { textoError } from "../../core/errores.js";
 import { auditar } from "../auditoria.js";
 import { dbOne } from "../db.js";
 import { ga4Configurado, gscConfigurado } from "../google.js";
+import { ALCANCES, alcanceInfo, alcancesDeCuenta, alcancesEfectivos, parseAlcances, type CuentaCreadora } from "../mcp/alcances.js";
 import { tokenCrear, tokenRevocar, tokensListar } from "../mcp/tokens.js";
 import { puente } from "../puente.js";
 import { comandoClaudeCode, DONDE_SE_CONFIGURA, idObligatorio, prompt, promptFallo, URL_MCP, validarNombreToken, confirmado } from "./flujos.js";
@@ -15,13 +16,21 @@ import { rechazo, type IntelSeccion, type ResultadoAccion, type SeccionCtx } fro
  * el id de la propiedad de GA4, el sitio de Search Console y la URL del MCP del foro (como el PHP).
  *
  * GET  s/configuracion                 → { integraciones, salud, modulo, tokens, urlMcp }
- * POST s/configuracion/crear_token     { nombre, escritura } → { token: { id, nombre, prefijo, token, comando } }
+ * POST s/configuracion/crear_token     { nombre, escritura, alcances? } → { token: { id, nombre, prefijo, token, comando, alcances } }
+ *                                      (alcances: "intel", claves de permisos del panel con datos y "pii"; sin la lista, solo intel)
  *                                      (el token en claro se devuelve UNA sola vez; en la base queda solo su hash)
  * POST s/configuracion/revocar_token   { id }
  * "Probar conexión" = POST /gestion/intel/puente/probar; "Actualizar" = POST /gestion/intel/cache/vaciar.
  */
 
-export const dep = { tokenCrear, tokenRevocar, tokensListar, auditar };
+/** Rol y permisos de la cuenta del panel, para saber qué alcances puede dar. */
+const cuentaDe = async (id: number | null): Promise<CuentaCreadora | null> => {
+  if (!id) return null;
+  const f = await dbOne(`SELECT rol::text AS rol, permisos, "accesoUcday" AS acceso FROM "AdminUsers" WHERE id = :id AND status = true`, { id });
+  return f ? { rol: f.rol, permisos: f.permisos, accesoUcday: f.acceso === true || f.acceso === "t" } : null;
+};
+
+export const dep = { tokenCrear, tokenRevocar, tokensListar, auditar, cuentaDe };
 
 /** Columnas de un token que puede ver el panel (nunca el hash). */
 export const tokenPublico = (t: Record<string, any>) => ({
@@ -29,6 +38,13 @@ export const tokenPublico = (t: Record<string, any>) => ({
   nombre: String(t.nombre ?? ""),
   prefijo: String(t.prefijo ?? ""),
   permite_escritura: t.permite_escritura === true || t.permite_escritura === 1 || t.permite_escritura === "1" || t.permite_escritura === "t",
+  /** Alcances guardados (los tokens viejos: solo intel). */
+  alcances: parseAlcances(t.alcances ?? "intel"),
+  /** Los que valen hoy según el rol actual de la cuenta creadora. */
+  alcances_vigentes:
+    t.admin_rol === undefined
+      ? parseAlcances(t.alcances ?? "intel")
+      : [...alcancesEfectivos(t.alcances ?? "intel", { rol: t.admin_rol, permisos: t.admin_permisos, accesoUcday: t.admin_acceso_ucday === true })],
   creado_en: t.creado_en ?? null,
   creado_por: String(t.creado_por ?? ""),
   ultimo_uso: t.ultimo_uso ?? null,
@@ -40,14 +56,21 @@ export const tokenPublico = (t: Record<string, any>) => ({
 const crearToken = async (ctx: SeccionCtx): Promise<ResultadoAccion> => {
   const nombre = validarNombreToken(ctx.body.nombre);
   const escritura = confirmado(ctx.body.escritura);
-  const t = await dep.tokenCrear({ nombre, permiteEscritura: escritura }, ctx.actor);
+  let alcances: string[] | undefined;
+  if (ctx.body.alcances !== undefined) {
+    const v = ctx.body.alcances;
+    if (!Array.isArray(v) || v.length > ALCANCES.length || v.some((x) => typeof x !== "string" || x.length > 30)) throw rechazo("Alcances inválidos.");
+    alcances = v as string[];
+  }
+  const t = await dep.tokenCrear({ nombre, permiteEscritura: escritura, ...(alcances ? { alcances } : {}) }, ctx.actor);
   if (!t || typeof t.token !== "string" || !t.token) throw rechazo("No se pudo crear el token.");
-  // Auditoría: solo nombre y permisos (nunca el token).
-  await dep.auditar(ctx.actor, "crear_token_mcp", `${nombre}${escritura ? " (lectura y escritura)" : " (solo lectura)"}`);
+  const dados = parseAlcances((t as { alcances?: unknown }).alcances ?? "intel");
+  // Auditoría: solo nombre, permisos y alcances (nunca el token).
+  await dep.auditar(ctx.actor, "crear_token_mcp", `${nombre}${escritura ? " (lectura y escritura)" : " (solo lectura)"} [${dados.join(",")}]`);
   return {
     tipo: "ok",
     mensaje: `Token "${nombre}" creado. Copialo ahora: no se vuelve a mostrar.`,
-    token: { id: Number(t.id), nombre, prefijo: String(t.prefijo ?? ""), token: t.token, comando: comandoClaudeCode(t.token) },
+    token: { id: Number(t.id), nombre, prefijo: String(t.prefijo ?? ""), token: t.token, comando: comandoClaudeCode(t.token), alcances: dados },
   };
 };
 
@@ -86,7 +109,7 @@ export const integracion = (nombre: string, estado: Integracion["estado"], detal
         : prompt("mejora", `configurar la conexión "${nombre}" del panel`, [["Qué falta", detalle], ["Dónde se configura", DONDE_SE_CONFIGURA]], PEDIDO_CONFIGURAR),
 });
 
-const cargar = async () => {
+const cargar = async (ctx: SeccionCtx) => {
   const tokens = (await dep.tokensListar()).map(tokenPublico).sort((a, b) => Number(!!a.revocado_en) - Number(!!b.revocado_en) || b.id - a.id);
   const conf = puenteConfigurado();
   const salud = conf ? await puente("salud") : null;
@@ -147,6 +170,11 @@ const cargar = async () => {
     },
     tokens,
     urlMcp: URL_MCP,
+    alcancesDisponibles: await (async () => {
+      const c = await dep.cuentaDe(ctx.actor.id).catch(() => null);
+      const permitidos = c ? alcancesDeCuenta(c) : new Set<string>();
+      return ALCANCES.map((a) => ({ ...alcanceInfo(a), permitido: permitidos.has(a) }));
+    })(),
   };
 };
 

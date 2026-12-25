@@ -25,6 +25,7 @@ const fila = (id: number, nombre: string, escritura: boolean, admin: Partial<Tok
   nombre,
   prefijo: "u0i_xxxxxxxx",
   permite_escritura: escritura,
+  alcances: ["intel"],
   creado_por: "admin",
   creado_por_admin_id: 7,
   creado_en: new Date(),

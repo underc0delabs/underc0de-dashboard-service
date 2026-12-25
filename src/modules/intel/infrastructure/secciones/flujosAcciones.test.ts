@@ -350,9 +350,10 @@ test("configuracion crear_token: el token en claro solo en la respuesta, nunca e
       prefijo: PLANO.slice(0, 12),
       token: PLANO,
       comando: `claude mcp add --transport http underc0de-intel https://api.underc0de.net/api/v1/gestion/intel/mcp --header "X-Intel-Token: ${PLANO}"`,
+      alcances: ["intel"],
     });
     assert.ok(!r.mensaje.includes(PLANO));
-    assert.deepEqual(au.lista, [["crear_token_mcp", "claude-code (solo lectura)"]]);
+    assert.deepEqual(au.lista, [["crear_token_mcp", "claude-code (solo lectura) [intel]"]]);
     assert.ok(!JSON.stringify(au.lista).includes(PLANO));
 
     assert.equal((await a.revocar_token(ctx({ id: 4 }))).mensaje, "Token revocado.");
@@ -360,6 +361,37 @@ test("configuracion crear_token: el token en claro solo en la respuesta, nunca e
   } finally {
     restaurar();
   }
+});
+
+test("configuracion crear_token: alcances elegidos llegan a tokenCrear y a la auditoría", async () => {
+  const au = auditorias();
+  const PLANO = "u0i_" + "d".repeat(48);
+  let recibido: unknown = null;
+  const restaurar = mock(configuracion.dep, {
+    auditar: au.auditar,
+    tokenCrear: (async (d: unknown) => {
+      recibido = d;
+      return { id: 5, token: PLANO, prefijo: PLANO.slice(0, 12), alcances: ["usuarios", "pii"] };
+    }) as any,
+  });
+  try {
+    const a = configuracion.seccion.acciones!;
+    await falla(a.crear_token(ctx({ nombre: "claude-datos", alcances: "usuarios" })), "Alcances inválidos");
+    await falla(a.crear_token(ctx({ nombre: "claude-datos", alcances: [1] })), "Alcances inválidos");
+    const r = await a.crear_token(ctx({ nombre: "claude-datos", alcances: ["usuarios", "pii"] }));
+    assert.deepEqual(recibido, { nombre: "claude-datos", permiteEscritura: false, alcances: ["usuarios", "pii"] });
+    assert.deepEqual((r.token as any).alcances, ["usuarios", "pii"]);
+    assert.deepEqual(au.lista, [["crear_token_mcp", "claude-datos (solo lectura) [usuarios,pii]"]]);
+  } finally {
+    restaurar();
+  }
+});
+
+test("configuracion: tokenPublico muestra alcances guardados y vigentes según los permisos del creador", () => {
+  const t = configuracion.tokenPublico({ id: 3, nombre: "n", prefijo: "p", alcances: "intel,usuarios,gestion-staff,pii", admin_rol: "GestionAdmin", admin_permisos: null });
+  assert.deepEqual(t.alcances, ["intel", "usuarios", "gestion-staff", "pii"]);
+  assert.deepEqual(t.alcances_vigentes, ["intel", "gestion-staff"]);
+  assert.deepEqual(configuracion.tokenPublico({ id: 4, nombre: "v", prefijo: "p" }).alcances, ["intel"]);
 });
 
 test("configuracion: la lista de tokens nunca incluye el hash", () => {

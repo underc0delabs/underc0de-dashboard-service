@@ -10,6 +10,7 @@ const base: TokenFila = {
   nombre: "claude-code",
   prefijo: "u0i_12345678",
   permite_escritura: true,
+  alcances: ["intel"],
   creado_por: "admin",
   creado_por_admin_id: 7,
   creado_en: new Date(),

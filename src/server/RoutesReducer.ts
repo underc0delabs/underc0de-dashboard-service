@@ -50,7 +50,7 @@ const prefix = '/api/v1'
 const ReduceRouters = (app: Application, dependencyManager: DependencyManager) => {
     // Servidor MCP de Intelligence (POST /gestion/intel/mcp): primero de todo, con su propia
     // autenticación por token (no usa el JWT del panel ni el confinamiento de roles de gestión).
-    app.use(prefix, getIntelMcpRoutes())
+    app.use(prefix, getIntelMcpRoutes(dependencyManager))
     app.use(WellKnownRoutes())
     app.use(ConnectRedirectRoute(dependencyManager))
     app.use(UnsubscribeRoutes())
