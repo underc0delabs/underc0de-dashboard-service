@@ -1,3 +1,4 @@
+import { IntelError } from "../../core/errores.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { IntelActor } from "../auditoria.js";
@@ -359,6 +360,23 @@ test("mis tokens: crea para la propia cuenta; el token en claro solo en la respu
     assert.ok(!r.mensaje.includes(PLANO));
     assert.deepEqual(au.lista, [["crear_token_mcp", "claude-code (solo lectura) id 4"]]);
     assert.ok(!JSON.stringify(au.lista).includes(PLANO) && !JSON.stringify(au.lista).includes("clave-actual"));
+  } finally {
+    restaurar();
+  }
+});
+
+test("mis tokens: una contraseña incorrecta queda auditada (sin la contraseña)", async () => {
+  const au = auditorias();
+  const restaurar = mock(misTokens.dep, {
+    auditar: au.auditar,
+    tokenCrear: (async () => {
+      throw new IntelError("La contraseña no es correcta.", 403);
+    }) as any,
+  });
+  try {
+    await falla(misTokens.miTokenCrear({ nombre: "claude-code", password: "adivinanza" }, ACTOR), "no es correcta", 403);
+    assert.deepEqual(au.lista, [["crear_token_mcp", "rechazado: contraseña incorrecta (claude-code)"]]);
+    assert.ok(!JSON.stringify(au.lista).includes("adivinanza"));
   } finally {
     restaurar();
   }

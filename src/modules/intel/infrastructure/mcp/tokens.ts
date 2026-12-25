@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import bcryptjs from "bcryptjs";
 import configs from "../../../../configs.js";
-import { verifyPasswordNoEnumeration } from "../../../../helpers/credentialCheck.js";
+import { DUMMY_BCRYPT_HASH } from "../../../../helpers/credentialCheck.js";
 import { IntelError } from "../../core/errores.js";
 import { sha256 } from "../../core/validar.js";
 import type { IntelActor } from "../auditoria.js";
@@ -61,6 +61,19 @@ export const huellaPassword = (hash: unknown): string | null => {
   const secreto = configs.secret_key;
   if (!secreto || typeof hash !== "string" || !hash) return null;
   return createHmac("sha256", secreto).update(`mcp-token:${hash}`).digest("hex").slice(0, 32);
+};
+
+/** bcrypt asíncrono (no frena el event loop); sin hash usable compara igual contra uno fijo (mismo tiempo). */
+const passwordCorrecta = async (password: unknown, hash: unknown): Promise<boolean> => {
+  const plain = typeof password === "string" ? password : "";
+  const usable = typeof hash === "string" && /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(hash);
+  let ok = false;
+  try {
+    ok = await bcryptjs.compare(plain, usable ? (hash as string) : DUMMY_BCRYPT_HASH);
+  } catch {
+    ok = false;
+  }
+  return usable && plain.length > 0 && ok === true;
 };
 
 const mismaHuella = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -160,7 +173,7 @@ export const tokenCrear = async (
   const cuenta = await dbOne(`SELECT status, password FROM "AdminUsers" WHERE id = :id`, { id: cuentaId });
   if (!cuenta || !esVerdadero(cuenta.status)) throw new IntelError("No se pudo identificar la cuenta que crea el token.");
   // Contraseña actual: una sesión robada del panel no alcanza para sacar un token que dura.
-  if (!verifyPasswordNoEnumeration((p, h) => bcryptjs.compareSync(p, h), d.password, cuenta.password)) {
+  if (!(await passwordCorrecta(d.password, cuenta.password))) {
     throw new IntelError("La contraseña no es correcta.", 403);
   }
   const pwv = huellaPassword(cuenta.password);

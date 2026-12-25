@@ -6,6 +6,7 @@ import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtV
 import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
 import { hasPermission } from "../../../middlewares/panelRoutePermissions.js";
 import { clientIp } from "../../../middlewares/clientIp.js";
+import { createSimpleWindowRateLimiter } from "../../../middlewares/simpleApiRateLimiter.js";
 import { intelConfig } from "../core/config.js";
 import { esErrorMostrable, IntelError, textoError } from "../core/errores.js";
 import { auditar, type IntelActor } from "./auditoria.js";
@@ -154,9 +155,23 @@ export const buildIntelRouter = (auth: RequestHandler, resolverActor: ActorResol
     guard,
     handle("Tokens obtenidos", (_req, actor) => misTokensListar(actor)),
   );
+  // Crear un token pide la contraseña: límite por cuenta y por IP para que una sesión robada no sirva
+  // para adivinarla (igual que cambiar la contraseña en /admin-users/:id).
+  const crearTokenPorCuenta = createSimpleWindowRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    code: ERROR_CODES.AUTH_RATE_LIMITED,
+    key: (req) => `mcp-token-crear:${String((req as any).auth?.id ?? clientIp(req))}`,
+  });
+  const crearTokenPorIp = createSimpleWindowRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    code: ERROR_CODES.AUTH_RATE_LIMITED,
+    key: (req) => `mcp-token-crear-ip:${clientIp(req)}`,
+  });
   router.post(
     "/gestion/intel/mis-tokens",
-    guard,
+    [auth, requirePanelAccess, crearTokenPorIp, crearTokenPorCuenta, moduloHabilitado],
     handle("Token creado", (req, actor) => miTokenCrear(objeto(req.body), actor)),
   );
   router.delete(

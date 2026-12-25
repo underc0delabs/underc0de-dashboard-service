@@ -46,7 +46,14 @@ export const miTokenCrear = async (body: Record<string, unknown>, actor: IntelAc
   if (body.escritura !== undefined && typeof body.escritura !== "boolean") throw new IntelError("escritura debe ser true o false.");
   const escritura = body.escritura === true;
   if (typeof body.password !== "string" || !body.password) throw new IntelError("Escribí tu contraseña para crear el token.");
-  const t = await dep.tokenCrear({ nombre, permiteEscritura: escritura, password: body.password }, actor);
+  let t: Awaited<ReturnType<typeof tokenCrear>>;
+  try {
+    t = await dep.tokenCrear({ nombre, permiteEscritura: escritura, password: body.password }, actor);
+  } catch (e) {
+    // Contraseña incorrecta: queda en la auditoría (un intento de adivinarla deja rastro).
+    if (e instanceof IntelError && e.status === 403) await dep.auditar(actor, "crear_token_mcp", `rechazado: contraseña incorrecta (${nombre})`);
+    throw e;
+  }
   if (!t || typeof t.token !== "string" || !t.token) throw new IntelError("No se pudo crear el token.");
   // Auditoría: solo nombre y tipo (nunca el token).
   await dep.auditar(actor, "crear_token_mcp", `${nombre}${escritura ? " (lectura y escritura)" : " (solo lectura)"} id ${Number(t.id)}`);
