@@ -26,3 +26,4 @@ node_modules/
 
 # Adjuntos de gestión (CV, contratos, logos, flyers): datos personales, nunca al repo
 /storage/
+!src/middlewares/panelRoutePermissions.legacy.json
