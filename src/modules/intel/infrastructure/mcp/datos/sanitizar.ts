@@ -55,8 +55,9 @@ const JID_EN_TEXTO = /\d{6,}@(s\.whatsapp\.net|c\.us|g\.us|lid)/gi;
 const TELEFONO_EN_TEXTO = /\+?\d[\d\s().-]{5,}\d/g;
 /** Sin pii: tapa emails y teléfonos escritos dentro de notas, posts o nombres (7+ dígitos). */
 const UUID_O_FECHA = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}(:?\d{2})?)?)?)$/i;
+const NUMERO = /^-?\d+([.,]\d+)?$/;
 export const taparEnTexto = (s: string): string =>
-  UUID_O_FECHA.test(s)
+  UUID_O_FECHA.test(s) || NUMERO.test(s.trim())
     ? s
     : s
     .replace(JID_EN_TEXTO, OCULTO)
@@ -157,8 +158,10 @@ export const qSeguro = (q: unknown, pii: boolean): string | null => {
 export const buscarEnFilas = <T>(filas: T[], q: string, pii: boolean): T[] => {
   const t = q.toLowerCase();
   const textos = (v: unknown, k: string, prof: number): string[] => {
-    if (prof > 3 || (!pii && (esPii(k) || PROHIBIDA_RE.test(k)))) return [];
-    if (typeof v === "string") return [v];
+    // Archivos y claves prohibidas nunca; sin pii tampoco los datos personales, y el texto libre se
+    // busca ya tapado (si no, la búsqueda serviría para adivinar un teléfono escrito en una nota).
+    if (prof > 3 || ARCHIVO_RE.test(k) || PROHIBIDA_RE.test(k) || (!pii && esPii(k))) return [];
+    if (typeof v === "string") return [pii ? v : taparEnTexto(v)];
     if (typeof v === "number") return [String(v)];
     if (Array.isArray(v)) return v.flatMap((x) => textos(x, k, prof + 1));
     if (v && typeof v === "object") return Object.entries(v).flatMap(([kk, x]) => textos(x, kk, prof + 1));

@@ -6,7 +6,7 @@ import { mcpProcesar, unirHerramientas, type McpDeps } from "../McpRoutes.js";
 import type { Herramientas } from "../herramientas.js";
 import type { TokenFila } from "../tokens.js";
 import { mcpHerramientasDatos, puedeUsar } from "./index.js";
-import { OCULTO, qSeguro, sanitizar } from "./sanitizar.js";
+import { OCULTO, buscarEnFilas, qSeguro, sanitizar } from "./sanitizar.js";
 import type { DatosDeps } from "./tipos.js";
 
 /**
@@ -320,6 +320,10 @@ test("búsqueda sin pii no mira teléfonos ni emails (no sirve de oráculo)", as
   assert.equal(con.total, 1);
   const nombre = (await llamar(token(["gestion-staff"]), "gestion_listar", { entidad: "staff", q: "juan" })).result.structuredContent;
   assert.equal(nombre.total, 1);
+  // Un teléfono escrito en un texto libre tampoco sirve de oráculo sin pii; los archivos nunca.
+  assert.equal(buscarEnFilas([{ nota: "llamar al 11 5544-3322" }], "5544", false).length, 0);
+  assert.equal(buscarEnFilas([{ nota: "llamar al 11 5544-3322" }], "5544", true).length, 1);
+  assert.equal(buscarEnFilas([{ cvArchivo: "abc.pdf", cv: { nombre: "cv-juan.pdf" } }], "juan", true).length, 0);
 });
 
 test("eventos: sin eventos-gestion solo los publicados y sin datos internos", async () => {
@@ -338,6 +342,7 @@ test("sin pii se tapan emails y teléfonos dentro de textos libres", () => {
   assert.equal(s.f, "2026-12-25T01:18:18.396Z");
   assert.equal(s.wa, "•••");
   assert.equal(sanitizar({ nota: "pepe@x.com" }, { pii: true }).nota, "pepe@x.com");
+  assert.equal(sanitizar({ importe: "1500000.00", n: "12345678" }, { pii: false }).importe, "1500000.00");
 });
 
 test("alcances: los permisos actuales de la cuenta creadora recortan los del token", async () => {

@@ -9,7 +9,7 @@ import { PERMISSIONS, effectivePermissions } from "../../../adminUsers/core/doma
  *   intel           → las herramientas de Underc0de Intelligence (foro, GA4, Search Console…). Es lo
  *                     único que tienen los tokens creados antes de esta versión: nunca se amplían solos.
  *                     (Para que el token valga, la cuenta creadora ya tiene que cubrir todo Intelligence.)
- *   <permiso>       → una sección de datos del panel: dashboard, metricas, usuarios, cumpleanos,
+ *   <permiso>       → una sección de datos del panel: dashboard, metricas, usuarios, alta-miembro, cumpleanos,
  *                     whatsapp-bot, notificaciones, mails, feed, comercios, categorias, sorteos, bingo,
  *                     eventos, eventos-gestion, ucday y gestion-* (las mismas claves del panel).
  *   pii             → marca propia del MCP: sin ella, teléfonos, emails, nacimientos, contactos y
@@ -24,6 +24,7 @@ export const PERMISOS_DATOS = [
   "dashboard",
   "metricas",
   "usuarios",
+  "alta-miembro",
   "cumpleanos",
   "whatsapp-bot",
   "notificaciones",

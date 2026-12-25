@@ -362,7 +362,8 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
           w += " AND p.body ILIKE :q";
         }
         w += rangoSql(`p."createdAt"`, a, rep);
-        const reac = `(SELECT COUNT(*) FROM "FeedReactions" r WHERE r."postId" = p.id)`;
+        // Reacciones: un solo agregado unido (no un COUNT por fila al ordenar).
+        const reac = `COALESCE(rc.n, 0)`;
         const orden = a.orden === "comentadas" ? `p."commentCount" DESC, p.id DESC` : a.orden === "reacciones" ? `${reac} DESC, p.id DESC` : `p."createdAt" DESC, p.id DESC`;
         const [porEstado, rows] = await Promise.all([
           filas(`SELECT p.status AS estado, COUNT(*) AS cantidad FROM "FeedPosts" p ${w} GROUP BY 1 ORDER BY 2 DESC`, rep),
@@ -371,6 +372,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
                     p."commentCount" AS comentarios, ${reac} AS reacciones, p."shareCount" AS compartidos,
                     p."sharedPostId" AS comparte_post_id, p."globalPinnedAt" AS fijado_global, p."createdAt" AS creado, p."editedAt" AS editado
                FROM "FeedPosts" p LEFT JOIN "Users" u ON u.id = p."authorUserId"
+               LEFT JOIN (SELECT "postId", COUNT(*) AS n FROM "FeedReactions" GROUP BY "postId") rc ON rc."postId" = p.id
                ${w} ORDER BY ${orden} LIMIT :limite OFFSET :offset`,
             rep,
           ),
@@ -809,7 +811,8 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     },
 
     app_foro_vinculos: {
-      permisos: ["usuarios"],
+      // Vincular cuentas del foro es la página "Alta miembro" (permiso que solo da un Admin).
+      permisos: ["alta-miembro"],
       descripcion:
         "Vínculo app ↔ foro: cuentas vinculadas (total, por método y por mes), identidades de login social por proveedor, miembros internos por estado, y cambios del grupo PRO del foro (por acción, aplicados, los más recientes).",
       esquema: esquema({ limite: P.limite }),

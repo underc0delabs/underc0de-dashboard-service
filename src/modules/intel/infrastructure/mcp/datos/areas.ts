@@ -252,17 +252,20 @@ export const herramientaResumen = (d: DatosDeps, base: () => Promise<Record<stri
       tareas.push(
         intento("app", async () => {
           const s = await d.app.dashboardStats();
-          const [feed] = await d.filas(
-            `SELECT (SELECT COUNT(*) FROM "FeedPosts" WHERE "createdAt" > now() - interval '7 days') AS posts_7d,
-                    (SELECT COUNT(*) FROM "FeedReports" WHERE status = 'open') AS denuncias_abiertas`,
-          );
+          // Los conteos del feed, solo con el permiso feed.
+          const [feed] = ctx.alcances.has("feed")
+            ? await d.filas(
+                `SELECT (SELECT COUNT(*) FROM "FeedPosts" WHERE "createdAt" > now() - interval '7 days') AS posts_7d,
+                        (SELECT COUNT(*) FROM "FeedReports" WHERE status = 'open') AS denuncias_abiertas`,
+              )
+            : [null];
           return {
             usuarios: s?.users ? { total: s.users.total, activos: s.users.active, nuevosEsteMes: s.users.newThisMonth, nuevos30d: s.users.new30d } : null,
             pro: s?.pro ? { total: s.pro.total, conversion: s.pro.conversionRate } : null,
             pagan: s?.mpPaying ? { miembros: s.mpPaying.members, mrrTotal: s.mpPaying.mrrTotal, empresasAmigas: s.mpPaying.companies } : null,
             ingresos: s?.revenue ? { esteMes: s.revenue.thisMonth, mesAnterior: s.revenue.lastMonth, moneda: s.revenue.currency } : null,
             churnPromedio3m: s?.subscriptions?.churnAvg3m ?? null,
-            feed: { posts7d: num(feed?.posts_7d), denunciasAbiertas: num(feed?.denuncias_abiertas) },
+            ...(feed ? { feed: { posts7d: num(feed.posts_7d), denunciasAbiertas: num(feed.denuncias_abiertas) } } : {}),
             sorteos: s?.raffles ? { porEstado: s.raffles.byStatus, abiertos: (s.raffles.open ?? []).length } : null,
             comercios: s?.merchants ? { total: s.merchants.total, activos: s.merchants.active } : null,
           };
