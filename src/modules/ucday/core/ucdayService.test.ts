@@ -58,6 +58,17 @@ const fakeRepo = () => {
     },
     opciones: async () => ({}) as any,
     dashboard: async () => ({}) as any,
+    filasParaCopiar: async (e, desde, hacia, ids) => ({
+      fuente: tabla(e).filter((x) => x.edicion_id === desde && (!ids || ids.includes(x.id))).map((x) => ({ origen_id: null, ...x })),
+      destino: tabla(e).filter((x) => x.edicion_id === hacia).map((x) => ({ id: x.id, origen_id: x.origen_id ?? null, nombre: x.nombre })),
+    }),
+    insertarCopias: async (e, hacia, items) => {
+      for (const it of items) {
+        tabla(e).push({ id: ++seq, edicion_id: hacia, nombre: it.fila.nombre, origen_id: it.fila.origen_id ?? it.fila.id, estado_confirmacion: e === "empresas" ? "Esperando respuesta" : undefined, logo_archivo: it.logo?.archivo ?? null });
+      }
+      return { insertadas: items.map((i) => i.fila.id), omitidas: [] };
+    },
+    datosComparativo: async () => ({ ediciones: [], empresas: [], ingresos: [], egresos: [], staff: [], asistentes: [], areas: [] }),
   };
   return { repo, rows: tabla, config };
 };
@@ -69,6 +80,11 @@ const fakeArchivos = () => {
     guardar: async (_t, a, c) => void guardados.set(a, c),
     borrar: async (_t, a) => void (a && (borrados.push(a), guardados.delete(a))),
     ubicar: async (_t, a) => (guardados.has(a) ? { path: `/x/${a}`, size: guardados.get(a)!.length } : null),
+    leer: async (_t, a) => {
+      const b = guardados.get(a);
+      if (!b) throw new Error("no existe");
+      return b;
+    },
   };
   return { archivos, guardados, borrados };
 };
@@ -211,4 +227,36 @@ test("entidad recibida no puede ser un nombre de prototipo", async () => {
   for (const k of ["__proto__", "constructor", "toString"]) await assert.rejects(service.list(1, k, {}), { status: 404 });
   const e: Entidad | undefined = undefined;
   assert.equal(e, undefined);
+});
+
+test("multi-edición: nueva edición trayendo empresas y staff; traer de otra edición sin duplicar", async () => {
+  const { service, rows, guardados } = setup();
+  const logo = "logo_0123456789abcdef0123.png";
+  guardados.set(logo, PNG);
+  rows("empresas").push(
+    { id: 1, edicion_id: 1, nombre: "Acme S.A.", responsable: "Ana", estado_confirmacion: "Aceptado", logo_archivo: logo, logo_nombre: "acme.png" },
+    { id: 2, edicion_id: 1, nombre: "Beta", estado_confirmacion: "Rechazada" },
+  );
+  rows("staff").push({ id: 3, edicion_id: 1, nombre: "Juan", contacto: "123" });
+  const ed: any = await service.createEdicion({ nombre: "UD 2028", anio: "2028", copiarDe: 1, copiar: { catalogos: false, empresas: true, staff: true } });
+  assert.deepEqual(ed.copiado, { empresas: { copiadas: 2, omitidas: 0 }, staff: { copiadas: 1, omitidas: 0 } });
+  const copias = rows("empresas").filter((x) => x.edicion_id === ed.id);
+  assert.equal(copias.length, 2);
+  // El logo se duplica con otro nombre (borrar una fila no deja a la otra sin logo).
+  const c1 = copias.find((x) => x.nombre === "Acme S.A.");
+  assert.ok(c1.logo_archivo && c1.logo_archivo !== logo && guardados.has(c1.logo_archivo));
+  assert.equal(c1.origen_id, 1);
+  // Volver a traer: todo ya está.
+  const r = await service.traer(ed.id, "empresas", { desde: 1, todos: true });
+  assert.equal(r.copiadas, 0);
+  assert.equal(r.omitidas, 2);
+  // Candidatos: marcan ya_esta; mismo nombre normalizado cuenta como duplicado.
+  rows("empresas").push({ id: 50, edicion_id: 2, nombre: "ACME", estado_confirmacion: "Aceptado" });
+  const cand = await service.candidatosCopia(2, "empresas", { desde: 1 });
+  assert.deepEqual(cand.rows.map((x: any) => [x.id, x.ya_esta]), [[1, true], [2, false]]);
+  // Validaciones: misma edición, módulo no copiable, ids inválidos.
+  await assert.rejects(service.traer(2, "empresas", { desde: 2, todos: true }), /otra edición/);
+  await assert.rejects(service.traer(2, "ingresos", { desde: 1, todos: true }), /Módulo/);
+  await assert.rejects(service.traer(2, "empresas", { desde: 1, ids: ["1; DROP"] }), /al menos un registro/);
+  await assert.rejects(service.traer(2, "empresas", { desde: 999, ids: [1] }), /no existe/);
 });

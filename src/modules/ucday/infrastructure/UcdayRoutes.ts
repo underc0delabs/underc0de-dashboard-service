@@ -19,7 +19,8 @@ import { UcdayRepository, listarEventosParaVincular } from "./ucdayRepository.js
  * El rol UcDay solo llega acá (confinamiento en el jwtValidator).
  *
  *   GET    /ucday/meta                                  módulos, campos, ayudas y grupos (forms del panel)
- *   GET    /ucday/ediciones                             POST /ucday/ediciones {nombre, anio, fecha_evento, event_id, copiarDe}
+ *   GET    /ucday/ediciones                             POST /ucday/ediciones {nombre, anio, fecha_evento, event_id, cotizacion_dolar,
+ *                                                         copiarDe, copiar: {catalogos, empresas, staff}}
  *   GET    /ucday/ediciones/:ed                         PATCH (nombre, año, fecha, evento) · DELETE (solo Admin, edición vacía)
  *   GET    /ucday/eventos                               eventos de la app/gestión para vincular a una edición
  *   GET    /ucday/ediciones/:ed/dashboard
@@ -33,6 +34,9 @@ import { UcdayRepository, listarEventosParaVincular } from "./ucdayRepository.js
  *          (empresas: multipart con `logo` y `logo_remove`)
  *   GET    /ucday/ediciones/:ed/datos/empresas/:id/logo/enlace           enlace firmado (10-15 min)
  *   GET    /ucday/archivos/:tipo/:id/:exp/:sig                            sirve la imagen (sin token: la firma autoriza)
+ *   GET    /ucday/comparativo                            todas las ediciones lado a lado (hub y Comparativo)
+ *   GET    /ucday/ediciones/:ed/traer/:entidad?desde=&q= empresas|staff de otra edición (ya_esta = no se duplica)
+ *   POST   /ucday/ediciones/:ed/traer/:entidad {desde, ids[] | todos}   copia SOLO a :ed
  *   GET    /ucday/dolar · PUT /ucday/dolar {modo, tipo, cotizacion} · POST /ucday/dolar/refrescar
  */
 const upload = multer({
@@ -100,6 +104,12 @@ export const buildUcdayRouter = (
   router.patch(P, guard, handle(200, "Edición actualizada.", (req) => service.updateEdicion(req.params.ed, req.body)));
   router.delete(P, [...guard, requireUcdayAdmin], handle(200, "Edición eliminada.", (req) => service.deleteEdicion(req.params.ed)));
   router.get("/ucday/eventos", guard, handle(200, "Eventos", (req) => eventos(req.query.q)));
+
+  // Multi-edición (E3): comparativo de todas las ediciones y "Traer de otra edición" (empresas, staff).
+  // Copiar a una edición pide lo mismo que crear filas en ella (guard).
+  router.get("/ucday/comparativo", guard, handle(200, "Comparativo", () => service.comparativo()));
+  router.get(`${P}/traer/:entidad`, guard, handle(200, "Registros de otra edición", (req) => service.candidatosCopia(req.params.ed, req.params.entidad, req.query)));
+  router.post(`${P}/traer/:entidad`, guard, handle(200, "Copiado.", (req) => service.traer(req.params.ed, req.params.entidad, req.body)));
 
   router.get(`${P}/dashboard`, guard, handle(200, "Dashboard", (req) => service.dashboard(req.params.ed)));
   router.get(`${P}/opciones`, guard, handle(200, "Opciones", (req) => service.opciones(req.params.ed, req.query)));

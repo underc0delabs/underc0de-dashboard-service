@@ -177,18 +177,21 @@ export const runUcdayImport = async (
         if (ev.length) eventId = opts.eventId;
         else s.warnings.push(`El evento ${opts.eventId} no existe: la edición queda sin vincular.`);
       }
-      const prev = await sel(`SELECT id, nombre, event_id FROM ucday_ediciones WHERE legacy_id = 1`, {}, t);
+      const prev = await sel(
+        `SELECT id, nombre, to_char(fecha_evento, 'YYYY-MM-DD') AS fecha_evento, event_id FROM ucday_ediciones WHERE legacy_id = 1`,
+        {},
+        t,
+      );
       let edId: number;
       if (prev.length) {
         edId = Number(prev[0].id);
-        // El nombre lo pudieron cambiar en el panel: solo se actualiza la fecha (manda el viejo) y,
-        // si no tenía, el evento vinculado.
-        await exec(
-          `UPDATE ucday_ediciones SET fecha_evento = :fecha, event_id = COALESCE(event_id, :ev), updated_at = :now WHERE id = :id`,
-          { fecha, ev: eventId, now, id: edId },
-          t,
-        );
-        s.edicion = { id: edId, creada: false, nombre: prev[0].nombre, fecha_evento: fecha, event_id: prev[0].event_id ?? eventId };
+        // La edición ya existe: NO se toca. Nombre, fecha y evento vinculado se corrigen en el panel
+        // (ej.: el evento se reprogramó del 12/09 al 12/10) y re-ejecutar el import en el corte no
+        // puede pisarlos con lo del sistema viejo.
+        if (fecha && fecha !== prev[0].fecha_evento) {
+          s.warnings.push(`El sistema viejo tiene fecha ${fecha}; la edición conserva ${prev[0].fecha_evento ?? "(sin fecha)"} (no se pisa).`);
+        }
+        s.edicion = { id: edId, creada: false, nombre: prev[0].nombre, fecha_evento: prev[0].fecha_evento ?? null, event_id: prev[0].event_id ?? null };
       } else {
         edId = await insertId(
           `INSERT INTO ucday_ediciones (nombre, anio, fecha_evento, event_id, legacy_id, created_at, updated_at)

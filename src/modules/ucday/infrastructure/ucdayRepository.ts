@@ -2,6 +2,7 @@ import { QueryTypes, type Transaction } from "sequelize";
 import { sequelize } from "../../../server/DbConnection.js";
 import { ENTIDADES, columnasBusqueda, columnasDe, type Campo, type Entidad, type EntidadKey } from "../core/domain/entidades.js";
 import { likePattern } from "../core/domain/valores.js";
+import { COLUMNAS_COPIA, planCopia, raizDe } from "../core/domain/copias.js";
 import type {
   DashboardDatos,
   Edicion,
@@ -124,7 +125,7 @@ const orderLista = (e: Entidad, f: FiltrosLista) => {
 
 const EDICION_SELECT = `SELECT id, nombre, anio, to_char(fecha_evento, 'YYYY-MM-DD') AS fecha_evento, event_id,
     (SELECT "title" FROM "Events" ev WHERE ev.id = e.event_id AND ev."deletedAt" IS NULL) AS evento_titulo,
-    legacy_id, created_at, updated_at
+    legacy_id, datos_parciales, nota, cotizacion_dolar, created_at, updated_at
   FROM ucday_ediciones e`;
 
 const toEdicion = (r: any): Edicion => ({
@@ -135,6 +136,9 @@ const toEdicion = (r: any): Edicion => ({
   event_id: r.event_id ?? null,
   evento_titulo: r.evento_titulo ?? null,
   importada: r.legacy_id !== null && r.legacy_id !== undefined,
+  datos_parciales: r.datos_parciales === true,
+  nota: r.nota ?? null,
+  cotizacion_dolar: r.cotizacion_dolar === null || r.cotizacion_dolar === undefined ? null : Number(r.cotizacion_dolar),
   created_at: r.created_at,
   updated_at: r.updated_at,
 });
@@ -159,9 +163,9 @@ export const UcdayRepository = (): IUcdayRepository => ({
   async createEdicion(d: EdicionInput, copiarDe) {
     return sequelize.transaction(async (t) => {
       const [rows] = (await sequelize.query(
-        `INSERT INTO ucday_ediciones (nombre, anio, fecha_evento, event_id, created_at, updated_at)
-         VALUES (:nombre, :anio, :fecha_evento, :event_id, now(), now()) RETURNING id`,
-        { replacements: { ...d }, transaction: t },
+        `INSERT INTO ucday_ediciones (nombre, anio, fecha_evento, event_id, cotizacion_dolar, created_at, updated_at)
+         VALUES (:nombre, :anio, :fecha_evento, :event_id, :cotizacion_dolar, now(), now()) RETURNING id`,
+        { replacements: { ...d, cotizacion_dolar: d.cotizacion_dolar ?? null }, transaction: t },
       )) as unknown as [any[]];
       const id = Number(rows[0].id);
       if (copiarDe) {
@@ -194,8 +198,8 @@ export const UcdayRepository = (): IUcdayRepository => ({
     return (
       (await exec(
         `UPDATE ucday_ediciones SET nombre = :nombre, anio = :anio, fecha_evento = :fecha_evento, event_id = :event_id,
-           updated_at = now() WHERE id = :id`,
-        { ...d, id },
+           ${d.cotizacion_dolar !== undefined ? "cotizacion_dolar = :cotizacion_dolar," : ""} updated_at = now() WHERE id = :id`,
+        { ...d, cotizacion_dolar: d.cotizacion_dolar ?? null, id },
       )) > 0
     );
   },
@@ -345,6 +349,123 @@ export const UcdayRepository = (): IUcdayRepository => ({
 
   async dashboard(ed) {
     return dashboardDatos(ed);
+  },
+
+  /* ---------- E3: copiar entre ediciones ---------- */
+  async filasParaCopiar(ent, desde, hacia, ids) {
+    const cols = COLUMNAS_COPIA[ent].map((c) => `t.${q(c)}`).join(", ");
+    const extra = ent === "empresas" ? ", t.logo_archivo, t.logo_nombre" : "";
+    const tabla = q(ENTIDADES[ent].table);
+    if (ids && !ids.length) return { fuente: [], destino: [] };
+    const fuente = await select(
+      `SELECT t.id, t.origen_id, ${cols}${extra} FROM ${tabla} t
+        WHERE t.edicion_id = :desde ${ids ? "AND t.id IN (:ids)" : ""} ORDER BY t.nombre ASC, t.id ASC`,
+      { desde, ids: ids ?? [0] },
+    );
+    const destino = await select(`SELECT id, origen_id, nombre FROM ${tabla} WHERE edicion_id = :hacia`, { hacia });
+    const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+    return {
+      fuente: fuente.map((r) => ({ ...r, id: Number(r.id), origen_id: n(r.origen_id), nombre: String(r.nombre ?? "") })),
+      destino: destino.map((r) => ({ id: Number(r.id), origen_id: n(r.origen_id), nombre: String(r.nombre ?? "") })),
+    };
+  },
+  async insertarCopias(ent, hacia, items) {
+    const cols = COLUMNAS_COPIA[ent];
+    const tabla = q(ENTIDADES[ent].table);
+    return sequelize.transaction(async (t) => {
+      // Una copia a la vez por edición destino: el control de duplicados se repite acá adentro.
+      await select(`SELECT pg_advisory_xact_lock(7311, :hacia) AS x`, { hacia }, t);
+      const destino = (await select(`SELECT id, origen_id, nombre FROM ${tabla} WHERE edicion_id = :hacia`, { hacia }, t)).map((r) => ({
+        id: Number(r.id),
+        origen_id: r.origen_id === null ? null : Number(r.origen_id),
+        nombre: String(r.nombre ?? ""),
+      }));
+      const plan = planCopia(items.map((i) => i.fila), destino);
+      const ok = new Set(plan.copiar.map((f) => f.id));
+      const insertadas: number[] = [];
+      for (const it of items) {
+        if (!ok.has(it.fila.id)) continue;
+        const rep: Record<string, unknown> = { hacia, origen: raizDe(it.fila) };
+        cols.forEach((c, i) => {
+          const v = it.fila[c];
+          rep[`c${i}`] = typeof v === "boolean" ? v : v === undefined ? null : v;
+        });
+        // Empresas: todo lo de la edición arranca de cero (confirmación por defecto "Esperando
+        // respuesta"; sin área, stand, pago, ingresos ni publicado en redes).
+        const logo = ent === "empresas" ? ", logo_archivo, logo_nombre" : "";
+        const logoV = ent === "empresas" ? ", :logoArchivo, :logoNombre" : "";
+        rep.logoArchivo = it.logo?.archivo ?? null;
+        rep.logoNombre = it.logo?.nombre ?? null;
+        await exec(
+          `INSERT INTO ${tabla} (edicion_id, origen_id, ${cols.map(q).join(", ")}${logo}, created_at, updated_at)
+           VALUES (:hacia, :origen, ${cols.map((_, i) => `:c${i}`).join(", ")}${logoV}, now(), now())`,
+          rep,
+          t,
+        );
+        insertadas.push(it.fila.id);
+      }
+      return { insertadas, omitidas: plan.omitidas.map((f) => f.id) };
+    });
+  },
+
+  /* ---------- E3: comparativo de todas las ediciones ---------- */
+  async datosComparativo() {
+    const N = (v: unknown) => Number(v) || 0;
+    const ediciones = (await select(`${EDICION_SELECT} ORDER BY anio ASC, id ASC`)).map(toEdicion).map((e) => ({
+      id: e.id,
+      nombre: e.nombre,
+      anio: e.anio,
+      fecha_evento: e.fecha_evento,
+      event_id: e.event_id,
+      evento_titulo: e.evento_titulo,
+      datos_parciales: e.datos_parciales === true,
+      nota: e.nota ?? null,
+      cotizacion_dolar: e.cotizacion_dolar ?? null,
+    }));
+    const empresas = await select(
+      `SELECT id, edicion_id, origen_id, nombre, estado_confirmacion, area_id, rol_sitio, nivel_sitio FROM ucday_empresas ORDER BY id`,
+    );
+    const ingresos = await select(
+      `SELECT i.edicion_id, i.empresa_id, n.nombre AS nivel, COALESCE(SUM(i.monto), 0) AS ars, COALESCE(SUM(i.monto_usd), 0) AS usd,
+          COALESCE(SUM(CASE WHEN i.estado_pago = 'Pago' THEN i.monto ELSE 0 END), 0) AS ars_pago,
+          COALESCE(SUM(CASE WHEN i.estado_pago = 'Pago' THEN i.monto_usd ELSE 0 END), 0) AS usd_pago
+         FROM ucday_ingresos i LEFT JOIN ucday_niveles_sponsoreo n ON n.id = i.nivel_id
+        GROUP BY i.edicion_id, i.empresa_id, n.nombre`,
+    );
+    const egresos = await select(
+      `SELECT edicion_id, COALESCE(SUM(presupuesto), 0) AS presupuesto, COALESCE(SUM(gasto_previsto), 0) AS previsto FROM ucday_egresos GROUP BY edicion_id`,
+    );
+    const staff = await select(
+      `SELECT edicion_id, COUNT(*) AS total, SUM(CASE WHEN es_voluntario THEN 1 ELSE 0 END) AS voluntarios FROM ucday_staff GROUP BY edicion_id`,
+    );
+    const asistentes = await select(`SELECT edicion_id, COUNT(*) AS total FROM ucday_asistentes GROUP BY edicion_id`);
+    const areas = await select(`SELECT edicion_id, COUNT(*) AS areas, COALESCE(SUM(cantidad_espacios), 0) AS capacidad FROM ucday_areas GROUP BY edicion_id`);
+    return {
+      ediciones,
+      empresas: empresas.map((r) => ({
+        id: Number(r.id),
+        edicion_id: Number(r.edicion_id),
+        origen_id: r.origen_id === null ? null : Number(r.origen_id),
+        nombre: String(r.nombre ?? ""),
+        estado_confirmacion: String(r.estado_confirmacion ?? ""),
+        area_id: r.area_id === null ? null : Number(r.area_id),
+        rol_sitio: r.rol_sitio ?? null,
+        nivel_sitio: r.nivel_sitio ?? null,
+      })),
+      ingresos: ingresos.map((r) => ({
+        edicion_id: Number(r.edicion_id),
+        empresa_id: Number(r.empresa_id),
+        nivel: r.nivel ?? null,
+        ars: N(r.ars),
+        usd: N(r.usd),
+        ars_pago: N(r.ars_pago),
+        usd_pago: N(r.usd_pago),
+      })),
+      egresos: egresos.map((r) => ({ edicion_id: Number(r.edicion_id), presupuesto: N(r.presupuesto), previsto: N(r.previsto) })),
+      staff: staff.map((r) => ({ edicion_id: Number(r.edicion_id), total: N(r.total), voluntarios: N(r.voluntarios) })),
+      asistentes: asistentes.map((r) => ({ edicion_id: Number(r.edicion_id), total: N(r.total) })),
+      areas: areas.map((r) => ({ edicion_id: Number(r.edicion_id), areas: N(r.areas), capacidad: N(r.capacidad) })),
+    };
   },
 });
 
