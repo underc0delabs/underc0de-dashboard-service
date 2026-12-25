@@ -15,7 +15,7 @@ import {
 import { gscRango, mcpRango } from "../../core/fechas.js";
 import { mbLen, mbSub, type ObjectSchema, type PropSchema } from "../../core/validar.js";
 import type { IntelActor } from "../auditoria.js";
-import type { Alcance } from "./alcances.js";
+import type { PermisosMcp } from "./permisos.js";
 import { cambioAgregarAccion, cambioEnviar, cambioIniciar } from "../cambios.js";
 import {
   borrador,
@@ -64,21 +64,22 @@ export const MCP_AVISO =
 export type HerramientaCtx = {
   agente: string;
   actor: IntelActor;
-  /** Solo en el servidor MCP: alcances efectivos del token (ver alcances.ts). */
-  alcances?: ReadonlySet<Alcance>;
-  pii?: boolean;
+  /** Solo en el servidor MCP: permisos actuales de la cuenta dueña del token (ver permisos.ts). */
+  permisos?: PermisosMcp;
 };
 export type Herramienta = {
   descripcion: string;
   esquema: ObjectSchema;
   escribe: boolean;
   /**
-   * Alcances del token que la habilitan (alcanza con uno). Sin valor = ["intel"] (las originales).
-   * "datos" = cualquier sección de datos.
+   * Permisos del panel que la habilitan en el servidor MCP (alcanza con uno). Las de Intelligence
+   * los toman de PAGINAS_INTEL al armar el servidor. "datos" = cualquier sección de datos.
    */
   permisos?: readonly string[] | "datos";
-  /** Además del alcance, requiere "pii". */
-  requierePii?: boolean;
+  /** Herramienta de datos (datos/): su salida pasa por sanitizar(). */
+  datos?: boolean;
+  /** Solo datos: permisos cuya página del panel muestra los datos personales de esta herramienta. */
+  piiCon?: (args: Record<string, any>) => readonly string[];
   fn: (args: Record<string, any>, ctx: HerramientaCtx) => Promise<unknown>;
 };
 export type Herramientas = Record<string, Herramienta>;

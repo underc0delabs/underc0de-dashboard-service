@@ -1,9 +1,11 @@
+import { IntelError } from "../../core/errores.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { IntelActor } from "../auditoria.js";
 import * as agentes from "./agentes.js";
 import * as cambios from "./cambios.js";
 import * as configuracion from "./configuracion.js";
+import * as misTokens from "../mcp/misTokens.js";
 import * as estudio from "./estudio.js";
 import * as oportunidades from "./oportunidades.js";
 import * as plan from "./plan.js";
@@ -328,34 +330,90 @@ test("agentes: tarea de lista cerrada, encola y audita; cancelar delega", async 
   }
 });
 
-test("configuracion crear_token: el token en claro solo en la respuesta, nunca en la auditoría", async () => {
+test("mis tokens: crea para la propia cuenta; el token en claro solo en la respuesta, nunca en la auditoría", async () => {
   const au = auditorias();
   const PLANO = "u0i_" + "c".repeat(48);
-  const restaurar = mock(configuracion.dep, {
+  let actorRecibido: IntelActor | null = null;
+  const restaurar = mock(misTokens.dep, {
     auditar: au.auditar,
-    tokenCrear: (async (d: { nombre: string; permiteEscritura: boolean }) => {
-      assert.deepEqual(d, { nombre: "claude-code", permiteEscritura: false });
+    tokenCrear: (async (d: { nombre: string; permiteEscritura: boolean; password: string }, actor: IntelActor) => {
+      assert.deepEqual(d, { nombre: "claude-code", permiteEscritura: false, password: "clave-actual" });
+      actorRecibido = actor;
       return { id: 4, token: PLANO, prefijo: PLANO.slice(0, 12) };
     }) as any,
-    tokenRevocar: (async (id: number) => id === 4) as any,
   });
   try {
-    const a = configuracion.seccion.acciones!;
-    await falla(a.crear_token(ctx({ nombre: "x" })), "entre 3 y 40");
-    const r = await a.crear_token(ctx({ nombre: "claude-code", escritura: false }));
-    assert.deepEqual(Object.keys(r).sort(), ["mensaje", "tipo", "token"]);
+    await falla(misTokens.miTokenCrear({ nombre: "x" }, ACTOR), "entre 3 y 40");
+    await falla(misTokens.miTokenCrear({ nombre: "claude-code", escritura: "si" }, ACTOR), "true o false");
+    await falla(misTokens.miTokenCrear({ nombre: "claude-code", password: "x" }, { ...ACTOR, id: null }), "tu cuenta", 401);
+    await falla(misTokens.miTokenCrear({ nombre: "claude-code" }, ACTOR), "contraseña");
+    const r = await misTokens.miTokenCrear({ nombre: "claude-code", escritura: false, password: "clave-actual" }, ACTOR);
+    assert.equal(actorRecibido, ACTOR);
     assert.deepEqual(r.token, {
       id: 4,
       nombre: "claude-code",
       prefijo: PLANO.slice(0, 12),
       token: PLANO,
       comando: `claude mcp add --transport http underc0de-intel https://api.underc0de.net/api/v1/gestion/intel/mcp --header "X-Intel-Token: ${PLANO}"`,
-      alcances: ["intel"],
+      escritura: false,
     });
     assert.ok(!r.mensaje.includes(PLANO));
-    assert.deepEqual(au.lista, [["crear_token_mcp", "claude-code (solo lectura) [intel]"]]);
-    assert.ok(!JSON.stringify(au.lista).includes(PLANO));
+    assert.deepEqual(au.lista, [["crear_token_mcp", "claude-code (solo lectura) id 4"]]);
+    assert.ok(!JSON.stringify(au.lista).includes(PLANO) && !JSON.stringify(au.lista).includes("clave-actual"));
+  } finally {
+    restaurar();
+  }
+});
 
+test("mis tokens: una contraseña incorrecta queda auditada (sin la contraseña)", async () => {
+  const au = auditorias();
+  const restaurar = mock(misTokens.dep, {
+    auditar: au.auditar,
+    tokenCrear: (async () => {
+      throw new IntelError("La contraseña no es correcta.", 403);
+    }) as any,
+  });
+  try {
+    await falla(misTokens.miTokenCrear({ nombre: "claude-code", password: "adivinanza" }, ACTOR), "no es correcta", 403);
+    assert.deepEqual(au.lista, [["crear_token_mcp", "rechazado: contraseña incorrecta (claude-code)"]]);
+    assert.ok(!JSON.stringify(au.lista).includes("adivinanza"));
+  } finally {
+    restaurar();
+  }
+});
+
+test("mis tokens: lista y revoca solo los de la propia cuenta", async () => {
+  const au = auditorias();
+  const pedidos: unknown[] = [];
+  const restaurar = mock(misTokens.dep, {
+    auditar: au.auditar,
+    tokensListar: (async (cuenta?: number) => {
+      pedidos.push(["listar", cuenta]);
+      return [{ id: 2, nombre: "n", prefijo: "u0i_x", hash: "f".repeat(64), permite_escritura: true, vigente: true, admin_permisos: "x" }];
+    }) as any,
+    tokenRevocar: (async (id: number, _a: IntelActor, cuenta?: number) => (pedidos.push(["revocar", id, cuenta]), id === 2)) as any,
+  });
+  try {
+    const l = await misTokens.misTokensListar(ACTOR);
+    assert.deepEqual(pedidos[0], ["listar", 7]);
+    assert.deepEqual(Object.keys(l.tokens[0]).sort(), ["creado_en", "id", "nombre", "permite_escritura", "prefijo", "revocado_en", "ultimo_uso", "vigente"]);
+    assert.equal((await misTokens.miTokenRevocar("2", ACTOR)).mensaje, "Token revocado.");
+    assert.deepEqual(pedidos[1], ["revocar", 2, 7]);
+    await falla(misTokens.miTokenRevocar("3", ACTOR), "no es tuyo", 404);
+    await falla(misTokens.miTokenRevocar("abc", ACTOR), "Falta el token");
+    assert.deepEqual(au.lista, [["revocar_token_mcp", "id 2 (propio)"]]);
+    await falla(misTokens.misTokensListar({ ...ACTOR, id: null }), "tu cuenta", 401);
+  } finally {
+    restaurar();
+  }
+});
+
+test("configuracion (Admin): revoca cualquier token; ya no crea tokens", async () => {
+  const au = auditorias();
+  const restaurar = mock(configuracion.dep, { auditar: au.auditar, tokenRevocar: (async (id: number) => id === 4) as any });
+  try {
+    const a = configuracion.seccion.acciones!;
+    assert.equal(a.crear_token, undefined);
     assert.equal((await a.revocar_token(ctx({ id: 4 }))).mensaje, "Token revocado.");
     await falla(a.revocar_token(ctx({ id: 5 })), "ya estaba revocado");
   } finally {
@@ -363,35 +421,14 @@ test("configuracion crear_token: el token en claro solo en la respuesta, nunca e
   }
 });
 
-test("configuracion crear_token: alcances elegidos llegan a tokenCrear y a la auditoría", async () => {
-  const au = auditorias();
-  const PLANO = "u0i_" + "d".repeat(48);
-  let recibido: unknown = null;
-  const restaurar = mock(configuracion.dep, {
-    auditar: au.auditar,
-    tokenCrear: (async (d: unknown) => {
-      recibido = d;
-      return { id: 5, token: PLANO, prefijo: PLANO.slice(0, 12), alcances: ["usuarios", "pii"] };
-    }) as any,
-  });
-  try {
-    const a = configuracion.seccion.acciones!;
-    await falla(a.crear_token(ctx({ nombre: "claude-datos", alcances: "usuarios" })), "Alcances inválidos");
-    await falla(a.crear_token(ctx({ nombre: "claude-datos", alcances: [1] })), "Alcances inválidos");
-    const r = await a.crear_token(ctx({ nombre: "claude-datos", alcances: ["usuarios", "pii"] }));
-    assert.deepEqual(recibido, { nombre: "claude-datos", permiteEscritura: false, alcances: ["usuarios", "pii"] });
-    assert.deepEqual((r.token as any).alcances, ["usuarios", "pii"]);
-    assert.deepEqual(au.lista, [["crear_token_mcp", "claude-datos (solo lectura) [usuarios,pii]"]]);
-  } finally {
-    restaurar();
-  }
-});
-
-test("configuracion: tokenPublico muestra alcances guardados y vigentes según los permisos del creador", () => {
-  const t = configuracion.tokenPublico({ id: 3, nombre: "n", prefijo: "p", alcances: "intel,usuarios,gestion-staff,pii", admin_rol: "GestionAdmin", admin_permisos: null });
-  assert.deepEqual(t.alcances, ["intel", "usuarios", "gestion-staff", "pii"]);
-  assert.deepEqual(t.alcances_vigentes, ["intel", "gestion-staff"]);
-  assert.deepEqual(configuracion.tokenPublico({ id: 4, nombre: "v", prefijo: "p" }).alcances, ["intel"]);
+test("configuracion: tokenPublico muestra la cuenta dueña y si sigue activa", () => {
+  const t = configuracion.tokenPublico({ id: 3, nombre: "n", prefijo: "p", creado_por_admin_id: 7, admin_id: 7, admin_status: true, admin_usuario: "ana", admin_rol: "Editor", admin_permisos: "usuarios" });
+  assert.equal(t.cuenta, "ana");
+  assert.equal(t.cuenta_id, 7);
+  assert.equal(t.cuenta_activa, true);
+  assert.ok(!("admin_permisos" in t));
+  const h = configuracion.tokenPublico({ id: 4, nombre: "v", prefijo: "p", creado_por_admin_id: 9, admin_id: null });
+  assert.equal(h.cuenta_activa, false);
 });
 
 test("configuracion: la lista de tokens nunca incluye el hash", () => {

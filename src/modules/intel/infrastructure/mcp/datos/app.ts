@@ -1,11 +1,12 @@
 import { IntelError } from "../../../core/errores.js";
 import { P, diaSiguiente, esquema, like, limiteDe, num, offsetDe, qSeguro } from "./sanitizar.js";
+import { SOLO_ADMIN } from "../permisos.js";
 import type { DatosDeps, HerramientaDatos } from "./tipos.js";
 
 /**
- * Herramientas de la app y la comunidad (alcance "app"). Todas de solo lectura, con las columnas
- * elegidas una por una (nunca SELECT *). Los datos personales los enmascara sanitizar() si el token
- * no tiene el alcance pii.
+ * Herramientas de la app y la comunidad. Todas de solo lectura, con las columnas elegidas una por
+ * una (nunca SELECT *). Los datos personales los enmascara sanitizar() si la cuenta dueña del token
+ * no los ve en la página del panel correspondiente (piiCon).
  */
 
 const TZ = "America/Argentina/Buenos_Aires";
@@ -35,7 +36,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     app_usuarios_buscar: {
       permisos: ["usuarios"],
       descripcion:
-        "Busca usuarios de la app por usuario, nombre o apellido (y por email solo con alcance pii). Filtros: PRO, país, activo y rango de fecha de alta. Devuelve id, usuario, nombre, país, PRO y alta; email y teléfono enmascarados sin pii.",
+        "Busca usuarios de la app por usuario, nombre o apellido (y por email o teléfono si tu cuenta ve esos datos en el panel). Filtros: PRO, país, activo y rango de fecha de alta. Devuelve id, usuario, nombre, país, PRO y alta; email y teléfono como en la página Usuarios del panel.",
       esquema: esquema({
         q: P.q,
         pro: { type: "boolean", description: "Solo PRO (true) o solo no PRO (false)." },
@@ -77,7 +78,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     app_usuario_perfil: {
       permisos: ["usuarios"],
       descripcion:
-        "Perfil completo de un usuario de la app (por id o usuario): datos públicos, perfil profesional, estado PRO y suscripciones (proveedor, estado, fechas), actividad (feed, amigos, seguidores, referidos, insignias, sorteos), vínculo con el foro. Con pii: email, teléfono, nacimiento y pagos.",
+        "Perfil completo de un usuario de la app (por id o usuario): datos públicos, perfil profesional, estado PRO y suscripciones (proveedor, estado, fechas), actividad (feed, amigos, seguidores, referidos, insignias, sorteos), vínculo con el foro. Con email, teléfono, nacimiento y pagos, como en la página Usuarios del panel.",
       esquema: esquema({ id: P.id, usuario: { type: "string", maxLength: 60, description: "Nombre de usuario exacto." } }),
       fn: async (a, ctx) => {
         if (!a.id && !a.usuario) throw new IntelError("Indicá id o usuario.");
@@ -131,18 +132,19 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
         for (const [k, v] of Object.entries(conteos)) c[k] = k === "ultima_actividad" ? v : num(v);
         return {
           usuario: u,
-          // Sin pii, de las suscripciones solo el proveedor, el estado y el tipo (sin fechas de cobro).
+          // Sin datos personales, de las suscripciones solo el proveedor, el estado y el tipo (sin fechas de cobro).
           suscripciones: ctx.pii ? suscripciones : suscripciones.map((x: any) => ({ proveedor: x.proveedor, estado: x.estado, tipo_plan: x.tipo_plan })),
           actividad: c,
           insignias,
           foro,
-          ...(pagos ? { pagos: pagos.map((p: any) => ({ ...p, monto: num(p.monto) })) } : { _nota: "Los pagos requieren el alcance pii." }),
+          ...(pagos ? { pagos: pagos.map((p: any) => ({ ...p, monto: num(p.monto) })) } : { _nota: "Los pagos solo se ven con el permiso de la página Usuarios." }),
         };
       },
     },
 
     app_usuarios_estadisticas: {
       permisos: ["usuarios", "dashboard", "metricas"],
+      piiCon: [],
       descripcion:
         "Totales y crecimiento de usuarios: total, activos, altas del mes y del mes anterior, últimos 7 y 30 días, con push, con cumpleaños, PRO; altas por mes; usuarios por país y provincia; amistades y seguimientos.",
       esquema: esquema({ meses: P.meses }),
@@ -180,7 +182,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     app_dashboard: {
       permisos: ["dashboard"],
       descripcion:
-        "El dashboard del panel completo (mismo cálculo): usuarios, PRO por origen, miembros que pagan por Mercado Pago y MRR, cobranza del mes, altas/bajas/churn por mes, ingresos por mes, cumpleaños de la semana, comercios, notificaciones, sorteos, eventos, bingo. Sin pii no incluye la lista de últimos pagos ni de próximos cobros.",
+        "El dashboard del panel completo (mismo cálculo): usuarios, PRO por origen, miembros que pagan por Mercado Pago y MRR, cobranza del mes, altas/bajas/churn por mes, ingresos por mes, cumpleaños de la semana, comercios, notificaciones, sorteos, eventos, bingo. Incluye los últimos pagos y los próximos cobros, como el Dashboard del panel.",
       esquema: esquema({}),
       fn: async (_a, ctx) => {
         const s = JSON.parse(JSON.stringify((await d.app.dashboardStats()) ?? null));
@@ -196,7 +198,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
         if (!ctx.pii && s && typeof s === "object") {
           if (s.revenue) delete s.revenue.latestPayments;
           if (s.upcoming) {
-            s.upcoming = { next7: s.upcoming.next7, next30: s.upcoming.next30, _nota: "El detalle de cobros requiere el alcance pii." };
+            s.upcoming = { next7: s.upcoming.next7, next30: s.upcoming.next30, _nota: "El detalle de cobros se ve con el permiso Dashboard." };
           }
         }
         return s;
@@ -205,6 +207,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
 
     app_metricas_uso: {
       permisos: ["metricas"],
+      piiCon: [],
       descripcion:
         "Métricas de uso de la app (página Métricas del panel): DAU/WAU/MAU, actividad diaria y mensual, retención D7/D30 por cohorte semanal, perfil completo, push, conversión a PRO, adopción de funciones, participación en sorteos.",
       esquema: esquema({}),
@@ -263,10 +266,10 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     },
 
     app_pagos: {
-      permisos: ["dashboard"],
-      requierePii: true,
+      // El historial de pagos por usuario es de la página Usuarios (el Dashboard muestra solo los últimos 10).
+      permisos: ["usuarios"],
       descripcion:
-        "Lista de pagos de suscripciones (requiere alcance pii): monto, moneda, estado, fecha, motivo de falla, proveedor y usuario. Filtros: rango de fechas, estado (approved, rejected, …) y usuario.",
+        "Lista de pagos de suscripciones (como en la página Usuarios del panel): monto, moneda, estado, fecha, motivo de falla, proveedor y usuario. Filtros: rango de fechas, estado (approved, rejected, …) y usuario.",
       esquema: esquema({ desde: P.desde, hasta: P.hasta, estado: P.estado, usuario_id: P.id, limite: P.limite, offset: P.offset }),
       fn: async (a) => {
         const rep: Record<string, unknown> = { limite: limiteDe(a), offset: offsetDe(a) };
@@ -296,7 +299,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     app_cumpleanios: {
       permisos: ["cumpleanos"],
       descripcion:
-        "Cumpleaños de usuarios activos de la app: los próximos N días (por defecto 7) o un mes entero. Devuelve usuario, nombre y día/mes; la fecha completa y el teléfono solo con alcance pii.",
+        "Cumpleaños de usuarios activos de la app: los próximos N días (por defecto 7) o un mes entero. Devuelve usuario, nombre y día/mes; con la fecha completa y el teléfono, como la página Cumpleaños del panel.",
       esquema: esquema({
         dias: { type: "integer", minimum: 1, maximum: 60, description: "Próximos N días, incluido hoy (por defecto 7)." },
         mes: { type: "integer", minimum: 1, maximum: 12, description: "Mes (1-12). Si viene, ignora 'dias'." },
@@ -333,6 +336,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     /* ---------------- Feed ---------------- */
     app_feed_posts: {
       permisos: ["feed"],
+      piiCon: [],
       descripcion:
         "Publicaciones del feed de la app: autor, texto (recortado), estado, comentarios, reacciones, compartidos y fecha. Filtros: rango de fechas, autor, estado (visible, hidden, removed…), texto. Orden: recientes, más comentadas o con más reacciones. Incluye totales por estado del período.",
       esquema: esquema({
@@ -387,6 +391,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
 
     app_feed_moderacion: {
       permisos: ["feed"],
+      piiCon: [],
       descripcion:
         "Moderación del feed: denuncias por estado y motivo, denuncias abiertas (las más recientes), suspensiones vigentes, acciones de moderación por tipo en el período, moderadores, y actividad (posts, comentarios, reacciones) del período. Por defecto últimos 30 días.",
       esquema: esquema({ desde: P.desde, hasta: P.hasta, limite: P.limite }),
@@ -433,6 +438,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     /* ---------------- Notificaciones y emails ---------------- */
     app_notificaciones: {
       permisos: ["notificaciones"],
+      piiCon: [],
       descripcion:
         "Notificaciones push enviadas (campañas del panel y automáticas): título, mensaje, audiencia, estado, tipo, origen, destinatarios, enviados y fallidos. Filtros: fechas, origen, tipo. Incluye totales del período y notificaciones in-app (creadas y leídas).",
       esquema: esquema({
@@ -480,6 +486,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
 
     app_campanias_email: {
       permisos: ["mails"],
+      piiCon: [],
       descripcion:
         "Campañas de email: nombre, asunto, audiencia, estado, destinatarios, inicio y fin, y entregas por estado (enviados, fallidos, pendientes). Incluye el total de bajas (desuscripciones).",
       esquema: esquema({ estado: P.estado, limite: P.limite, offset: P.offset }),
@@ -513,7 +520,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     app_comercios: {
       permisos: ["comercios"],
       descripcion:
-        "Comercios con beneficios: nombre, categoría, activo, descuento para PRO y para usuarios, web, detalle. Dirección, teléfono y email enmascarados sin pii. Filtros: texto, categoría (id), activo.",
+        "Comercios con beneficios: nombre, categoría, activo, descuento para PRO y para usuarios, web, detalle. Dirección, teléfono y email como en la página Comercios del panel. Filtros: texto, categoría (id), activo.",
       esquema: esquema({ q: P.q, categoria_id: P.uuid, activo: { type: "boolean" }, limite: P.limite, offset: P.offset }),
       fn: async (a, ctx) => {
         const rep: Record<string, unknown> = { limite: limiteDe(a), offset: offsetDe(a) };
@@ -543,6 +550,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
 
     app_categorias: {
       permisos: ["categorias", "comercios"],
+      piiCon: [],
       descripcion: "Categorías de comercios/beneficios con su orden, si están activas y cuántos comercios (activos y en total) tiene cada una.",
       esquema: esquema({}),
       fn: async () => {
@@ -559,6 +567,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     /* ---------------- Sorteos, bingo, retos ---------------- */
     app_sorteos: {
       permisos: ["sorteos"],
+      piiCon: [],
       descripcion:
         "Sorteos de la app: título, estado, solo PRO, visible, país/provincia permitidos, fechas, participantes, entradas extra y ganador (usuario). Filtro por estado (draft, published, closed, drawn…).",
       esquema: esquema({ estado: P.estado, limite: P.limite, offset: P.offset }),
@@ -587,6 +596,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
 
     app_sorteo_detalle: {
       permisos: ["sorteos"],
+      piiCon: [],
       descripcion: "Detalle de un sorteo: datos, descripción, participantes por día, entradas extra por motivo y todos los sorteos realizados (número, ganador, participantes, fecha, si se anuló).",
       esquema: esquema({ id: P.uuid }, ["id"]),
       fn: async (a) => {
@@ -625,8 +635,9 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
 
     app_bingo: {
       permisos: ["bingo"],
+      piiCon: [],
       descripcion:
-        "Bingos (eventos presenciales con stands): estado, fechas, participantes, cartones completos, inscriptos al sorteo, stands y check-ins. Con evento_id: check-ins por stand y ganadores (nombre; email enmascarado sin pii).",
+        "Bingos (eventos presenciales con stands): estado, fechas, participantes, cartones completos, inscriptos al sorteo, stands y check-ins. Con evento_id: check-ins por stand y ganadores (nombre; el email sale enmascarado: el panel no lo muestra).",
       esquema: esquema({ evento_id: P.uuid }),
       fn: async (a) => {
         const eventos = await filas(
@@ -667,7 +678,9 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     },
 
     app_retos: {
-      permisos: ["metricas"],
+      // El panel no tiene página de retos: solo Admin.
+      permisos: [SOLO_ADMIN],
+      piiCon: [],
       descripcion:
         "Retos diarios (CTF): catálogo (título, categoría, dificultad, activo; sin enunciado, pistas ni solución), los retos de los últimos N días con jugadores, resueltos, intentos y pistas usadas, y totales.",
       esquema: esquema({ dias: { type: "integer", minimum: 1, maximum: 365, description: "Días hacia atrás (por defecto 30)." } }),
@@ -703,6 +716,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
 
     app_gamificacion: {
       permisos: ["metricas"],
+      piiCon: [],
       descripcion:
         "Gamificación: insignias otorgadas por tipo (y en el período), usuarios activos por día (últimos N días) y distribución de niveles mínimos alcanzados.",
       esquema: esquema({ dias: { type: "integer", minimum: 1, maximum: 120, description: "Días de actividad diaria (por defecto 30)." } }),
@@ -732,6 +746,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
 
     app_referidos: {
       permisos: ["metricas"],
+      piiCon: [],
       descripcion: "Referidos (invitaciones): total, por canal, por mes y los usuarios que más invitaron, en un rango de fechas opcional.",
       esquema: esquema({ desde: P.desde, hasta: P.hasta, limite: P.limite }),
       fn: async (a) => {
@@ -755,6 +770,7 @@ export const herramientasApp = (d: DatosDeps): Record<string, HerramientaDatos> 
     /* ---------------- WhatsApp y foro ---------------- */
     app_whatsapp_bot: {
       permisos: ["whatsapp-bot"],
+      piiCon: [],
       descripcion:
         "Bot de WhatsApp (UnderB0t): estado y disponibilidad, mensajes (total, hoy, 7 días), comandos más usados, grupos (miembros, mensajes, altas/bajas), comunidad activa, actividad diaria de 30 días, ranking. Último reporte del bot.",
       esquema: esquema({}),

@@ -5,7 +5,7 @@ import { dbExec } from "./db.js";
  * Quién hace algo en Intelligence. Reemplaza a usuario_actual() / $GLOBALS['intel_actor'] del PHP:
  * se pasa explícito en cada llamada (sin estado global, varios pedidos pueden correr a la vez).
  *   - admin del panel: { id: AdminUsers.id, usuario: username o email }
- *   - token MCP:       { id: null, usuario: "mcp:<nombre del token>" }
+ *   - token MCP:       { id: null, usuario: "mcp:<id del token>:<nombre>" }
  *   - agentes:         { id: null, usuario: "agentes:<tarea>" }
  *   - cron:            { id: null, usuario: "cron" }
  */

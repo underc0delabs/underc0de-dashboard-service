@@ -8,7 +8,7 @@ import { mbSub, type ObjectSchema, type PropSchema } from "../../../core/validar
  *  - Claves que nunca salen (se borran): contraseñas, hashes, tokens, secretos, sesiones, push,
  *    ids y emails de Mercado Pago / Apple, DNI, nombres y rutas de archivos en disco.
  *  - Archivos (logo, cv, contrato, flyer, imágenes de tareas) → solo true/false (si tiene).
- *  - Datos personales (teléfono, email, nacimiento, contacto, dirección): enmascarados sin el alcance pii.
+ *  - Datos personales (teléfono, email, nacimiento, contacto, dirección): enmascarados si la cuenta no los ve en esa página del panel.
  *  - Todo texto se recorta (TEXTO_MAX) y la profundidad y el largo de las listas tienen tope.
  */
 
@@ -146,7 +146,7 @@ export const qSeguro = (q: unknown, pii: boolean): string | null => {
   const s = typeof q === "string" ? q.trim() : "";
   if (!s) return null;
   if (!pii && (s.includes("@") || (s.match(/\d/g) ?? []).length >= 6)) {
-    throw new IntelError("Buscar por email o teléfono requiere el alcance pii en el token.");
+    throw new IntelError("Buscar por email o teléfono solo se puede donde tu cuenta ve esos datos en el panel.");
   }
   return s.slice(0, 100);
 };
