@@ -9,20 +9,10 @@ import { IAdminUserRepository } from "../../../modules/adminUsers/core/repositor
 import { IUserRepository } from "../../../modules/users/core/repository/IMongoUserRepository.js";
 import { IJwtValidator } from "../../JwtValidator/core/IJwtValidator.js";
 import type { IForumAccountResolver } from "../../../modules/forumLink/core/forumAccountResolver.js";
-import {
-  hasUcdayAccess,
-  isConfinedRole,
-  isGestionOnlyRole,
-  isUcdayOnlyRole,
-  toAuthRole,
-} from "../../../modules/adminUsers/core/domain/adminRoles.js";
+import { toAuthRole } from "../../../modules/adminUsers/core/domain/adminRoles.js";
+import { effectivePermissions } from "../../../modules/adminUsers/core/domain/permissions.js";
 import { fingerprintMatches, passwordFingerprint } from "../../../modules/adminUsers/core/domain/passwordFingerprint.js";
-import {
-  isPathAllowedForGestionRole,
-  isPathAllowedForUcdayRole,
-  isUcdayPath,
-  requestPathOf,
-} from "../../gestionConfinement.js";
+import { panelMayAccess, requestPathOf } from "../../panelRoutePermissions.js";
 
 /**
  * Resolver por defecto (vínculo por id_member en "ForumAccountLinks"). Se arma al
@@ -62,10 +52,13 @@ export type AuthPayload = {
   id: string;
   isAdmin: boolean;
   isDashboardUser?: boolean;
-  /** Solo usuarios del panel: "admin" | "editor" | "gestionadmin" | "gestion" | "ucday" (ver adminRoles.ts). */
+  /**
+   * Solo usuarios del panel: rol guardado en minúscula ("admin" | "editor" | "gestionadmin" |
+   * "gestion" | "ucday"). Para autorizar solo cuenta "admin" (todo); el resto va por `permisos`.
+   */
   role?: string;
-  /** Solo usuarios del panel: ve Underc0de Day (Admin, rol UcDay o accesoUcday en la base). */
-  ucday?: boolean;
+  /** Solo usuarios del panel que no son Admin: permisos (páginas) leídos de la base en este request. */
+  permisos?: string[];
   /** Si el token es del foro: su email y nombre de usuario. */
   forumEmail?: string;
   forumMemberName?: string;
@@ -264,29 +257,38 @@ const getJwtValidator = (
             }
           }
           const role = toAuthRole(getAdminRecordField(adminUser, "rol"));
-          const ucday = hasUcdayAccess(role, getAdminRecordField(adminUser, "accesoUcday"));
-          const path = requestPathOf(req);
-          const forbidden = (msg: string) => {
-            res.status(403).json({ status: 403, success: false, msg, code: ERROR_CODES.AUTH_ROLE_FORBIDDEN, type: "auth" });
-            return true as const;
-          };
-          if (isGestionOnlyRole(role) && !isPathAllowedForGestionRole(path) && !(ucday && isUcdayPath(path))) {
-            // Gestion / GestionAdmin: fuera de /gestion y de su cuenta, nada (lista de permitidos).
-            // Con acceso a Underc0de Day suman /ucday.
-            return forbidden("Tu rol solo tiene acceso a la gestión interna");
-          }
-          if (isUcdayOnlyRole(role) && !isPathAllowedForUcdayRole(path)) {
-            // UcDay: solo /ucday y su cuenta (lista de permitidos).
-            return forbidden("Tu rol solo tiene acceso a Underc0de Day");
-          }
-          (req as any).auth = {
+          if (!role) return false;
+          // Permisos leídos de la base en cada request: un cambio vale desde el próximo pedido,
+          // sin esperar a que venza el token (los tokens viejos no traen permisos: no hace falta).
+          const permisos =
+            role === "admin"
+              ? undefined
+              : effectivePermissions({
+                  rol: getAdminRecordField(adminUser, "rol"),
+                  permisos: getAdminRecordField(adminUser, "permisos"),
+                  accesoUcday: getAdminRecordField(adminUser, "accesoUcday"),
+                });
+          const auth = {
             id,
-            // Solo Admin y Editor son "admin" para las rutas de la app; gestión y UcDay no.
-            isAdmin: !isConfinedRole(role),
+            // Toda cuenta del panel es "admin" para las rutas de la app; qué rutas alcanza lo
+            // decide la tabla de permisos (abajo y en requirePanelAccess).
+            isAdmin: true,
             isDashboardUser: true,
             role,
-            ucday,
+            ...(permisos ? { permisos } : {}),
           } as AuthPayload;
+          if (!panelMayAccess(auth, req.method, requestPathOf(req))) {
+            // Lista de permitidos: fuera de las secciones que tiene la cuenta (y de su perfil), nada.
+            res.status(403).json({
+              status: 403,
+              success: false,
+              msg: "Tu cuenta no tiene permiso para esta sección",
+              code: ERROR_CODES.AUTH_ROLE_FORBIDDEN,
+              type: "auth",
+            });
+            return true;
+          }
+          (req as any).auth = auth;
           return accept();
         }
         if (decoded.typ && decoded.typ !== "app") return false;

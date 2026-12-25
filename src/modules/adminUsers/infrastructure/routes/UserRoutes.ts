@@ -1,16 +1,13 @@
-import { Router } from "express";
+import { Request, Response, Router } from "express";
 import { DependencyManager } from "../../../../dependencyManager.js";
 import { IJwtValidator } from "../../../../middlewares/JwtValidator/core/IJwtValidator.js";
-import { requireRoles } from "../../../../middlewares/RequireRoles.js";
-import { USER_MANAGER_ROLES, type AuthRole } from "../../core/domain/adminRoles.js";
+import { requirePanelAccess } from "../../../../middlewares/RequirePanelAccess.js";
 import { requireDashboardUser } from "../../../../middlewares/RequireDashboardUser.js";
+import { PERMISSIONS, PRESETS } from "../../core/domain/permissions.js";
 import { getAdminUserControllers } from "../controllers/controllersProvider.js";
 import { createSimpleWindowRateLimiter } from "../../../../middlewares/simpleApiRateLimiter.js";
 import { clientIp } from "../../../../middlewares/clientIp.js";
 import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
-
-/** Todos los roles del panel (el acceso fino a cada cuenta lo deciden las acciones). */
-const ADMIN_ROLES_LOWER: readonly AuthRole[] = ["admin", "editor", "gestionadmin", "gestion", "ucday"];
 
 const getAdminUserRoutes = (dependencyManager: DependencyManager) => {
   const jwtValidator = getJwtValidator(dependencyManager);
@@ -29,10 +26,12 @@ const getAdminUserRoutes = (dependencyManager: DependencyManager) => {
     }),
     login,
   );
-  // Cuentas del panel: Admin administra todas; GestionAdmin solo las de gestión (lo decide cada
-  // acción con el rol del token). Cada cuenta puede ver y editar la suya (nombre y contraseña).
-  const managers = requireRoles(USER_MANAGER_ROLES);
-  const managerOrSelf = requireRoles(ADMIN_ROLES_LOWER);
+  // Cuentas del panel: Admin administra todas; con el permiso "admins", las que no son Admin y
+  // cuyos permisos tiene todos (lo decide cada acción). Cada cuenta puede ver y editar la suya
+  // (nombre y contraseña). requirePanelAccess: "admins" para listar, crear y borrar; ver y editar
+  // una cuenta por id lo puede pedir cualquier cuenta del panel (la acción revisa cuál).
+  const managers = requirePanelAccess;
+  const managerOrSelf = requirePanelAccess;
   // Cambiar la contraseña propia pide la actual: límite por cuenta para que un token robado no
   // sirva para adivinarla.
   const editLimiter = createSimpleWindowRateLimiter({
@@ -40,6 +39,11 @@ const getAdminUserRoutes = (dependencyManager: DependencyManager) => {
     max: 30,
     code: ERROR_CODES.AUTH_RATE_LIMITED,
     key: (req) => `admin-users-edit:${String((req as any).auth?.id ?? clientIp(req))}`,
+  });
+  // Catálogo de permisos y plantillas (para el formulario de cuentas). Antes que /:id.
+  userRouter.get(`/${path}/permisos`, [jwtValidator, managers], (_req: Request, res: Response) => {
+    res.set("Cache-Control", "private, no-store");
+    res.status(200).json({ status: 200, success: true, msg: "Permisos", result: { permisos: PERMISSIONS, plantillas: PRESETS } });
   });
   userRouter.post(`/${path}`, [jwtValidator, managers], save);
   userRouter.get(`/${path}`, [jwtValidator, managers], get);

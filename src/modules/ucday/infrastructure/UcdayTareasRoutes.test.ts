@@ -6,6 +6,7 @@ import type { IAsistenteService } from "../core/asistenteService.js";
 import type { IConocimientoService } from "../core/conocimientoService.js";
 import type { ITareasService } from "../core/tareasService.js";
 import { buildUcdayTareasRouter } from "./UcdayTareasRoutes.js";
+import { effectivePermissions } from "../../adminUsers/core/domain/permissions.js";
 
 /** "Token" de prueba: x-test-token app:<id> | panel-<rol>:<id> | panel-<rol>+ucday:<id> (acceso extra). */
 const fakeAuth = (req: Request, res: Response, next: NextFunction) => {
@@ -13,7 +14,14 @@ const fakeAuth = (req: Request, res: Response, next: NextFunction) => {
   if (kind === "app") (req as any).auth = { id, isAdmin: false };
   else if (kind?.startsWith("panel-")) {
     const [role, extra] = kind.slice("panel-".length).split("+");
-    (req as any).auth = { id, isAdmin: role === "admin" || role === "editor", isDashboardUser: true, role, ucday: extra === "ucday" };
+    const rol = { editor: "Editor", gestion: "Gestion", gestionadmin: "GestionAdmin", ucday: "UcDay" }[role] ?? role;
+    (req as any).auth = {
+      id,
+      isAdmin: true,
+      isDashboardUser: true,
+      role,
+      ...(role === "admin" ? {} : { permisos: effectivePermissions({ rol, accesoUcday: extra === "ucday" }) }),
+    };
   } else return res.status(401).json({ status: 401 });
   next();
 };

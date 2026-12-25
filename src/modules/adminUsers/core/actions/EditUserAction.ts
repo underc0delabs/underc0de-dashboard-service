@@ -8,13 +8,15 @@ import {
   lastAdmin,
   managesTarget,
   notFound,
+  presentAdminUser,
   recordOf,
-  requestedRole,
+  requestedAccess,
   selfProtected,
+  targetPermissions,
 } from "../domain/adminActor.js";
+import { serializePermissions } from "../domain/permissions.js";
 import {
   isPlaceholderEmail,
-  parseAccesoUcday,
   parseEmail,
   parseName,
   parseNewPassword,
@@ -32,10 +34,11 @@ export interface IEditAdminUserAction {
 /**
  * Edición de una cuenta del panel.
  *
- * - Quien administra la cuenta (Admin: todas; GestionAdmin: Gestion/GestionAdmin) cambia
- *   nombre, email, usuario, contraseña, rol y estado. El rol nuevo también tiene que poder asignarlo.
- * - Sobre tu propia cuenta sin administrarla (Editor, Gestion): solo nombre y contraseña.
- * - Nadie se desactiva ni se cambia el rol a sí mismo, y el último Admin activo no se baja.
+ * - Quien administra la cuenta (Admin: todas; con el permiso "admins": cuentas no Admin cuyos
+ *   permisos tiene todos) cambia nombre, email, usuario, contraseña, permisos y estado. Solo da o
+ *   quita permisos que puede dar (requestedAccess): nunca Admin ni "admins" si no es Admin.
+ * - Sobre tu propia cuenta: solo nombre y contraseña (un Admin además email y usuario).
+ * - Nadie se desactiva ni se cambia el rol o los permisos a sí mismo, y el último Admin activo no se baja.
  * - Para cambiar tu propia contraseña hace falta la actual (como en el perfil de gestión).
  * - Sin `role` en el body el rol no cambia (antes pasaba a Admin) y un rol desconocido es 400.
  */
@@ -84,12 +87,23 @@ export const EditAdminUserAction = (
           // Vacío: queda el usuario actual (no se puede dejar una cuenta sin forma de entrar).
           if (username && username !== target.username) changes.username = username;
         }
-        const roleInput = b.role ?? b.rol;
-        if (roleInput !== undefined && roleInput !== null && roleInput !== "") {
-          const rol = requestedRole(actor, roleInput);
-          if (rol !== target.rol) {
-            if (self) throw selfProtected("No podés cambiar tu propio rol.");
-            changes.rol = rol;
+        const access = requestedAccess(actor, b, target);
+        if (access) {
+          const before = target.rol === "Admin" ? "Admin" : serializePermissions(targetPermissions(target));
+          const after = access.rol === "Admin" ? "Admin" : serializePermissions(access.permisos);
+          if (before !== after || (access.rol !== target.rol && access.rol === "Admin")) {
+            if (self) throw selfProtected("No podés cambiar tu propio rol ni tus permisos.");
+          }
+          if (access.rol !== target.rol) changes.rol = access.rol;
+          const permisos = access.rol === "Admin" ? "" : serializePermissions(access.permisos);
+          if (permisos !== (target.permisos ?? null)) changes.permisos = permisos;
+          const acceso = access.rol !== "Admin" && access.permisos.includes("ucday");
+          if (acceso !== (target.accesoUcday === true)) changes.accesoUcday = acceso;
+          if (self && (changes.rol !== undefined || changes.permisos !== undefined || changes.accesoUcday !== undefined)) {
+            // Solo se normaliza la forma guardada (mismos permisos): no hace falta tocar la propia cuenta.
+            delete changes.rol;
+            delete changes.permisos;
+            delete changes.accesoUcday;
           }
         }
         if (b.status !== undefined) {
@@ -98,11 +112,6 @@ export const EditAdminUserAction = (
             if (self && status === false) throw selfProtected("No podés desactivar tu propio usuario.");
             changes.status = status;
           }
-        }
-        if (b.accesoUcday !== undefined && actor.role === "admin") {
-          // Acceso a Underc0de Day para cuentas de otro rol: solo lo cambia un Admin.
-          const acceso = parseAccesoUcday(b.accesoUcday);
-          if (acceso !== (target.accesoUcday === true)) changes.accesoUcday = acceso;
         }
         const losesAdmin =
           target.rol === "Admin" &&
@@ -134,7 +143,7 @@ export const EditAdminUserAction = (
         changes.updatedAt = new Date();
         await AdminUserRepository.edit(changes as any, String(target.id));
       }
-      const result = recordOf(await AdminUserRepository.getById(String(target.id)));
+      const result = presentAdminUser(await AdminUserRepository.getById(String(target.id)));
       return passwordChangedBySelf ? { ...result, passwordChangedBySelf } : result;
     },
   };

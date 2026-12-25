@@ -3,9 +3,10 @@ import type { DependencyManager } from "../../../dependencyManager.js";
 import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
-import { requireRoles } from "../../../middlewares/RequireRoles.js";
+import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
+import { hasPermission, isSuperAdmin } from "../../../middlewares/panelRoutePermissions.js";
+import { INTEL_PAGES } from "../../adminUsers/core/domain/permissions.js";
 import { clientIp } from "../../../middlewares/clientIp.js";
-import type { AuthRole } from "../../adminUsers/core/domain/adminRoles.js";
 import { intelConfig } from "../core/config.js";
 import { esErrorMostrable, IntelError, textoError } from "../core/errores.js";
 import { auditar, type IntelActor } from "./auditoria.js";
@@ -17,8 +18,8 @@ import { textoDe, unoDe, type SeccionCtx } from "./secciones/tipos.js";
 import { vivoDatos } from "./vivo.js";
 
 /**
- * Underc0de Intelligence en el panel (antes intel.php, solo admin). Roles: Admin y GestionAdmin.
- * Todo cuelga de /gestion/intel (lista de rutas permitidas a los roles de gestión).
+ * Underc0de Intelligence en el panel (antes intel.php, solo admin). Admin o cuentas del panel con
+ * el permiso de cada página ("intel-<sección>"; ver panelRoutePermissions.ts).
  *
  *   GET  /gestion/intel/s/:seccion            datos de una sección (?p=&desde=&hasta=&… según la sección)
  *   POST /gestion/intel/s/:seccion/:accion    acción de una sección (aprobar, encolar, publicar…)
@@ -29,8 +30,6 @@ import { vivoDatos } from "./vivo.js";
  *
  * El servidor MCP (/gestion/intel/mcp) usa tokens propios: ver mcp/McpRoutes.ts.
  */
-export const INTEL_ROLES: readonly AuthRole[] = ["admin", "gestionadmin"];
-
 export type ActorResolver = (req: Request) => Promise<IntelActor>;
 
 /** Admin del panel → actor de la auditoría (id + usuario o email, como `usuario` del PHP). */
@@ -58,7 +57,7 @@ const objeto = (v: unknown): Record<string, unknown> => (v && typeof v === "obje
 
 export const buildIntelRouter = (auth: RequestHandler, resolverActor: ActorResolver = resolverActorPanel): Router => {
   const router = Router();
-  const guard = [auth, requireRoles(INTEL_ROLES), moduloHabilitado];
+  const guard = [auth, requirePanelAccess, moduloHabilitado];
 
   const handle =
     (msg: string, fn: (req: Request, actor: IntelActor) => Promise<unknown>) => (req: Request, res: Response) => {
@@ -94,6 +93,23 @@ export const buildIntelRouter = (auth: RequestHandler, resolverActor: ActorResol
       const accion = String(req.params.accion);
       const fn = s?.acciones && Object.prototype.hasOwnProperty.call(s.acciones, accion) ? s.acciones[accion] : undefined;
       if (!fn) throw new IntelError("Acción desconocida.", 404, ERROR_CODES.INT_UNKNOWN_SECTION);
+      // Con solo "Plan del mes" (sin "Agentes") se puede lanzar únicamente el informe de mejora.
+      if (
+        String(req.params.seccion) === "agentes" &&
+        !hasPermission((req as any).auth, "intel-agentes") &&
+        objeto(req.body).tarea !== "informe-mejora"
+      ) {
+        throw new IntelError("Tu cuenta no tiene permiso para esta sección", 403, ERROR_CODES.AUTH_ROLE_FORBIDDEN);
+      }
+      // Un token MCP ve todo Intelligence: lo crea solo quien tiene todas sus páginas (o Admin).
+      if (
+        String(req.params.seccion) === "configuracion" &&
+        accion === "crear_token" &&
+        !isSuperAdmin((req as any).auth) &&
+        !INTEL_PAGES.every((k) => hasPermission((req as any).auth, k))
+      ) {
+        throw new IntelError("Para crear tokens MCP necesitás todas las secciones de Intelligence.", 403, ERROR_CODES.AUTH_ROLE_FORBIDDEN);
+      }
       return fn(ctxDe(req, actor));
     }),
   );

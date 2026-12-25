@@ -1,33 +1,9 @@
 import { NextFunction, Request, Response } from "express";
-import { AuthPayload } from "./JwtValidator/infrastructure/GetJwtValidator.js";
-import { isConfinedRole } from "../modules/adminUsers/core/domain/adminRoles.js";
+import { requirePanelAccess } from "./RequirePanelAccess.js";
 
 /**
- * Use after jwtValidator. Allows any active dashboard user of the app panel (Admin or Editor).
- * Gestion and UcDay roles are rejected.
+ * Use after jwtValidator. Igual que requireAdmin: Admin, o una cuenta del panel con el permiso de
+ * la sección de esta ruta (ver panelRoutePermissions.ts). Usuarios de la app: nunca.
  */
-export const requireDashboardUser = (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => {
-  const auth = (req as any).auth as AuthPayload | undefined;
-  if (!auth) {
-    return res.status(401).json({
-      status: 401,
-      success: false,
-      msg: "No autorizado",
-      type: "auth",
-    });
-  }
-  // Los roles de gestión (Gestion / GestionAdmin) y UcDay no entran a las rutas de la app.
-  if (!auth.isDashboardUser || isConfinedRole(auth.role)) {
-    return res.status(403).json({
-      status: 403,
-      success: false,
-      msg: "Se requieren permisos de administrador",
-      type: "auth",
-    });
-  }
-  next();
-};
+export const requireDashboardUser = (req: Request, res: Response, next: NextFunction) =>
+  requirePanelAccess(req, res, next);

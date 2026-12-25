@@ -29,10 +29,15 @@ export const UserControllers = ({
     [InvalidIdException.name]:(res:Response, error: Error) => ErrorResponse(res,error,400),
   }, (res:Response, error: Error,) => ErrorResponse(res,error)) as any
 
-  /** Actor del pedido: id y rol salen del token validado (jwtValidator), nunca del body. */
+  /** Actor del pedido: id, rol y permisos salen del token validado (jwtValidator), nunca del body. */
   const actorOf = (req: Request): AdminActor => {
-    const auth = (req as any).auth as { id?: unknown; role?: unknown } | undefined;
-    return { id: String(auth?.id ?? ""), role: String(auth?.role ?? "") };
+    const auth = (req as any).auth as { id?: unknown; role?: unknown; permisos?: unknown } | undefined;
+    return {
+      id: String(auth?.id ?? ""),
+      role: String(auth?.role ?? ""),
+      // Leídos de la base por el jwtValidator en este request (Admin no los trae: tiene todo).
+      permisos: Array.isArray(auth?.permisos) ? (auth!.permisos as string[]) : undefined,
+    };
   };
 
   return {

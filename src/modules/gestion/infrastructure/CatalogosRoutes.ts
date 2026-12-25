@@ -2,14 +2,13 @@ import { Request, RequestHandler, Response, Router } from "express";
 import type { DependencyManager } from "../../../dependencyManager.js";
 import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
-import { requireRoles } from "../../../middlewares/RequireRoles.js";
-import { GESTION_ROLES } from "../../adminUsers/core/domain/adminRoles.js";
+import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
 import { CatalogosService, type Catalogo, type ICatalogosService } from "../core/catalogosService.js";
 import { CatalogosRepository } from "./catalogosRepository.js";
 
 /**
- * Catálogos de la gestión interna. Solo usuarios del panel con rol Admin, GestionAdmin o
- * Gestion (como cualquier usuario del sistema viejo). Editor y los usuarios de la app: 403.
+ * Catálogos de la gestión interna. Admin o cuentas del panel con el permiso de cada página
+ * ("gestion-<x>"; ver panelRoutePermissions.ts). La app: 403.
  * Para cada uno (institutos, tipos-donacion, proveedores, speakers, merchandising):
  *
  *   GET    /gestion/<x>?q=…            (proveedores: &pais=&provincia=; speakers: &modalidad=&tipoCharla=;
@@ -28,7 +27,7 @@ export const CATALOGO_PATHS: Record<Catalogo, { path: string; singular: string; 
 
 export const buildCatalogosRouter = (auth: RequestHandler, service: ICatalogosService): Router => {
   const router = Router();
-  const guard = [auth, requireRoles(GESTION_ROLES)];
+  const guard = [auth, requirePanelAccess];
 
   const handle =
     (status: number, msg: string, fn: (req: Request) => Promise<unknown>) => (req: Request, res: Response) => {

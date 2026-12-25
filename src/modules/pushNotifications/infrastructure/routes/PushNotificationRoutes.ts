@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { DependencyManager } from '../../../../dependencyManager.js'
 import { IJwtValidator } from '../../../../middlewares/JwtValidator/core/IJwtValidator.js'
-import { requireAdminRole } from "../../../../middlewares/RequireAdminRole.js";
+import { requirePanelAccess } from "../../../../middlewares/RequirePanelAccess.js";
 import { requireDashboardUser } from "../../../../middlewares/RequireDashboardUser.js";
 import { getPushNotificationControllers } from '../controllers/controllersProvider.js'
 
@@ -11,11 +11,11 @@ const getPushNotificationRoutes = (dependencyManager: DependencyManager) => {
     const pushNotificationRouter = Router()
     const path = 'notifications'
 
-    pushNotificationRouter.post(`/${path}`,[jwtValidator, requireAdminRole], save)
+    pushNotificationRouter.post(`/${path}`,[jwtValidator, requirePanelAccess], save)
     pushNotificationRouter.get(`/${path}`,[jwtValidator, requireDashboardUser], get)
     pushNotificationRouter.get(`/${path}/:id`,[jwtValidator, requireDashboardUser], getById)
-    pushNotificationRouter.patch(`/${path}/:id`,[jwtValidator, requireAdminRole], edit)
-    pushNotificationRouter.delete(`/${path}/:id`,[jwtValidator, requireAdminRole], remove)
+    pushNotificationRouter.patch(`/${path}/:id`,[jwtValidator, requirePanelAccess], edit)
+    pushNotificationRouter.delete(`/${path}/:id`,[jwtValidator, requirePanelAccess], remove)
 
     return pushNotificationRouter
 }

@@ -150,6 +150,9 @@ export const runUcdayImport = async (
         const rep: Record<string, unknown> = { id: a.adminId, now };
         if (a.changes.ucdayLegacyId !== undefined) (sets.push(`"ucdayLegacyId" = :legacyId`), (rep.legacyId = a.changes.ucdayLegacyId));
         if (a.changes.accesoUcday !== undefined) (sets.push(`"accesoUcday" = :acceso`), (rep.acceso = a.changes.accesoUcday));
+        // Con lista de permisos propia, el acceso a Underc0de Day es el permiso "ucday" (accesoUcday es su espejo).
+        if (a.changes.accesoUcday === true)
+          sets.push(`permisos = CASE WHEN permisos IS NULL THEN NULL WHEN permisos = '' THEN 'ucday' ELSE permisos || ',ucday' END`);
         if (a.changes.status !== undefined) (sets.push(`status = :status`), (rep.status = a.changes.status));
         if (a.changes.password !== undefined) (sets.push(`password = :password`), (rep.password = a.changes.password));
         if (!sets.length) {

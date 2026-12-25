@@ -20,7 +20,7 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
   async remove(id) {
     return await AdminUserModel.destroy({ where: { id } });
   },
-  async get(query, scope) {
+  async get(query) {
     const {
       page_count = configs.api.default_page_count,
       page_number = 0,
@@ -37,14 +37,6 @@ export const AdminUserRepository = (): IAdminUserRepository => ({
         whereClause[key] = value;
       }
     });
-    if (scope?.roles) {
-      // GestionAdmin solo ve cuentas de gestión, pida lo que pida en ?rol=.
-      const requested = whereClause.rol;
-      whereClause.rol =
-        requested !== undefined
-          ? scope.roles.includes(String(requested)) ? requested : { [Op.in]: [] }
-          : { [Op.in]: [...scope.roles] };
-    }
 
     const defaultPageCount = Number(configs.api.default_page_count) || 10;
     const pageCountNum = Number(page_count);

@@ -1,9 +1,9 @@
 import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
-import { AdminActor, recordOf, requestedRole } from "../domain/adminActor.js";
+import { AdminActor, canManageUsers, forbiddenTarget, presentAdminUser, requestedAccess } from "../domain/adminActor.js";
+import { serializePermissions } from "../domain/permissions.js";
 import {
   parseEmail,
   parseName,
-  parseAccesoUcday,
   parseNewPassword,
   parseStatus,
   parseUsername,
@@ -17,9 +17,9 @@ export interface ISaveUserAction {
 }
 
 /**
- * Alta de una cuenta del panel. Solo campos conocidos (nada de id, rol crudo, fechas ni
- * gestionLegacyId desde el body). El rol es obligatorio: antes, sin rol, la cuenta quedaba Admin.
- * Admin crea cualquier rol; GestionAdmin solo Gestion y GestionAdmin.
+ * Alta de una cuenta del panel. Solo campos conocidos (nada de id, fechas ni gestionLegacyId desde
+ * el body). Hace falta el acceso: rol "Admin" (solo lo da un Admin) o una lista de permisos / una
+ * plantilla. Quien no es Admin solo da permisos que tiene, nunca "admins" (ver requestedAccess).
  */
 export const SaveUserAction = (
   AdminUserRepository: IAdminUserRepository,
@@ -28,7 +28,8 @@ export const SaveUserAction = (
   return {
     async execute(body, actor) {
       const b = body ?? {};
-      const rol = requestedRole(actor, b.role ?? b.rol);
+      if (!canManageUsers(actor)) throw forbiddenTarget();
+      const access = requestedAccess(actor, b, null) as NonNullable<ReturnType<typeof requestedAccess>>;
       const name = parseName(b.name);
       const username = parseUsername(b.username);
       const email = parseEmail(b.email);
@@ -37,8 +38,6 @@ export const SaveUserAction = (
       }
       const password = parseNewPassword(b.password);
       const status = b.status === undefined ? true : parseStatus(b.status);
-      // Acceso a Underc0de Day para cuentas de otro rol: solo lo da un Admin.
-      const accesoUcday = actor.role === "admin" && b.accesoUcday !== undefined ? parseAccesoUcday(b.accesoUcday) : false;
       const finalEmail = email ?? placeholderEmailFor(username as string);
 
       const conflict = await AdminUserRepository.findConflict({ email: finalEmail, username });
@@ -55,17 +54,15 @@ export const SaveUserAction = (
         email: finalEmail,
         username,
         password: hashService.hash(password),
-        rol,
+        rol: access.rol,
+        permisos: serializePermissions(access.permisos),
+        // Columna de antes: se mantiene igual a la lista (la leen los importadores).
+        accesoUcday: access.permisos.includes("ucday"),
         status,
-        accesoUcday,
         createdAt: now,
         updatedAt: now,
       });
-      const out = { ...recordOf(created) };
-      delete out.password;
-      delete out.gestionLegacyId;
-      delete out.ucdayLegacyId;
-      return out;
+      return presentAdminUser(created);
     },
   };
 };

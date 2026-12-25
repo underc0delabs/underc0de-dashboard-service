@@ -4,8 +4,7 @@ export interface IAdminUserRepository {
     save: (user:IAdminUser) => Promise<IAdminUser>,
     edit: (user:Partial<IAdminUser> & Record<string, unknown>, id:string) => Promise<any>,
     remove:(id:string) => Promise<any>,
-    /** scope.roles: si viene, solo cuentas con esos roles (GestionAdmin). */
-    get: (query:any, scope?: { roles?: readonly string[] }) => Promise<any>,
+    get: (query:any) => Promise<any>,
     getOne: (query:any, includePassword?: boolean) => Promise<any>,
     getById: (id:string) => Promise<any>,
     /** Búsqueda por nombre de usuario sin distinguir mayúsculas. */

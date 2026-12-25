@@ -3,15 +3,16 @@ import type { DependencyManager } from "../../../dependencyManager.js";
 import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import { getFileUrl } from "../../../helpers/file-url.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
-import { requireRoles } from "../../../middlewares/RequireRoles.js";
-import { GESTION_ROLES } from "../../adminUsers/core/domain/adminRoles.js";
+import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
+import { isSuperAdmin } from "../../../middlewares/panelRoutePermissions.js";
 import { withEventImageUpload } from "../../events/infrastructure/middlewares/withEventImageUpload.js";
 import { GestionEventosService, type IGestionEventosService, type ImagenSubida } from "../core/eventosService.js";
 import { GestionEventosRepository } from "./eventosRepository.js";
 
 /**
  * Eventos fusionados vistos desde la gestión, calendario y tablero (antes eventos.php,
- * calendario.php y dashboard.php). Roles Admin, GestionAdmin y Gestion; Editor y la app: 403.
+ * calendario.php y dashboard.php). Permisos "eventos-gestion", "gestion-calendario" y
+ * "gestion-dashboard" (Admin siempre); la app: 403.
  *
  *   GET    /gestion/eventos?q=&eventType=&modality=&visibleInApp=0|1&when=upcoming|past
  *   GET    /gestion/eventos/opciones     → { staff, merchandising, speakers } ({ id, text })
@@ -28,8 +29,13 @@ import { GestionEventosRepository } from "./eventosRepository.js";
 
 export const buildGestionEventosRouter = (auth: RequestHandler, service: IGestionEventosService): Router => {
   const router = Router();
-  const guard = [auth, requireRoles(GESTION_ROLES)];
-  const roleOf = (req: Request) => String((req as any).auth?.role ?? "");
+  const guard = [auth, requirePanelAccess];
+  // Para los permisos de cada evento (eventosService.permisosDe) solo el Admin cuenta como "admin";
+  // el resto con "eventos-gestion" tiene las reglas de la gestión interna.
+  const roleOf = (req: Request) => {
+    const auth = (req as any).auth;
+    return isSuperAdmin(auth) ? "admin" : String(auth?.role ?? "");
+  };
   const imageOf = (req: Request): ImagenSubida | undefined => {
     const f = (req as any).file as Express.Multer.File | undefined;
     return f ? { originalname: f.originalname, mimetype: f.mimetype, size: f.size, buffer: f.buffer } : undefined;

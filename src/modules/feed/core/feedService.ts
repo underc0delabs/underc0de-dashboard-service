@@ -1154,7 +1154,7 @@ export const FeedService = (deps: FeedServiceDeps) => {
         });
       },
 
-      /** Solo rol Admin del panel (la ruta usa requireAdminRole). Idempotente. */
+      /** Admin o el permiso "feed" del panel (la ruta usa requirePanelAccess). Idempotente. */
       async addModerator(adminId: number | null, body: unknown) {
         const target = parseModeratorTarget(body);
         const userId = "userId" in target ? target.userId : await repo.findUserIdByUsername(target.username);

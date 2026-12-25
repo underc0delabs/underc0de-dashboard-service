@@ -6,8 +6,7 @@ import configs from "../../../configs.js";
 import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import { CodedError, ERROR_CODES } from "../../../helpers/errorCodes.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
-import { requireRoles } from "../../../middlewares/RequireRoles.js";
-import { GESTION_ROLES } from "../../adminUsers/core/domain/adminRoles.js";
+import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
 import { ARCHIVO_CONFIG, ARCHIVO_MAX_BYTES, type ArchivoTipo } from "../core/domain/archivos.js";
 import { CAMPOS_ARCHIVO, GestionE3Service, type ArchivosSubidos, type IGestionE3Service } from "../core/e3Service.js";
 import { GestionArchivosDisco } from "./gestionArchivos.js";
@@ -15,7 +14,7 @@ import { GestionE3Repository } from "./e3Repository.js";
 
 /**
  * Gestión interna: empresas, pasantes, pasantías y publicaciones (antes empresas.php, pasantes.php,
- * pasantias.php y publicaciones.php) y sus adjuntos. Roles Admin, GestionAdmin y Gestion.
+ * pasantias.php y publicaciones.php) y sus adjuntos. Un permiso por página (ver panelRoutePermissions.ts).
  *
  *   GET /gestion/empresas?q=&contactada=0|1&realizaDonacion=0|1&tipoDonacionId=      (multipart: logo, contrato)
  *   GET /gestion/pasantes?q=&institutoId=&tipoPractica=&insercionLaboral=0|1         (multipart: cv)
@@ -76,7 +75,7 @@ const filesOf = (req: Request): ArchivosSubidos => {
 
 export const buildGestionE3Router = (auth: RequestHandler, service: IGestionE3Service): Router => {
   const router = Router();
-  const guard = [auth, requireRoles(GESTION_ROLES)];
+  const guard = [auth, requirePanelAccess];
 
   const handle =
     (status: number, msg: string, fn: (req: Request) => Promise<unknown>) => (req: Request, res: Response) => {
