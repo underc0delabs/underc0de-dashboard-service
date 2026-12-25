@@ -17,6 +17,8 @@ export interface IUcdayArchivos {
   borrar(tipo: UcdayArchivoTipo, archivo: string | null | undefined): Promise<void>;
   /** Ruta real y tamaño, o null si no existe (o no es un archivo nuestro). */
   ubicar(tipo: UcdayArchivoTipo, archivo: string): Promise<{ path: string; size: number } | null>;
+  /** Contenido (mismas validaciones que ubicar); error si no existe. */
+  leer(tipo: UcdayArchivoTipo, archivo: string): Promise<Buffer>;
 }
 
 export const UcdayArchivosDisco = (baseDir: string = ucdayFilesDir()): IUcdayArchivos => {
@@ -55,6 +57,11 @@ export const UcdayArchivosDisco = (baseDir: string = ucdayFilesDir()): IUcdayArc
       if (!archivo) return;
       const full = rutaDe(tipo, archivo);
       if (full) await fs.promises.unlink(full).catch(() => undefined);
+    },
+    async leer(tipo, archivo) {
+      const f = await this.ubicar(tipo, archivo);
+      if (!f) throw new Error("Archivo no encontrado");
+      return fs.promises.readFile(f.path);
     },
     async ubicar(tipo, archivo) {
       const full = rutaDe(tipo, archivo);

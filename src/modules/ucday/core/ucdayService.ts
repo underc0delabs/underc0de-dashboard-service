@@ -35,6 +35,8 @@ import {
   type DatosEntidad,
 } from "./domain/valores.js";
 import { calcularDashboard, type DashboardDatos } from "./domain/dashboard.js";
+import { calcularComparativo, type ComparativoDatos } from "./domain/comparativo.js";
+import { entidadCopiable, parseIds, planCopia, type EntidadCopiable, type FilaFuente } from "./domain/copias.js";
 
 export type { DashboardDatos } from "./domain/dashboard.js";
 
@@ -52,10 +54,25 @@ export type Edicion = {
   event_id: string | null;
   evento_titulo: string | null;
   importada: boolean;
+  /** Edición histórica cargada del sitio público: solo empresas, sin montos. */
+  datos_parciales?: boolean;
+  nota?: string | null;
+  /** Cotización del dólar de la edición (para el comparativo); null = se usa la actual. */
+  cotizacion_dolar?: number | null;
   created_at?: unknown;
   updated_at?: unknown;
 };
-export type EdicionInput = { nombre: string; anio: number; fecha_evento: string | null; event_id: string | null };
+export type EdicionInput = {
+  nombre: string;
+  anio: number;
+  fecha_evento: string | null;
+  event_id: string | null;
+  /** undefined = no se cambia (el panel viejo no lo manda). */
+  cotizacion_dolar?: number | null;
+};
+
+/** Qué se trae de la edición elegida al crear una nueva. */
+export type CopiaNueva = { catalogos: boolean; empresas: boolean; staff: boolean };
 
 export type FiltrosLista = {
   q: string | null;
@@ -100,12 +117,19 @@ export interface IUcdayRepository {
   logoDe(id: number): Promise<{ archivo: string | null; nombre: string | null } | null>;
   opciones(ed: number, excluirEmpresaId?: number | null): Promise<Opciones>;
   dashboard(ed: number): Promise<DashboardDatos>;
+  /* E3: multi-edición */
+  filasParaCopiar(e: EntidadCopiable, desde: number, hacia: number, ids: number[] | null): Promise<{ fuente: FilaFuente[]; destino: Array<{ id: number; origen_id: number | null; nombre: string }> }>;
+  /** Inserta en `hacia` (y SOLO ahí) las copias; vuelve a mirar duplicados dentro de la transacción. Devuelve ids de la fuente. */
+  insertarCopias(e: EntidadCopiable, hacia: number, items: Array<{ fila: FilaFuente; logo: LogoRef | null }>): Promise<{ insertadas: number[]; omitidas: number[] }>;
+  datosComparativo(): Promise<ComparativoDatos>;
 }
 
 export interface IUcdayArchivosPort {
   guardar(tipo: "logo", archivo: string, contenido: Buffer): Promise<void>;
   borrar(tipo: "logo", archivo: string | null | undefined): Promise<void>;
   ubicar(tipo: "logo", archivo: string): Promise<{ path: string; size: number } | null>;
+  /** Contenido de un archivo nuestro (para duplicar el logo al copiar una empresa). */
+  leer(tipo: "logo", archivo: string): Promise<Buffer>;
 }
 
 export type ArchivoServido = { path: string; headers: Record<string, string> };
@@ -179,8 +203,29 @@ export const parseEdicionInput = (body: any): EdicionInput => {
   if (fechaRaw && !fechaValida(fechaRaw)) errors.push("La fecha del evento no es válida.");
   const ev = typeof b.event_id === "string" ? b.event_id.trim() : "";
   if (ev && !EVENT_ID_RE.test(ev)) errors.push("El evento vinculado no es válido.");
+  let cotizacion_dolar: number | null | undefined;
+  if (b.cotizacion_dolar !== undefined) {
+    const raw = b.cotizacion_dolar === null ? "" : String(b.cotizacion_dolar).trim();
+    if (raw === "") cotizacion_dolar = null;
+    else {
+      const v = parseDecimal(raw, true);
+      if (!Number.isFinite(v) || v < 0 || v > 1e9) errors.push("La cotización del dólar de la edición no es válida.");
+      else cotizacion_dolar = v > 0 ? Math.round(v * 100) / 100 : null;
+    }
+  }
   if (errors.length) throw new UcdayInputError(errors);
-  return { nombre, anio, fecha_evento: fechaRaw || null, event_id: ev ? ev.toLowerCase() : null };
+  const out: EdicionInput = { nombre, anio, fecha_evento: fechaRaw || null, event_id: ev ? ev.toLowerCase() : null };
+  if (cotizacion_dolar !== undefined) out.cotizacion_dolar = cotizacion_dolar;
+  return out;
+};
+
+const siVerdadero = (v: unknown) => v === true || v === "1" || v === "true" || v === 1;
+
+/** copiar: {catalogos, empresas, staff}. Sin `copiar` (panel de E1): con copiarDe se copian los catálogos. */
+export const parseCopiaNueva = (body: any): CopiaNueva => {
+  const c = body?.copiar;
+  if (!c || typeof c !== "object") return { catalogos: true, empresas: false, staff: false };
+  return { catalogos: siVerdadero(c.catalogos), empresas: siVerdadero(c.empresas), staff: siVerdadero(c.staff) };
 };
 
 /** Fila lista para el panel: logo con enlace firmado (nunca la ruta en disco). */
@@ -291,12 +336,53 @@ export const UcdayService = (repo: IUcdayRepository, archivos: IUcdayArchivosPor
     return { valor: r.valor, fuente: r.fuente, actualizado };
   };
 
+  /**
+   * Copia filas (contactos) de `desde` a `hacia`. Solo escribe en `hacia`. Salta las que ya están
+   * (misma raíz u mismo nombre normalizado). Logos: se duplica el archivo (cada fila tiene el suyo).
+   */
+  const copiarFilas = async (ent: EntidadCopiable, desde: number, hacia: number, ids: number[] | null) => {
+    const { fuente, destino } = await repo.filasParaCopiar(ent, desde, hacia, ids);
+    const plan = planCopia(fuente, destino);
+    const items: Array<{ fila: FilaFuente; logo: LogoRef | null }> = [];
+    const nuevos: string[] = [];
+    try {
+      for (const fila of plan.copiar) {
+        let logo: LogoRef | null = null;
+        const arch = typeof fila.logo_archivo === "string" ? fila.logo_archivo : null;
+        if (ent === "empresas" && arch && nombreEnDiscoValido("logo", arch)) {
+          const f = await archivos.ubicar("logo", arch);
+          if (f && f.size <= 5 * 1024 * 1024) {
+            const ext = arch.split(".").pop() as string;
+            const nuevo = nombreAleatorio("logo", ext);
+            await archivos.guardar("logo", nuevo, await archivos.leer("logo", arch));
+            nuevos.push(nuevo);
+            logo = { archivo: nuevo, nombre: typeof fila.logo_nombre === "string" && fila.logo_nombre ? fila.logo_nombre : arch };
+          }
+        }
+        items.push({ fila, logo });
+      }
+      const r = items.length ? await repo.insertarCopias(ent, hacia, items) : { insertadas: [], omitidas: [] };
+      // Logos de las que a último momento resultaron duplicadas: se borran.
+      const omit = new Set(r.omitidas);
+      for (const it of items) if (it.logo && omit.has(it.fila.id)) await archivos.borrar("logo", it.logo.archivo);
+      return { copiadas: r.insertadas.length, omitidas: plan.omitidas.length + r.omitidas.length };
+    } catch (err) {
+      for (const n of nuevos) await archivos.borrar("logo", n);
+      throw err;
+    }
+  };
+
   const service = {
     meta: () => ({ entidades: metaPublica(), perPage: PER_PAGE_DEFAULT }),
 
     /* ---------- Ediciones ---------- */
     listEdiciones: () => repo.listEdiciones(),
     getEdicion: (raw: unknown) => edicion(raw),
+    /**
+     * Nueva edición. Con copiarDe se traen de esa edición: catálogos (niveles, tipos de stand, áreas,
+     * columnas de tareas), empresas como contactos y/o staff (ver domain/copias.ts). Si la copia de
+     * empresas o staff falla, la edición recién creada se borra (no queda a medias).
+     */
     async createEdicion(body: any) {
       const d = parseEdicionInput(body);
       if (d.event_id && !(await repo.eventoExiste(d.event_id))) throw invalidRef("El evento vinculado no existe.");
@@ -304,8 +390,25 @@ export const UcdayService = (repo: IUcdayRepository, archivos: IUcdayArchivosPor
       if (body?.copiarDe !== undefined && body?.copiarDe !== null && body?.copiarDe !== "") {
         copiarDe = (await edicion(body.copiarDe)).id;
       }
-      const id = await repo.createEdicion(d, copiarDe);
-      return repo.getEdicion(id);
+      const copia = parseCopiaNueva(body);
+      const id = await repo.createEdicion(d, copiarDe && copia.catalogos ? copiarDe : null);
+      const copiado: Record<string, { copiadas: number; omitidas: number }> = {};
+      if (copiarDe) {
+        try {
+          for (const ent of ["empresas", "staff"] as const) {
+            if (copia[ent]) copiado[ent] = await copiarFilas(ent, copiarDe, id, null);
+          }
+        } catch (err) {
+          console.error("[ucday] nueva edición: falló la copia, se deshace", err);
+          // Los logos ya duplicados de lo que sí se copió se borran con la edición.
+          const ya = await repo.list(ENTIDADES.empresas, id, parseFiltros(ENTIDADES.empresas, {}, false)).catch(() => ({ rows: [] as any[] }));
+          for (const r of ya.rows) if (r.logo_archivo) await archivos.borrar("logo", r.logo_archivo);
+          await repo.deleteEdicion(id).catch(() => undefined);
+          throw err;
+        }
+      }
+      const ed = await repo.getEdicion(id);
+      return ed ? { ...ed, copiado } : ed;
     },
     async updateEdicion(raw: unknown, body: any) {
       const ed = await edicion(raw);
@@ -535,6 +638,54 @@ export const UcdayService = (repo: IUcdayRepository, archivos: IUcdayArchivosPor
       if (fkDesconocido) msg += ` ${fkDesconocido} con una relación (ej.: Área) que no se encontró por nombre (quedó vacía).`;
       if (duplicadas) msg += ` Ojo: ${duplicadas} ya existía${duplicadas === 1 ? "" : "n"} con el mismo nombre (se agregaron igual).`;
       return { ok, omitidas, fkDesconocido, duplicadas, errores, mensaje: msg, tipo: ok ? "success" : "warning" };
+    },
+
+    /* ---------- Multi-edición: traer de otra edición y comparativo ---------- */
+    /** Filas de otra edición para elegir; `ya_esta` = ya existe en esta (no se vuelve a copiar). */
+    async candidatosCopia(rawEd: unknown, rawE: unknown, query: any) {
+      const ed = await edicion(rawEd);
+      const ent = entidadCopiable(rawE);
+      if (!ent) throw notFound("Módulo no encontrado.");
+      const desde = await edicion(query?.desde);
+      if (desde.id === ed.id) throw invalidRef("Elegí otra edición.");
+      const { fuente, destino } = await repo.filasParaCopiar(ent, desde.id, ed.id, null);
+      const { omitidas } = planCopia(fuente, destino);
+      const ya = new Set(omitidas.map((f) => f.id));
+      const qq = searchText(query?.q)?.toLowerCase() ?? null;
+      const rows = fuente
+        .filter((f) => !qq || String(f.nombre).toLowerCase().includes(qq))
+        .map((f) => ({
+          id: f.id,
+          nombre: f.nombre,
+          detalle:
+            ent === "empresas"
+              ? [f.responsable, f.telefono, f.web || f.instagram].filter((x) => typeof x === "string" && x.trim()).join(" · ")
+              : [f.contacto, f.es_voluntario ? "Voluntario" : ""].filter((x) => typeof x === "string" && x.trim()).join(" · "),
+          ya_esta: ya.has(f.id),
+        }));
+      return { desde: { id: desde.id, nombre: desde.nombre }, rows };
+    },
+    async traer(rawEd: unknown, rawE: unknown, body: any) {
+      const ed = await edicion(rawEd);
+      const ent = entidadCopiable(rawE);
+      if (!ent) throw notFound("Módulo no encontrado.");
+      const desde = await edicion(body?.desde);
+      if (desde.id === ed.id) throw invalidRef("Elegí otra edición.");
+      let ids: number[] | null = null;
+      if (!siVerdadero(body?.todos)) {
+        ids = parseIds(body?.ids);
+        if (!ids || !ids.length) throw new UcdayInputError(["Elegí al menos un registro."]);
+      }
+      const r = await copiarFilas(ent, desde.id, ed.id, ids);
+      const n = r.copiadas;
+      let mensaje = `${n} ${n === 1 ? "registro copiado" : "registros copiados"} de ${desde.nombre}.`;
+      if (r.omitidas) mensaje += ` ${r.omitidas} ya ${r.omitidas === 1 ? "estaba" : "estaban"} en esta edición (no se duplicaron).`;
+      return { ...r, mensaje };
+    },
+    async comparativo() {
+      const datos = await repo.datosComparativo();
+      const dolar = estadoDolar(await getConfigDolar(), now());
+      return calcularComparativo(datos, dolar.valor);
     },
 
     /* ---------- Dashboard ---------- */

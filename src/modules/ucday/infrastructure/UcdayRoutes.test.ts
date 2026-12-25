@@ -29,6 +29,7 @@ const recording = () => {
     "meta", "listEdiciones", "getEdicion", "createEdicion", "updateEdicion", "deleteEdicion", "dashboard", "opciones",
     "list", "get", "create", "update", "remove", "exportar", "sugerencias", "importar", "plantilla",
     "dolar", "guardarDolar", "refrescarDolar", "enlaceLogo", "servirArchivo",
+    "comparativo", "candidatosCopia", "traer",
   ];
   const service = Object.fromEntries(
     names.map((n) => [n, async (...args: unknown[]) => (calls.push({ name: n, args }), n === "list" ? { rows: [], pagination: { total: 0 } } : { ok: true })]),
@@ -146,6 +147,26 @@ test("archivos firmados: sin token, la firma la valida el servicio", async () =>
     const r = await req(s.base, "/ucday/archivos/logo/7/123/abc", null);
     assert.equal(r.status, 403);
     assert.deepEqual(calls[0].args, ["logo", "7", "123", "abc"]);
+  } finally {
+    await s.close();
+  }
+});
+
+test("multi-edición: comparativo y traer de otra edición con el mismo guard", async () => {
+  const { service, calls } = recording();
+  const s = await listen(service);
+  try {
+    for (const [m, p] of [["GET", "/ucday/comparativo"], ["GET", "/ucday/ediciones/2/traer/empresas?desde=1"], ["POST", "/ucday/ediciones/2/traer/staff"]] as const) {
+      const init = m === "POST" ? { method: m, body: JSON.stringify({ desde: 1, todos: true }), headers: { "content-type": "application/json" } } : { method: m };
+      assert.equal((await req(s.base, p, null, init)).status, 401);
+      assert.equal((await req(s.base, p, "app:1", init)).status, 403);
+      assert.equal((await req(s.base, p, "panel-editor:2", init)).status, 403);
+      assert.equal((await req(s.base, p, "panel-gestion:3", init)).status, 403);
+      assert.equal((await req(s.base, p, "panel-ucday:6", init)).status, 200);
+    }
+    const t = calls.find((c) => c.name === "traer")!;
+    assert.deepEqual(t.args, ["2", "staff", { desde: 1, todos: true }]);
+    assert.deepEqual(calls.find((c) => c.name === "candidatosCopia")!.args.slice(0, 2), ["2", "empresas"]);
   } finally {
     await s.close();
   }
