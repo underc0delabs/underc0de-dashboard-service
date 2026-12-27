@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cleanIds, likePattern, parseAreaInput, parseStaffFilters, parseStaffInput } from "./domain/gestionInput.js";
 import { GestionForeignKeyError, GestionService, type IGestionRepository, type StaffRow } from "./gestionService.js";
-import { emailKey, nameKey, parseBusqueda, parseVinculo, phoneKey, sugerir, type CandidataMiembro } from "./domain/staffMiembros.js";
+import { emailKey, nameKey, parseBusqueda, parseVinculo, phoneKey, staffParaCuenta, sugerir, type CandidataMiembro } from "./domain/staffMiembros.js";
 
 const NOW = new Date("2026-12-24T15:00:00Z");
 
@@ -72,6 +72,7 @@ const fakeRepo = (overrides: Partial<IGestionRepository> = {}): IGestionReposito
     candidatasMiembro: async () => [],
     setStaffMiembro: async () => "ok",
     buscarMiembros: async () => [],
+    setStaffDeUsuario: async () => ({ accion: "sin-cambios", staffId: null }),
     ...overrides,
   };
 };
@@ -214,4 +215,43 @@ test("servicio: vincular valida ids y traduce los resultados del repositorio", a
   next = "ya-vinculado";
   await assert.rejects(svc.vincularMiembro("4", { usuarioId: 9 }), (e: any) => e.code === "UC-GES-003" && e.status === 409);
   assert.deepEqual(await svc.buscarMiembros({ q: "a" }), []);
+});
+
+test("staffParaCuenta: vincula solo a la misma persona, sin adivinar entre varias", () => {
+  const cuenta = { id: 9, name: "Nicolás", lastname: "Raso", username: "1ncub0", avatar: null, phone: "+54 9 261 5082373", email: "N@x.com" };
+  const s = (id: number, nombreApellido: string, telefono: string | null, email: string | null) => ({ id, nombreApellido, telefono, email });
+  // teléfono (últimos 8) o email ganan al nombre
+  assert.equal(staffParaCuenta(cuenta, [s(1, "Nicolas Raso", "1", null), s(2, "Otro", "2615082373", null)]), 2);
+  assert.equal(staffParaCuenta(cuenta, [s(3, "Otro", "", "n@x.com ")]), 3);
+  // por nombre, solo si es único
+  assert.equal(staffParaCuenta(cuenta, [s(4, "Nicolas  Raso", "", null)]), 4);
+  assert.equal(staffParaCuenta(cuenta, [s(4, "Nicolas Raso", "", null), s(5, "nicolás raso", "", null)]), null);
+  // dos con el mismo teléfono: no adivina
+  assert.equal(staffParaCuenta(cuenta, [s(6, "A", "2615082373", null), s(7, "B", "15-6150-82373", null)]), null);
+  assert.equal(staffParaCuenta(cuenta, [s(8, "Nicolás", "", null)]), null);
+  assert.equal(staffParaCuenta(cuenta, []), null);
+});
+
+test("servicio: staffDeUsuario valida el body y el id, y traduce el repositorio", async () => {
+  const calls: Array<[number, boolean]> = [];
+  let next: any = { accion: "creado", staffId: 31 };
+  const svc = GestionService(
+    fakeRepo({
+      setStaffDeUsuario: async (id, v) => {
+        calls.push([id, v]);
+        return next;
+      },
+    }),
+    () => NOW,
+  );
+  assert.deepEqual(await svc.staffDeUsuario("3785", { esStaff: true }), { usuarioId: 3785, esStaff: true, staffId: 31, accion: "creado" });
+  next = { accion: "desactivado", staffId: null };
+  assert.deepEqual(await svc.staffDeUsuario("3785", { esStaff: false }), { usuarioId: 3785, esStaff: false, staffId: null, accion: "desactivado" });
+  for (const body of [{}, { esStaff: "true" }, { esStaff: 1 }, null]) {
+    await assert.rejects(svc.staffDeUsuario("3785", body), (e: any) => e.code === "UC-GES-001" && e.status === 400);
+  }
+  await assert.rejects(svc.staffDeUsuario("abc", { esStaff: true }), (e: any) => e.status === 404);
+  next = "usuario-no-existe";
+  await assert.rejects(svc.staffDeUsuario("5", { esStaff: true }), (e: any) => e.code === "UC-GES-404");
+  assert.deepEqual(calls, [[3785, true], [3785, false], [5, true]]);
 });
