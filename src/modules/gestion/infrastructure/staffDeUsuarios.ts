@@ -2,12 +2,12 @@ import { QueryTypes } from "sequelize";
 import { sequelize } from "../../../server/DbConnection.js";
 
 /**
- * Qué cuentas de la app son staff (GestionStaff."usuarioId"), para el listado de Usuarios del panel.
+ * Qué cuentas de la app son staff (GestionStaff."usuarioId", solo el staff activo), para el listado de Usuarios del panel.
  * Solo devuelve el id del integrante del staff: ningún dato personal de la gestión.
  */
 
 /** Subconsulta para filtrar Users por "es staff" (Sequelize.literal en `id IN (...)`). */
-export const STAFF_USER_IDS_SQL = `SELECT "usuarioId" FROM "GestionStaff" WHERE "usuarioId" IS NOT NULL`;
+export const STAFF_USER_IDS_SQL = `SELECT "usuarioId" FROM "GestionStaff" WHERE "usuarioId" IS NOT NULL AND estado = 'activo'`;
 
 /** usuarioId → staffId para estas cuentas (una sola consulta). */
 export const staffIdsDeUsuarios = async (userIds: number[]): Promise<Map<number, number>> => {
@@ -15,7 +15,7 @@ export const staffIdsDeUsuarios = async (userIds: number[]): Promise<Map<number,
   const out = new Map<number, number>();
   if (!ids.length) return out;
   const rows = await sequelize.query<{ id: number; usuarioId: number }>(
-    `SELECT id, "usuarioId" FROM "GestionStaff" WHERE "usuarioId" IN (:ids)`,
+    `SELECT id, "usuarioId" FROM "GestionStaff" WHERE "usuarioId" IN (:ids) AND estado = 'activo'`,
     { replacements: { ids }, type: QueryTypes.SELECT },
   );
   for (const r of rows) out.set(Number(r.usuarioId), Number(r.id));
