@@ -1,4 +1,5 @@
 import { ownAccountIdForForumLookup } from "../../../../helpers/ownAccountLookup.js";
+import { cumplesConStaff, marcarStaff } from "../../../gestion/infrastructure/staffDeUsuarios.js";
 import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import { Request, Response } from "express";
 import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
@@ -110,6 +111,8 @@ export const UserControllers = ({
     getUsersBirthdays(_req: Request, res: Response) {
       getUsersBirthdays
         .execute()
+        // esStaff/staffId/fuente en cada item, más el staff activo que no figura como miembro.
+        .then((list) => cumplesConStaff(list))
         .then((birthdays) => {
           SuccessResponse(
             res,
@@ -126,7 +129,12 @@ export const UserControllers = ({
       const getByIdExecution = getById.execute(req.params.id);
       const message = `${name} obtenid${pronoun} con exito`;
       getByIdExecution
-        .then((user) => {
+        .then(async (user) => {
+          // En el panel, si la cuenta es de alguien del staff de la gestión (solo el id del staff).
+          if (user && (req as any).auth?.isDashboardUser === true) {
+            const plain = typeof (user as any).toJSON === "function" ? (user as any).toJSON() : user;
+            [user] = await marcarStaff([plain]);
+          }
           SuccessResponse(res, 200, message, user);
         })
         .catch((error) => {

@@ -10,6 +10,15 @@ import {
   type StaffFilters,
   type StaffInput,
 } from "./domain/gestionInput.js";
+import {
+  parseBusqueda,
+  parseVinculo,
+  sugerir,
+  type CandidataMiembro,
+  type MiembroResumen,
+  type StaffParaSugerir,
+  type Sugerencia,
+} from "./domain/staffMiembros.js";
 
 export type StaffRow = {
   id: number;
@@ -19,9 +28,22 @@ export type StaffRow = {
   fechaNacimiento: string | null;
   estado: "activo" | "inactivo";
   areas: Array<{ id: number; nombre: string }>;
+  /** Cuenta de la app vinculada. Solo con el permiso de la página de staff (ver withMiembros). */
+  usuarioId?: number | null;
+  miembro?: MiembroResumen | null;
+  /** Solo en el listado, para los que no tienen cuenta vinculada. */
+  sugerencias?: Sugerencia[];
   createdAt?: Date | string;
   updatedAt?: Date | string;
 };
+
+/** Resultado del buscador de cuentas para vincular (datos mínimos). */
+export type MiembroBuscado = MiembroResumen & { staffId: number | null };
+
+export type VincularResultado = "ok" | "staff-no-existe" | "usuario-no-existe" | "ya-vinculado";
+
+/** Lecturas de staff: el vínculo con la cuenta de la app solo va con el permiso de la página de staff. */
+export type StaffReadOptions = { withMiembros?: boolean };
 
 export type AreaRow = {
   id: number;
@@ -50,6 +72,11 @@ export interface IGestionRepository {
   deleteStaff(id: number): Promise<boolean>;
   existingAreaIds(ids: number[]): Promise<number[]>;
   staffExists(id: number): Promise<boolean>;
+  /** Cuentas que comparten teléfono, email o nombre con estos integrantes, y que no están vinculadas. */
+  candidatasMiembro(staff: StaffParaSugerir[]): Promise<CandidataMiembro[]>;
+  /** Vincula (o desvincula con null) la cuenta de la app de un integrante. */
+  setStaffMiembro(id: number, usuarioId: number | null): Promise<VincularResultado>;
+  buscarMiembros(q: string): Promise<MiembroBuscado[]>;
   listAreas(filters: AreaFilters): Promise<AreaRow[]>;
   getArea(id: number): Promise<AreaRow | null>;
   saveArea(id: number | null, data: AreaInput): Promise<number | null>;
@@ -68,8 +95,10 @@ const routeId = (v: unknown): number => {
 };
 
 export interface IGestionService {
-  listStaff(query: unknown): Promise<StaffRow[]>;
-  getStaff(id: unknown): Promise<StaffRow>;
+  listStaff(query: unknown, opts?: StaffReadOptions): Promise<StaffRow[]>;
+  getStaff(id: unknown, opts?: StaffReadOptions): Promise<StaffRow>;
+  vincularMiembro(id: unknown, body: unknown): Promise<StaffRow>;
+  buscarMiembros(query: unknown): Promise<MiembroBuscado[]>;
   createStaff(body: unknown): Promise<StaffRow>;
   updateStaff(id: unknown, body: unknown): Promise<StaffRow>;
   deleteStaff(id: unknown): Promise<{ id: number }>;
@@ -80,7 +109,21 @@ export interface IGestionService {
   deleteArea(id: unknown): Promise<{ id: number }>;
 }
 
+/** Sin el vínculo con la app (lectores de otras páginas: áreas, merchandising). */
+const sinMiembro = (row: StaffRow): StaffRow => {
+  const { usuarioId, miembro, sugerencias, ...rest } = row;
+  return rest;
+};
+
 export const GestionService = (repo: IGestionRepository, now: () => Date = () => new Date()): IGestionService => {
+  const conSugerencias = async (rows: StaffRow[]): Promise<StaffRow[]> => {
+    const sinVincular = rows.filter((r) => !r.usuarioId);
+    if (!sinVincular.length) return rows;
+    const candidatas = await repo.candidatasMiembro(
+      sinVincular.map((r) => ({ id: r.id, nombreApellido: r.nombreApellido, telefono: r.telefono, email: r.email })),
+    );
+    return rows.map((r) => (r.usuarioId ? r : { ...r, sugerencias: sugerir(r, candidatas) }));
+  };
   const checkAreas = async (areaIds: number[]) => {
     if (!areaIds.length) return;
     const found = await repo.existingAreaIds(areaIds);
@@ -131,11 +174,29 @@ export const GestionService = (repo: IGestionRepository, now: () => Date = () =>
   };
 
   return {
-    listStaff: (query) => repo.listStaff(parseStaffFilters(query)),
-    async getStaff(id) {
+    async listStaff(query, opts = {}) {
+      const rows = await repo.listStaff(parseStaffFilters(query));
+      return opts.withMiembros ? conSugerencias(rows) : rows.map(sinMiembro);
+    },
+    async getStaff(id, opts = {}) {
       const row = await repo.getStaff(routeId(id));
       if (!row) throw notFound();
-      return row;
+      return opts.withMiembros ? (await conSugerencias([row]))[0] : sinMiembro(row);
+    },
+    async vincularMiembro(id, body) {
+      const staffId = routeId(id);
+      const usuarioId = parseVinculo(body);
+      const r = await repo.setStaffMiembro(staffId, usuarioId);
+      if (r === "staff-no-existe") throw notFound();
+      if (r === "usuario-no-existe") throw badReference("El miembro elegido no existe.");
+      if (r === "ya-vinculado") {
+        throw new CodedError(ERROR_CODES.GES_MEMBER_TAKEN, "Ese miembro ya está vinculado a otra persona del staff.", 409);
+      }
+      return (await repo.getStaff(staffId)) as StaffRow;
+    },
+    async buscarMiembros(query) {
+      const q = parseBusqueda(query);
+      return q === null ? [] : repo.buscarMiembros(q);
     },
     createStaff: (body) => saveStaff(null, body),
     updateStaff: async (id, body) => saveStaff(routeId(id), body),

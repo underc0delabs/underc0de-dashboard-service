@@ -145,6 +145,7 @@ export const ERROR_CODES = {
   GES_INVALID_REFERENCE: "UC-GES-002", // un área o encargado elegido no existe
   GES_NOT_FOUND: "UC-GES-404", // el registro no existe
   GES_IN_USE: "UC-GES-409", // no se puede borrar: tiene registros asociados
+  GES_MEMBER_TAKEN: "UC-GES-003", // esa cuenta de la app ya está vinculada a otro integrante del staff
   // Gestión: institutos, tipos de donación, proveedores, speakers y merchandising
   GCA_INVALID_INPUT: "UC-GCA-001", // datos obligatorios faltantes o con formato inválido
   GCA_INVALID_REFERENCE: "UC-GCA-002", // el responsable elegido no existe en el staff

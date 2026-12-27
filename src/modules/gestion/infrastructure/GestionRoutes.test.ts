@@ -12,6 +12,8 @@ import { buildGestionRouter } from "./GestionRoutes.js";
 const fakeAuth = (req: Request, res: Response, next: NextFunction) => {
   const [kind, id] = String(req.header("x-test-token") ?? "").split(":");
   if (kind === "app") (req as any).auth = { id, isAdmin: false };
+  // perms:<permiso>,<permiso> = cuenta del panel con esa lista de permisos (sin plantilla).
+  else if (kind === "perms") (req as any).auth = { id: 7, isDashboardUser: true, role: "custom", permisos: id.split(",") };
   else if (kind?.startsWith("panel-")) {
     const role = kind.slice("panel-".length);
     (req as any).auth = { id, isAdmin: role === "admin" || role === "editor", isDashboardUser: true, role };
@@ -36,6 +38,8 @@ const start = async () => {
     createArea: rec("createArea") as any,
     updateArea: rec("updateArea") as any,
     deleteArea: rec("deleteArea") as any,
+    vincularMiembro: rec("vincularMiembro") as any,
+    buscarMiembros: rec("buscarMiembros") as any,
   };
   const app = express();
   app.use(express.json());
@@ -60,6 +64,8 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/gestion/staff"],
   ["PATCH", "/gestion/staff/1"],
   ["DELETE", "/gestion/staff/1"],
+  ["GET", "/gestion/staff/buscar-miembros?q=ana"],
+  ["PUT", "/gestion/staff/1/miembro"],
   ["GET", "/gestion/areas"],
   ["GET", "/gestion/areas/1"],
   ["POST", "/gestion/areas"],
@@ -94,6 +100,35 @@ test("/gestion: Admin, GestionAdmin y Gestion pasan a todas las rutas (sin cach�
       }
     }
     assert.equal(s.calls.length, ROUTES.length * 3);
+  } finally {
+    await s.close();
+  }
+});
+
+test("/gestion/staff: el vínculo con la app solo con el permiso de staff; buscar y vincular, solo staff", async () => {
+  const s = await start();
+  try {
+    // Lectores del listado desde otras páginas: sin el vínculo.
+    for (const perm of ["gestion-areas", "gestion-merchandising"]) {
+      const r = await s.call("GET", "/gestion/staff", `perms:${perm}`);
+      assert.equal(r.status, 200);
+      assert.deepEqual(r.body.result.args[1], { withMiembros: false });
+      assert.equal((await s.call("GET", "/gestion/staff/buscar-miembros?q=ana", `perms:${perm}`)).status, 403);
+      assert.equal((await s.call("PUT", "/gestion/staff/1/miembro", `perms:${perm}`, { usuarioId: 5 })).status, 403);
+      assert.equal((await s.call("GET", "/gestion/staff/1", `perms:${perm}`)).status, 403);
+    }
+    const r = await s.call("GET", "/gestion/staff", "perms:gestion-staff");
+    assert.deepEqual(r.body.result.args[1], { withMiembros: true });
+    const d = await s.call("GET", "/gestion/staff/3", "perms:gestion-staff");
+    assert.deepEqual(d.body.result.args, ["3", { withMiembros: true }]);
+    const b = await s.call("GET", "/gestion/staff/buscar-miembros?q=ana", "perms:gestion-staff");
+    assert.equal(b.status, 200);
+    assert.deepEqual(s.calls.slice(-1), ["buscarMiembros"]);
+    const v = await s.call("PUT", "/gestion/staff/4/miembro", "perms:gestion-staff", { usuarioId: 9 });
+    assert.equal(v.status, 200);
+    assert.deepEqual(v.body.result.args.slice(0, 2), ["4", { usuarioId: 9 }]);
+    // Variantes raras de la ruta no pasan la tabla de permisos.
+    assert.equal((await s.call("PUT", "/gestion/staff/abc/miembro", "perms:gestion-staff", { usuarioId: 9 })).status, 403);
   } finally {
     await s.close();
   }

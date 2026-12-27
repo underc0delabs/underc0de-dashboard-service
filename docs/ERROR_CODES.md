@@ -63,6 +63,7 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-ADM-409 | La cuenta del panel tiene registros asociados (p. ej. notificaciones que creó): desactivala en vez de borrarla |
 | UC-GES-001 | Gestión: faltan datos obligatorios o tienen formato inválido |
 | UC-GES-002 | Gestión: un área o encargado elegido no existe |
+| UC-GES-003 | Gestión: esa cuenta de la app ya está vinculada a otro integrante del staff |
 | UC-GES-404 | Gestión: el registro no existe |
 | UC-GES-409 | Gestión: no se puede borrar porque tiene registros asociados |
 | UC-GCA-001 | Gestión (institutos, tipos de donación, proveedores, speakers, merchandising): faltan datos obligatorios o tienen formato inválido |

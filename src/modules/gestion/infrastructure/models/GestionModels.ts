@@ -15,6 +15,8 @@ export const GestionStaff = sequelize.define(
     fechaNacimiento: { type: DataTypes.DATEONLY, allowNull: true },
     estado: { type: DataTypes.STRING(10), allowNull: false, defaultValue: "activo" },
     legacyId: { type: DataTypes.INTEGER, allowNull: true },
+    // Cuenta de la app (Users) de esta persona (migración 20261226100000). Solo la cambia PUT .../miembro.
+    usuarioId: { type: DataTypes.INTEGER, allowNull: true },
   },
   { tableName: "GestionStaff", timestamps: true },
 );

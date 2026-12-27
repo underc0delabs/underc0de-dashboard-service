@@ -136,6 +136,9 @@ const gestionCrud = (recurso: string, perm: string, lectores: readonly string[] 
 };
 // Staff y áreas se leen también desde la otra página (selectores) y desde Merchandising.
 gestionCrud("staff", "gestion-staff", ["gestion-areas", "gestion-merchandising"]);
+// Vínculo staff ↔ cuenta de la app: solo la página de staff (datos personales).
+allow("GET", "/gestion/staff/buscar-miembros", "gestion-staff");
+allow("PUT", "/gestion/staff/:n/miembro", "gestion-staff");
 gestionCrud("areas", "gestion-areas", ["gestion-staff"]);
 gestionCrud("empresas", "gestion-empresas");
 gestionCrud("tipos-donacion", "gestion-tipos-donacion");

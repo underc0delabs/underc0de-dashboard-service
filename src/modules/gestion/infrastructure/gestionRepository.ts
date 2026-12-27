@@ -1,6 +1,7 @@
 import { QueryTypes, type Transaction } from "sequelize";
 import { sequelize } from "../../../server/DbConnection.js";
 import { likePattern } from "../core/domain/gestionInput.js";
+import { BUSQUEDA_LIMITE, emailKey, fullName, nameKey, phoneKey } from "../core/domain/staffMiembros.js";
 import {
   GestionForeignKeyError,
   type AreaRow,
@@ -32,7 +33,33 @@ const wrapFk = async <T>(fn: () => Promise<T>): Promise<T> => {
 };
 
 const STAFF_COLUMNS = `s.id, s."nombreApellido", s.telefono, s.email,
-  to_char(s."fechaNacimiento", 'YYYY-MM-DD') AS "fechaNacimiento", s.estado, s."createdAt", s."updatedAt"`;
+  to_char(s."fechaNacimiento", 'YYYY-MM-DD') AS "fechaNacimiento", s.estado, s."createdAt", s."updatedAt",
+  s."usuarioId", mu.name AS "mName", mu.lastname AS "mLastname", mu.username AS "mUsername", mu.avatar AS "mAvatar"`;
+/** La cuenta de la app vinculada (solo datos mínimos: nada de teléfono ni email). */
+const STAFF_FROM = `"GestionStaff" s LEFT JOIN "Users" mu ON mu.id = s."usuarioId"`;
+
+/** Nombre completo normalizado en SQL, igual que nameKey (sin tildes, minúscula, solo [a-z0-9]). */
+const SQL_NAME_KEY = `btrim(regexp_replace(lower(translate(coalesce(u.name, '') || ' ' || coalesce(u.lastname, ''),
+  'ÁÀÄÂÉÈËÊÍÌÏÎÓÒÖÔÚÙÜÛÑáàäâéèëêíìïîóòöôúùüûñ', 'AAAAEEEEIIIIOOOOUUUUNaaaaeeeeiiiioooouuuun')), '[^a-z0-9]+', ' ', 'g'))`;
+const SQL_PHONE_KEY = `right(regexp_replace(coalesce(u.phone, ''), '[^0-9]', '', 'g'), 8)`;
+
+const toStaffRow = (r: any) => {
+  const { mName, mLastname, mUsername, mAvatar, ...rest } = r;
+  const usuarioId = r.usuarioId === null || r.usuarioId === undefined ? null : Number(r.usuarioId);
+  return {
+    ...rest,
+    usuarioId,
+    miembro:
+      usuarioId === null
+        ? null
+        : {
+            id: usuarioId,
+            nombre: fullName({ name: mName, lastname: mLastname, username: mUsername }),
+            username: mUsername ?? null,
+            avatar: mAvatar ?? null,
+          },
+  };
+};
 
 const attachAreas = async (rows: any[]): Promise<StaffRow[]> => {
   if (!rows.length) return [];
@@ -49,7 +76,7 @@ const attachAreas = async (rows: any[]): Promise<StaffRow[]> => {
     list.push({ id: Number(l.id), nombre: l.nombre });
     byStaff.set(Number(l.staffId), list);
   }
-  return rows.map((r) => ({ ...r, id: Number(r.id), areas: byStaff.get(Number(r.id)) ?? [] }));
+  return rows.map((r) => ({ ...toStaffRow(r), id: Number(r.id), areas: byStaff.get(Number(r.id)) ?? [] }));
 };
 
 const AREA_SELECT = `SELECT a.id, a.nombre, a."encargadoId", s."nombreApellido" AS "encargadoNombre",
@@ -98,7 +125,7 @@ export const GestionRepository = (): IGestionRepository => ({
       replacements.estado = filters.estado;
     }
     const rows = await sequelize.query(
-      `SELECT ${STAFF_COLUMNS} FROM "GestionStaff" s
+      `SELECT ${STAFF_COLUMNS} FROM ${STAFF_FROM}
         ${cond.length ? `WHERE ${cond.join(" AND ")}` : ""}
         ORDER BY s."nombreApellido" ASC, s.id ASC`,
       { replacements, type: QueryTypes.SELECT },
@@ -107,7 +134,7 @@ export const GestionRepository = (): IGestionRepository => ({
   },
 
   async getStaff(id) {
-    const rows = await sequelize.query(`SELECT ${STAFF_COLUMNS} FROM "GestionStaff" s WHERE s.id = :id`, {
+    const rows = await sequelize.query(`SELECT ${STAFF_COLUMNS} FROM ${STAFF_FROM} WHERE s.id = :id`, {
       replacements: { id },
       type: QueryTypes.SELECT,
     });
@@ -176,6 +203,93 @@ export const GestionRepository = (): IGestionRepository => ({
 
   async staffExists(id) {
     return (await GestionStaff.count({ where: { id } })) > 0;
+  },
+
+  async candidatasMiembro(staff) {
+    const tels = [...new Set(staff.map((s) => phoneKey(s.telefono)).filter((x): x is string => !!x))];
+    const mails = [...new Set(staff.map((s) => emailKey(s.email)).filter((x): x is string => !!x))];
+    const nombres = [...new Set(staff.map((s) => nameKey(s.nombreApellido)).filter((x): x is string => !!x))];
+    const cond: string[] = [];
+    if (tels.length) cond.push(`${SQL_PHONE_KEY} IN (:tels)`);
+    if (mails.length) cond.push(`lower(btrim(u.email)) IN (:mails)`);
+    if (nombres.length) cond.push(`${SQL_NAME_KEY} IN (:nombres)`);
+    if (!cond.length) return [];
+    const rows = await sequelize.query<any>(
+      `SELECT u.id, u.name, u.lastname, u.username, u.avatar, u.phone, u.email
+         FROM "Users" u
+        WHERE (${cond.join(" OR ")})
+          AND NOT EXISTS (SELECT 1 FROM "GestionStaff" g WHERE g."usuarioId" = u.id)
+        ORDER BY u.id ASC
+        LIMIT 500`,
+      { replacements: { tels, mails, nombres }, type: QueryTypes.SELECT },
+    );
+    return rows.map((r) => ({ ...r, id: Number(r.id) }));
+  },
+
+  async setStaffMiembro(id, usuarioId) {
+    try {
+      return await sequelize.transaction(async (transaction) => {
+        const staff = await sequelize.query<{ id: number }>(`SELECT id FROM "GestionStaff" WHERE id = :id FOR UPDATE`, {
+          replacements: { id },
+          type: QueryTypes.SELECT,
+          transaction,
+        });
+        if (!staff.length) return "staff-no-existe" as const;
+        if (usuarioId !== null) {
+          const user = await sequelize.query(`SELECT id FROM "Users" WHERE id = :usuarioId`, {
+            replacements: { usuarioId },
+            type: QueryTypes.SELECT,
+            transaction,
+          });
+          if (!user.length) return "usuario-no-existe" as const;
+          const otro = await sequelize.query(
+            `SELECT id FROM "GestionStaff" WHERE "usuarioId" = :usuarioId AND id <> :id`,
+            { replacements: { usuarioId, id }, type: QueryTypes.SELECT, transaction },
+          );
+          if (otro.length) return "ya-vinculado" as const;
+        }
+        await sequelize.query(`UPDATE "GestionStaff" SET "usuarioId" = :usuarioId, "updatedAt" = :now WHERE id = :id`, {
+          replacements: { id, usuarioId, now: new Date() },
+          transaction,
+        });
+        return "ok" as const;
+      });
+    } catch (e) {
+      // Carrera con otro vínculo a la misma cuenta (índice único) o la cuenta borrada en el medio.
+      if ((e as any)?.name === "SequelizeUniqueConstraintError") return "ya-vinculado";
+      if (isFkError(e)) return "usuario-no-existe";
+      throw e;
+    }
+  },
+
+  async buscarMiembros(q) {
+    const replacements: Record<string, unknown> = { like: likePattern(q), limite: BUSQUEDA_LIMITE };
+    const cond = [
+      `u.username ILIKE :like`,
+      `u.name ILIKE :like`,
+      `u.lastname ILIKE :like`,
+      `(coalesce(u.name, '') || ' ' || coalesce(u.lastname, '')) ILIKE :like`,
+      `u.email ILIKE :like`,
+    ];
+    if (/^\d{1,9}$/.test(q)) {
+      cond.push(`u.id = :id`);
+      replacements.id = Number(q);
+    }
+    const rows = await sequelize.query<any>(
+      `SELECT u.id, u.name, u.lastname, u.username, u.avatar, g.id AS "staffId"
+         FROM "Users" u LEFT JOIN "GestionStaff" g ON g."usuarioId" = u.id
+        WHERE ${cond.join(" OR ")}
+        ORDER BY (lower(u.username) = lower(:exacto)) DESC, u.name ASC, u.lastname ASC, u.id ASC
+        LIMIT :limite`,
+      { replacements: { ...replacements, exacto: q }, type: QueryTypes.SELECT },
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      nombre: fullName(r),
+      username: r.username ?? null,
+      avatar: r.avatar ?? null,
+      staffId: r.staffId === null || r.staffId === undefined ? null : Number(r.staffId),
+    }));
   },
 
   async listAreas(filters) {

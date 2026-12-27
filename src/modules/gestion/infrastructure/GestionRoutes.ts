@@ -3,6 +3,7 @@ import type { DependencyManager } from "../../../dependencyManager.js";
 import { ErrorResponse, SuccessResponse } from "../../../helpers/api.js";
 import type { IJwtValidator } from "../../../middlewares/JwtValidator/core/IJwtValidator.js";
 import { requirePanelAccess } from "../../../middlewares/RequirePanelAccess.js";
+import { hasPermission } from "../../../middlewares/panelRoutePermissions.js";
 import { GestionService, type IGestionService } from "../core/gestionService.js";
 import { GestionRepository } from "./gestionRepository.js";
 
@@ -12,6 +13,9 @@ import { GestionRepository } from "./gestionRepository.js";
  *
  *   GET    /gestion/staff?q=&areaId=&estado=      GET /gestion/staff/:id
  *   POST   /gestion/staff                         PATCH /gestion/staff/:id     DELETE /gestion/staff/:id
+ *   PUT    /gestion/staff/:id/miembro { usuarioId | null }   GET /gestion/staff/buscar-miembros?q=
+ * El vínculo con la cuenta de la app (miembro, sugerencias) solo lo ve quien tiene "gestion-staff":
+ * el listado también lo leen Áreas y Merchandising, y a ellos les llega sin ese dato.
  *   GET    /gestion/areas?q=&encargadoId=         GET /gestion/areas/:id
  *   POST   /gestion/areas                         PATCH /gestion/areas/:id     DELETE /gestion/areas/:id
  */
@@ -27,8 +31,28 @@ export const buildGestionRouter = (auth: RequestHandler, service: IGestionServic
         .catch((error) => ErrorResponse(res, error instanceof Error ? error : new Error(String(error))));
     };
 
-  router.get("/gestion/staff", guard, handle(200, "Staff obtenido", (req) => service.listStaff(req.query)));
-  router.get("/gestion/staff/:id", guard, handle(200, "Miembro obtenido", (req) => service.getStaff(req.params.id)));
+  const withMiembros = (req: Request) => ({ withMiembros: hasPermission((req as any).auth, "gestion-staff") });
+  router.get(
+    "/gestion/staff",
+    guard,
+    handle(200, "Staff obtenido", (req) => service.listStaff(req.query, withMiembros(req))),
+  );
+  // Antes de /gestion/staff/:id para que "buscar-miembros" no se tome como id.
+  router.get(
+    "/gestion/staff/buscar-miembros",
+    guard,
+    handle(200, "Miembros encontrados", (req) => service.buscarMiembros(req.query)),
+  );
+  router.get(
+    "/gestion/staff/:id",
+    guard,
+    handle(200, "Miembro obtenido", (req) => service.getStaff(req.params.id, withMiembros(req))),
+  );
+  router.put(
+    "/gestion/staff/:id/miembro",
+    guard,
+    handle(200, "Vínculo con el miembro actualizado.", (req) => service.vincularMiembro(req.params.id, req.body)),
+  );
   router.post("/gestion/staff", guard, handle(201, "Miembro del staff creado.", (req) => service.createStaff(req.body)));
   router.patch(
     "/gestion/staff/:id",
