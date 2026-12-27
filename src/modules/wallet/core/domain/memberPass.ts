@@ -6,6 +6,8 @@ export interface MemberPassData {
   fullName: string;
   username: string;
   isPro: boolean;
+  /** Integrante del staff activo: el pase muestra "STAFF". */
+  isStaff: boolean;
   /** Alta del usuario en la app (Users.createdAt). */
   memberSince: Date | null;
   /** Id de miembro del foro, como el "#123" de la credencial de la app. */
@@ -40,7 +42,8 @@ const toDateOrNull = (value: unknown): Date | null => {
 export const toMemberPassData = (
   user: any,
   shareCode: string,
-  publicBaseUrl: string
+  publicBaseUrl: string,
+  extra: { isStaff?: boolean } = {}
 ): MemberPassData => {
   const username = String(user?.username ?? "").trim();
   const forumId = user?.forumUserId != null ? String(user.forumUserId).trim() : "";
@@ -49,6 +52,7 @@ export const toMemberPassData = (
     fullName: fullNameOf(user) || username,
     username,
     isPro: Boolean(user?.vip),
+    isStaff: extra.isStaff === true,
     memberSince: toDateOrNull(user?.createdAt),
     memberNumber: forumId ? forumId.replace(/^#+/, "") : null,
     qrValue: buildCredentialQrValue(publicBaseUrl, shareCode),
@@ -69,6 +73,9 @@ export const memberPassFingerprint = (data: MemberPassData): string =>
         data.memberSince ? data.memberSince.toISOString().slice(0, 10) : null,
         data.memberNumber,
         data.qrValue,
+        // Solo si es staff: así la huella del resto de los pases no cambia y no
+        // se los marca a todos como desactualizados.
+        ...(data.isStaff ? ["staff"] : []),
       ])
     )
     .digest("hex");
@@ -82,3 +89,6 @@ export const formatMemberSince = (date: Date | null): string => {
 };
 
 export const levelLabel = (isPro: boolean): "PRO" | "FREE" => (isPro ? "PRO" : "FREE");
+
+/** Texto del distintivo de staff (igual en la app y en Wallet). */
+export const STAFF_LABEL = "STAFF";

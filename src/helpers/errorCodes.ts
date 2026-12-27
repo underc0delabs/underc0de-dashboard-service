@@ -28,6 +28,7 @@ export const ERROR_CODES = {
   USR_NOT_ACTIVE: "UC-USR-002",
   USR_CREATE_FROM_PANEL: "UC-USR-003", // el panel debe usar Alta miembro
   USR_SIGNUP_MISSING_FIELDS: "UC-USR-004", // alta sin nombre o apellido
+  USR_INVALID_BIRTHDAY: "UC-USR-005", // fecha de nacimiento inválida o fuera de rango (10 a 100 años)
   FCM_USER_NOT_FOUND: "UC-FCM-001", // token push antes de que exista el usuario
   FCM_INVALID_TOKEN: "UC-FCM-002", // lo que llegó no tiene forma de token FCM (p. ej. un JWT)
   // Login con Google / Apple

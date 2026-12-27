@@ -79,6 +79,16 @@ describe("objeto genérico de Google Wallet", () => {
     );
   });
 
+  it("staff: STAFF en el subtítulo y en un módulo; sin staff, como siempre", () => {
+    const staff: any = buildGenericObject({ ...data, isStaff: true }, ids, "https://x/logo.png");
+    assert.match(staff.subheader.defaultValue.value, /^STAFF · Miembro/);
+    assert.match(staff.subheader.translatedValues[0].value, /^STAFF · /);
+    assert.equal(module(staff, "staff").body, "STAFF");
+    const plain: any = buildGenericObject({ ...data, isStaff: false }, ids, "https://x/logo.png");
+    assert.doesNotMatch(plain.subheader.defaultValue.value, /STAFF/);
+    assert.equal(plain.textModulesData.some((m: any) => m.id === "staff"), false);
+  });
+
   it("la clase muestra en el frente los módulos del objeto", () => {
     const cls: any = buildGenericClass(ids);
     const paths = JSON.stringify(cls.classTemplateInfo);

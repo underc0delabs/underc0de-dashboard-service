@@ -26,6 +26,8 @@ export interface WalletPorts {
   readAppleConfig: () => ConfigResult<AppleWalletConfig>;
   readGoogleConfig: () => ConfigResult<GoogleWalletConfig>;
   getUserById: (userId: number) => Promise<any | null>;
+  /** Staff activo (GestionStaff): el pase lleva el distintivo STAFF. Opcional en tests. */
+  isStaff?: (userId: number) => Promise<boolean>;
   ensureShareCode: (userId: number) => Promise<string>;
   signApplePass: (passJson: Record<string, unknown>, config: AppleWalletConfig) => Buffer;
   pushPassUpdates: (
@@ -118,7 +120,8 @@ export const WalletActions = (repo: IWalletRepository, ports: WalletPorts) => {
     if (!user) return null;
     if (user.status === false) throw new UserNotActiveException();
     const shareCode = await ports.ensureShareCode(userId);
-    const data = toMemberPassData(user, shareCode, publicBaseUrl);
+    const isStaff = ports.isStaff ? await ports.isStaff(userId).catch(() => false) : false;
+    const data = toMemberPassData(user, shareCode, publicBaseUrl, { isStaff });
     return { data, fingerprint: memberPassFingerprint(data) };
   };
 

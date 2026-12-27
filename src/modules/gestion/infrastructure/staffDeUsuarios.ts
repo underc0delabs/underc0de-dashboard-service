@@ -31,6 +31,23 @@ export const marcarStaff = async <T extends { id?: unknown }>(users: T[]): Promi
   });
 };
 
+/**
+ * ¿Esta cuenta es del staff activo? Para la credencial del propio usuario
+ * (GET /users/me) y su pase de Wallet. Si la consulta falla, false: la
+ * credencial se ve como siempre.
+ */
+export const esStaffDeUsuario = async (userId: unknown): Promise<boolean> => {
+  const id = Number(userId);
+  if (!Number.isInteger(id) || id <= 0) return false;
+  try {
+    const map = await staffIdsDeUsuarios([id]);
+    return map.has(id);
+  } catch (e: any) {
+    console.warn("[staff] no se pudo saber si es staff:", e?.message ?? e);
+    return false;
+  }
+};
+
 type CumpleMiembro = { id: number | string; birthday: string; [k: string]: unknown };
 
 const nombreSinRepetir = (name?: string | null, lastname?: string | null): string => {

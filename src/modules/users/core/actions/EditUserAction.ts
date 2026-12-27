@@ -4,7 +4,12 @@ import { IUserRepository } from "../repository/IMongoUserRepository.js";
 import { IHashService } from "../services/IHashService.js";
 import { ISubscriptionPlanRepository } from "../../../subscriptionPlan/core/repository/ISubscriptionPlanRepository.js";
 import { lifetimeNextPaymentDate } from "../domain/userVipPolicy.js";
-import { parseBirthday } from "../../../../helpers/parseBirthday.js";
+import {
+  ADMIN_BIRTHDAY_RANGE,
+  APP_BIRTHDAY_RANGE,
+  isBlankBirthday,
+  requireValidBirthday,
+} from "../../../../helpers/birthdayInput.js";
 import { buildProfessionalUpdate } from "../domain/professionalProfile.js";
 
 const EDIT_ALLOWED_KEYS = [
@@ -63,8 +68,17 @@ const buildUpdatePayload = (
   if (payload.password) {
     payload.password = hashService.hash(String(payload.password));
   }
-  if (payload.birthday != null && typeof payload.birthday === "string") {
-    payload.birthday = parseBirthday(String(payload.birthday));
+  // Fecha de nacimiento: "" no toca la guardada; algo que no es una fecha real
+  // (o fuera de 10–100 años desde la app) es un 400. Antes se guardaba "hoy".
+  if ("birthday" in payload) {
+    if (isBlankBirthday(payload.birthday)) {
+      delete payload.birthday;
+    } else {
+      payload.birthday = requireValidBirthday(
+        payload.birthday,
+        isAdminEdit ? ADMIN_BIRTHDAY_RANGE : APP_BIRTHDAY_RANGE
+      );
+    }
   }
   // Perfil profesional: lo edita el propio usuario (no es privilegiado), pero
   // se valida acá porque es público. Si algo no cierra, 400 sin guardar nada.

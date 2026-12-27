@@ -1,5 +1,5 @@
 import { ownAccountIdForForumLookup } from "../../../../helpers/ownAccountLookup.js";
-import { cumplesConStaff, marcarStaff } from "../../../gestion/infrastructure/staffDeUsuarios.js";
+import { cumplesConStaff, esStaffDeUsuario, marcarStaff } from "../../../gestion/infrastructure/staffDeUsuarios.js";
 import { ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import { Request, Response } from "express";
 import { ErrorResponse, SuccessResponse } from "../../../../helpers/api.js";
@@ -13,6 +13,15 @@ import {
   canSeePrivateProfile,
   toPublicUserProfile,
 } from "../../core/domain/publicUserProfile.js";
+/**
+ * Solo en la respuesta del propio usuario (o del panel): `esStaff` le pone el
+ * distintivo STAFF a su credencial. Al perfil público de otro no se agrega.
+ */
+const conEsStaff = async <T extends { id?: unknown }>(user: T): Promise<T & { esStaff: boolean }> => ({
+  ...user,
+  esStaff: user?.id != null ? await esStaffDeUsuario(user.id) : false,
+});
+
 const name = "Usuario";
 const pronoun = "o";
 
@@ -213,7 +222,7 @@ export const UserControllers = ({
       if (ownFirst) {
         try {
           const own = await getCurrentUser.execute(ownFirst);
-          if (own) return SuccessResponse(res, 200, "Usuario obtenido correctamente", own);
+          if (own) return SuccessResponse(res, 200, "Usuario obtenido correctamente", await conEsStaff(own));
         } catch {
           // sigue con la búsqueda normal
         }
@@ -232,13 +241,13 @@ export const UserControllers = ({
       );
       const message = "Usuario obtenido correctamente";
       getByUsernameExecution
-        .then((user: any) => {
+        .then(async (user: any) => {
           const auth = (req as any).auth;
           SuccessResponse(
             res,
             200,
             message,
-            canSeePrivateProfile(auth, user) ? user : toPublicUserProfile(user),
+            canSeePrivateProfile(auth, user) ? await conEsStaff(user) : toPublicUserProfile(user),
           );
         })
         .catch(async (error: any) => {
@@ -255,7 +264,7 @@ export const UserControllers = ({
                 console.warn(
                   `[GetUserByUsername] '${req.params.username}' no existe; se devuelve la cuenta propia id=${ownId} (mismo email del foro)`,
                 );
-                return SuccessResponse(res, 200, message, own);
+                return SuccessResponse(res, 200, message, await conEsStaff(own));
               }
             } catch {
               // sigue con el 404 original
@@ -276,8 +285,8 @@ export const UserControllers = ({
       const getMeExecution = getCurrentUser.execute(auth.id);
       const message = "Usuario obtenido correctamente";
       getMeExecution
-        .then((user: any) => {
-          SuccessResponse(res, 200, message, user);
+        .then(async (user: any) => {
+          SuccessResponse(res, 200, message, await conEsStaff(user));
         })
         .catch((error: any) => {
           errorResponses[error.name](res, error);
