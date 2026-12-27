@@ -1,6 +1,10 @@
 import crypto from "crypto";
 import IUser from "../entities/IUser.js";
-import { parseBirthday } from "../../../../helpers/parseBirthday.js";
+import {
+  checkBirthday,
+  isBlankBirthday,
+  requireValidBirthday,
+} from "../../../../helpers/birthdayInput.js";
 import { CodedError, ERROR_CODES } from "../../../../helpers/errorCodes.js";
 import { normalizeExternalAvatar } from "../../../../helpers/externalAvatar.js";
 import { missingSignupFields } from "../domain/profileCompleteness.js";
@@ -41,12 +45,10 @@ export const SaveUserAction = (
               // El email no se cambia desde la app: viene del foro y ayudaba a
               // identificar la cuenta (mismo criterio que EditUserAction).
               idNumber: body.idNumber,
-              birthday:
-                body.birthday instanceof Date
-                  ? body.birthday
-                  : typeof body.birthday === "string"
-                    ? parseBirthday(body.birthday)
-                    : body.birthday,
+              // Sin fecha no se toca; una fecha inválida o fuera de rango es un 400.
+              birthday: isBlankBirthday(body.birthday)
+                ? undefined
+                : requireValidBirthday(body.birthday),
               country: (body as any).country,
               province: (body as any).province,
             };
@@ -70,12 +72,12 @@ export const SaveUserAction = (
           }
           // Sin fecha queda en null: antes se guardaba la fecha del alta y el
           // perfil parecía completo con un cumpleaños inventado.
-          const birthday =
-            body.birthday instanceof Date
-              ? body.birthday
-              : typeof body.birthday === "string" && (body.birthday as string).trim()
-                ? parseBirthday(body.birthday)
-                : null;
+          // Una fecha inválida o fuera de rango tampoco se inventa: queda en null y
+          // la app la pide después (no se corta el alta por esto).
+          const birthdayCheck = isBlankBirthday(body.birthday)
+            ? null
+            : checkBirthday(body.birthday);
+          const birthday = birthdayCheck?.ok ? birthdayCheck.date : null;
           // Avatar del foro (lo trae el validador al leer userData con el token
           // del foro); nunca del body, para que nadie ponga una URL arbitraria.
           const forumAvatar = normalizeExternalAvatar(auth.forumAvatar);

@@ -193,3 +193,49 @@ describe("EditUserAction - perfil profesional", () => {
     assert.equal(userEdits.length, 0);
   });
 });
+
+describe("EditUserAction - fecha de nacimiento", () => {
+  const make = () => {
+    const edits: any[] = [];
+    const usersRepo: any = {
+      edit: async (data: any) => {
+        edits.push(data);
+      },
+      getById: async () => ({ id: 5 }),
+    };
+    const action = EditUserAction(usersRepo, { hash: (v: string) => v } as any, {} as any);
+    return { action, edits };
+  };
+
+  it("desde la app guarda una fecha válida", async () => {
+    const { action, edits } = make();
+    await action.execute({ birthday: "10/05/1990" } as any, "5");
+    assert.equal((edits[0].birthday as Date).getFullYear(), 1990);
+  });
+
+  it("desde la app rechaza basura y fechas fuera de 10–100 años sin guardar nada", async () => {
+    for (const bad of ["hola", "31/02/1990", "01/01/2025", "01/01/1900"]) {
+      const { action, edits } = make();
+      await assert.rejects(action.execute({ birthday: bad, name: "X" } as any, "5"), (e: any) => {
+        assert.equal(e.code, "UC-USR-005");
+        assert.equal(e.status, 400);
+        return true;
+      });
+      assert.equal(edits.length, 0, bad);
+    }
+  });
+
+  it("vacío no toca la fecha guardada (antes guardaba 'hoy')", async () => {
+    const { action, edits } = make();
+    await action.execute({ birthday: "", name: "X" } as any, "5");
+    assert.equal("birthday" in edits[0], false);
+    assert.equal(edits[0].name, "X");
+  });
+
+  it("el panel puede corregir una fecha fuera del rango de la app", async () => {
+    const { action, edits } = make();
+    await action.execute({ birthday: "2022-04-25" } as any, "5", { isAdminEdit: true });
+    assert.equal((edits[0].birthday as Date).getFullYear(), 2022);
+  });
+});
+

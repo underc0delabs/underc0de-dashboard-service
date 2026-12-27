@@ -1,5 +1,5 @@
 import jwt from "jsonwebtoken";
-import { formatMemberSince, levelLabel, MemberPassData } from "./memberPass.js";
+import { formatMemberSince, levelLabel, MemberPassData, STAFF_LABEL } from "./memberPass.js";
 
 export const GOOGLE_WALLET_SAVE_URL = "https://pay.google.com/gp/v/save/";
 
@@ -54,8 +54,8 @@ export const buildGenericObject = (
   state: "ACTIVE",
   cardTitle: localized("Underc0de"),
   subheader: localized(
-    data.isPro ? "Miembro PRO" : "Miembro",
-    data.isPro ? "PRO member" : "Member"
+    `${data.isStaff ? `${STAFF_LABEL} · ` : ""}${data.isPro ? "Miembro PRO" : "Miembro"}`,
+    `${data.isStaff ? `${STAFF_LABEL} · ` : ""}${data.isPro ? "PRO member" : "Member"}`
   ),
   header: localized(data.fullName),
   logo: {
@@ -69,6 +69,10 @@ export const buildGenericObject = (
     alternateText: data.username ? `@${data.username}` : undefined,
   },
   textModulesData: [
+    ...(data.isStaff
+      ? [{ id: "staff", header: "Equipo", body: STAFF_LABEL,
+          localizedHeader: localized("Equipo", "Team") }]
+      : []),
     { id: "level", header: "Nivel", body: levelLabel(data.isPro),
       localizedHeader: localized("Nivel", "Level") },
     { id: "member_since", header: "Miembro desde", body: formatMemberSince(data.memberSince),

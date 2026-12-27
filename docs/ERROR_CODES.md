@@ -27,6 +27,8 @@ Los errores sin código específico usan `UC-<ÁREA>-<STATUS>`. El área son las
 | UC-USR-001 | El usuario no existe |
 | UC-USR-002 | El usuario no está activo |
 | UC-USR-003 | Se intentó crear un miembro desde el panel con `POST /users` (hay que usar Alta miembro) |
+| UC-USR-004 | Alta sin nombre o apellido |
+| UC-USR-005 | Fecha de nacimiento inválida o fuera de rango (la app acepta de 10 a 100 años) |
 | UC-FCM-001 | Token de notificaciones enviado antes de que exista el usuario |
 | UC-FCM-002 | Lo enviado como token de notificaciones no tiene forma de token FCM (p. ej. un JWT) |
 | UC-NTF-001 | La notificación no existe o no es del usuario |

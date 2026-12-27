@@ -71,6 +71,16 @@ describe("datos de la credencial", () => {
       assert.notEqual(memberPassFingerprint(changed), base);
     }
   });
+
+  it("staff: cambia la huella solo del staff; la de los demás queda igual que antes", () => {
+    const plain = toMemberPassData(user(), "code12345", "https://x.test");
+    const noStaff = toMemberPassData(user(), "code12345", "https://x.test", { isStaff: false });
+    const staff = toMemberPassData(user(), "code12345", "https://x.test", { isStaff: true });
+    assert.equal(plain.isStaff, false);
+    assert.equal(staff.isStaff, true);
+    assert.equal(memberPassFingerprint(noStaff), memberPassFingerprint(plain));
+    assert.notEqual(memberPassFingerprint(staff), memberPassFingerprint(plain));
+  });
 });
 
 describe("pass.json de Apple Wallet", () => {
@@ -106,6 +116,19 @@ describe("pass.json de Apple Wallet", () => {
     assert.equal(level.value, "PRO");
     assert.match(level.changeMessage, /%@/);
     assert.equal(pro.labelColor, PASS_COLORS.pro.labelColor);
+  });
+
+  it("staff: STAFF en el encabezado y un agradecimiento atrás; sin staff, nada", () => {
+    const staff: any = buildApplePassJson({ ...data, isStaff: true }, identity);
+    assert.equal(fields(staff, "headerFields").staff.value, "STAFF");
+    assert.equal(fields(staff, "headerFields").level.value, "FREE");
+    assert.ok(fields(staff, "backFields").staff);
+    const labels = [...staff.generic.headerFields, ...staff.generic.backFields].map((f: any) => f.label);
+    for (const label of labels) assert.ok(PASS_LOCALIZATIONS.en[label], `falta traducción: ${label}`);
+    assert.ok(PASS_LOCALIZATIONS.en[fields(staff, "backFields").staff.value]);
+    const plain: any = buildApplePassJson(data, identity);
+    assert.equal(fields(plain, "headerFields").staff, undefined);
+    assert.equal(fields(plain, "backFields").staff, undefined);
   });
 
   it("sin n.º de miembro no muestra el campo", () => {

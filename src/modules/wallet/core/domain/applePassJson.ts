@@ -1,4 +1,4 @@
-import { formatMemberSince, levelLabel, MemberPassData } from "./memberPass.js";
+import { formatMemberSince, levelLabel, MemberPassData, STAFF_LABEL } from "./memberPass.js";
 
 /** Colores de la credencial de la app (tema underc0de: cyan FREE, naranja PRO). */
 export const PASS_COLORS = {
@@ -30,6 +30,9 @@ export const PASS_STRINGS_EN: Record<string, string> = {
   "Credencial de miembro de la comunidad Underc0de. Mostrá el QR para que otros miembros te agreguen en Conexiones.":
     "Underc0de community membership card. Show the QR code so other members can add you in Connections.",
   Sitio: "Website",
+  Equipo: "Team",
+  "Integrante del staff de Underc0de. ¡Gracias por sumar a la comunidad!":
+    "Underc0de staff member. Thanks for helping the community!",
 };
 
 export interface ApplePassIdentity {
@@ -95,6 +98,9 @@ export const buildApplePassJson = (
     ],
     generic: {
       headerFields: [
+        ...(data.isStaff
+          ? [{ key: "staff", label: "Equipo", value: STAFF_LABEL }]
+          : []),
         {
           key: "level",
           label: "Nivel",
@@ -106,6 +112,15 @@ export const buildApplePassJson = (
       secondaryFields,
       auxiliaryFields,
       backFields: [
+        ...(data.isStaff
+          ? [
+              {
+                key: "staff",
+                label: "Equipo",
+                value: "Integrante del staff de Underc0de. ¡Gracias por sumar a la comunidad!",
+              },
+            ]
+          : []),
         {
           key: "about",
           label: "Sobre esta credencial",

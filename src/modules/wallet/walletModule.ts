@@ -11,6 +11,7 @@ import {
   signApplePass,
 } from "./infrastructure/services/applePassSigner.js";
 import { sendPassUpdatePushes } from "./infrastructure/services/apnsPassPusher.js";
+import { esStaffDeUsuario } from "../gestion/infrastructure/staffDeUsuarios.js";
 import {
   ensureGenericClass,
   loadServiceAccount,
@@ -28,6 +29,7 @@ export const WalletModuleInitializer = (dependencyManager: DependencyManager) =>
     readAppleConfig: () => readAppleWalletConfig(),
     readGoogleConfig: () => readGoogleWalletConfig(),
     getUserById: (userId) => userRepository.getById(String(userId)),
+    isStaff: (userId) => esStaffDeUsuario(userId),
     ensureShareCode: async (userId) => {
       const existing = await connectionRepository.getUserShareCode(userId);
       if (existing) return existing;
