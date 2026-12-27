@@ -14,6 +14,7 @@ import { isInternalPreapprovalId } from "../../../subscriptionPlan/core/domain/s
 import { resolveUserVip, buildPendingSubscriptionView } from "../../core/domain/userVipPolicy.js";
 import { planRowGivesPro } from "../../../subscriptionPlan/core/domain/mpPlanKind.js";
 import { notifyWalletPassMaybeChanged } from "../../../../services/wallet/walletPassChangeHook.js";
+import { STAFF_USER_IDS_SQL, marcarStaff } from "../../../gestion/infrastructure/staffDeUsuarios.js";
 
 const flattenInternalMember = (userJson: Record<string, unknown>) => {
   const im = userJson.internalMember as Record<string, unknown> | null | undefined;
@@ -459,10 +460,14 @@ export const MongoUserRepository = (): IUserRepository => ({
       where = { [Op.and]: [baseWhere, { id: { [Op.notIn]: proIds } }] };
     if (filter === "cancelled") where = { [Op.and]: [baseWhere, idsOrNone(cancelledIds)] };
     if (filter === "pending") where = { [Op.and]: [baseWhere, idsOrNone(pendingIds)] };
+    // Cuentas vinculadas a una persona del staff de la gestión (GestionStaff."usuarioId").
+    const staffWhere = { [Op.and]: [baseWhere, { id: { [Op.in]: Sequelize.literal(`(${STAFF_USER_IDS_SQL})`) } }] };
+    if (filter === "staff") where = staffWhere;
 
-    const [total, totalBase] = await Promise.all([
+    const [total, totalBase, totalStaff] = await Promise.all([
       UserModel.count({ where }),
       UserModel.count({ where: baseWhere }),
+      UserModel.count({ where: staffWhere }),
     ]);
     const rows = await UserModel.findAll({
       where,
@@ -477,7 +482,7 @@ export const MongoUserRepository = (): IUserRepository => ({
     });
 
     return {
-      users: rows.map(mapUserWithSubscriptionInfo),
+      users: await marcarStaff(rows.map(mapUserWithSubscriptionInfo)),
       pagination: {
         total,
         page,
@@ -490,6 +495,7 @@ export const MongoUserRepository = (): IUserRepository => ({
           free: totalBase - proIds.length,
           cancelled: cancelledIds.length,
           pending: pendingIds.length,
+          staff: totalStaff,
         },
       },
     };
