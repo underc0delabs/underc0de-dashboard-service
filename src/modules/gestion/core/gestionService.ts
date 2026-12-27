@@ -12,6 +12,7 @@ import {
 } from "./domain/gestionInput.js";
 import {
   parseBusqueda,
+  parseEsStaff,
   parseVinculo,
   sugerir,
   type CandidataMiembro,
@@ -39,6 +40,13 @@ export type StaffRow = {
 
 /** Resultado del buscador de cuentas para vincular (datos mínimos). */
 export type MiembroBuscado = MiembroResumen & { staffId: number | null };
+
+/** Resultado de marcar / desmarcar una cuenta como staff desde Usuarios. */
+export type StaffDeUsuarioAccion = "creado" | "vinculado" | "reactivado" | "desactivado" | "sin-cambios";
+export type StaffDeUsuarioResultado =
+  | "usuario-no-existe"
+  | { accion: StaffDeUsuarioAccion; staffId: number | null };
+export type StaffDeUsuario = { usuarioId: number; esStaff: boolean; staffId: number | null; accion: StaffDeUsuarioAccion };
 
 export type VincularResultado = "ok" | "staff-no-existe" | "usuario-no-existe" | "ya-vinculado";
 
@@ -77,6 +85,11 @@ export interface IGestionRepository {
   /** Vincula (o desvincula con null) la cuenta de la app de un integrante. */
   setStaffMiembro(id: number, usuarioId: number | null): Promise<VincularResultado>;
   buscarMiembros(q: string): Promise<MiembroBuscado[]>;
+  /**
+   * Marca (o desmarca) una cuenta de la app como staff: reactiva su integrante, vincula al que es
+   * la misma persona o crea uno nuevo; al desmarcar, lo pasa a inactivo (no borra su historial).
+   */
+  setStaffDeUsuario(usuarioId: number, esStaff: boolean): Promise<StaffDeUsuarioResultado>;
   listAreas(filters: AreaFilters): Promise<AreaRow[]>;
   getArea(id: number): Promise<AreaRow | null>;
   saveArea(id: number | null, data: AreaInput): Promise<number | null>;
@@ -99,6 +112,7 @@ export interface IGestionService {
   getStaff(id: unknown, opts?: StaffReadOptions): Promise<StaffRow>;
   vincularMiembro(id: unknown, body: unknown): Promise<StaffRow>;
   buscarMiembros(query: unknown): Promise<MiembroBuscado[]>;
+  staffDeUsuario(usuarioId: unknown, body: unknown): Promise<StaffDeUsuario>;
   createStaff(body: unknown): Promise<StaffRow>;
   updateStaff(id: unknown, body: unknown): Promise<StaffRow>;
   deleteStaff(id: unknown): Promise<{ id: number }>;
@@ -197,6 +211,13 @@ export const GestionService = (repo: IGestionRepository, now: () => Date = () =>
     async buscarMiembros(query) {
       const q = parseBusqueda(query);
       return q === null ? [] : repo.buscarMiembros(q);
+    },
+    async staffDeUsuario(usuarioId, body) {
+      const id = routeId(usuarioId);
+      const esStaff = parseEsStaff(body);
+      const r = await repo.setStaffDeUsuario(id, esStaff);
+      if (r === "usuario-no-existe") throw notFound();
+      return { usuarioId: id, esStaff, staffId: r.staffId, accion: r.accion };
     },
     createStaff: (body) => saveStaff(null, body),
     updateStaff: async (id, body) => saveStaff(routeId(id), body),

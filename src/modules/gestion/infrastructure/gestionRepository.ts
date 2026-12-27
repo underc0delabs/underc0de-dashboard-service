@@ -1,7 +1,7 @@
 import { QueryTypes, type Transaction } from "sequelize";
 import { sequelize } from "../../../server/DbConnection.js";
 import { likePattern } from "../core/domain/gestionInput.js";
-import { BUSQUEDA_LIMITE, emailKey, fullName, nameKey, phoneKey } from "../core/domain/staffMiembros.js";
+import { BUSQUEDA_LIMITE, emailKey, fullName, nameKey, phoneKey, staffParaCuenta } from "../core/domain/staffMiembros.js";
 import {
   GestionForeignKeyError,
   type AreaRow,
@@ -257,6 +257,69 @@ export const GestionRepository = (): IGestionRepository => ({
     } catch (e) {
       // Carrera con otro vínculo a la misma cuenta (índice único) o la cuenta borrada en el medio.
       if ((e as any)?.name === "SequelizeUniqueConstraintError") return "ya-vinculado";
+      if (isFkError(e)) return "usuario-no-existe";
+      throw e;
+    }
+  },
+
+  async setStaffDeUsuario(usuarioId, esStaff) {
+    try {
+      return await sequelize.transaction(async (transaction) => {
+        const q = <T extends object>(sql: string, replacements: Record<string, unknown>) =>
+          sequelize.query<T>(sql, { replacements, type: QueryTypes.SELECT, transaction });
+        const now = new Date();
+        // La cuenta bloqueada: dos marcas a la vez de la misma cuenta van en fila.
+        const [user] = await q<any>(
+          `SELECT id, name, lastname, username, avatar, phone, email FROM "Users" WHERE id = :usuarioId FOR UPDATE`,
+          { usuarioId },
+        );
+        if (!user) return "usuario-no-existe" as const;
+        const [propio] = await q<{ id: number; estado: string }>(
+          `SELECT id, estado FROM "GestionStaff" WHERE "usuarioId" = :usuarioId FOR UPDATE`,
+          { usuarioId },
+        );
+        const setEstado = (id: number, estado: string) =>
+          sequelize.query(`UPDATE "GestionStaff" SET estado = :estado, "updatedAt" = :now WHERE id = :id`, {
+            replacements: { id, estado, now },
+            transaction,
+          });
+        if (!esStaff) {
+          if (!propio || propio.estado !== "activo") return { accion: "sin-cambios" as const, staffId: null };
+          await setEstado(propio.id, "inactivo");
+          return { accion: "desactivado" as const, staffId: null };
+        }
+        if (propio) {
+          if (propio.estado === "activo") return { accion: "sin-cambios" as const, staffId: Number(propio.id) };
+          await setEstado(propio.id, "activo");
+          return { accion: "reactivado" as const, staffId: Number(propio.id) };
+        }
+        const sinCuenta = await q<{ id: number; nombreApellido: string; telefono: string; email: string | null }>(
+          `SELECT id, "nombreApellido", telefono, email FROM "GestionStaff" WHERE "usuarioId" IS NULL FOR UPDATE`,
+          {},
+        );
+        const mismo = staffParaCuenta(user, sinCuenta);
+        if (mismo !== null) {
+          await sequelize.query(
+            `UPDATE "GestionStaff" SET "usuarioId" = :usuarioId, estado = 'activo', "updatedAt" = :now WHERE id = :id`,
+            { replacements: { id: mismo, usuarioId, now }, transaction },
+          );
+          return { accion: "vinculado" as const, staffId: Number(mismo) };
+        }
+        const email = emailKey(user.email);
+        const [creado] = await q<{ id: number }>(
+          `INSERT INTO "GestionStaff" ("nombreApellido", telefono, email, estado, "usuarioId", "createdAt", "updatedAt")
+           VALUES (:nombre, :telefono, :email, 'activo', :usuarioId, :now, :now) RETURNING id`,
+          {
+            nombre: (fullName(user) || `Usuario ${usuarioId}`).slice(0, 150),
+            telefono: String(user.phone ?? "").trim().slice(0, 50),
+            email: email && email.length <= 150 ? email : null,
+            usuarioId,
+            now,
+          },
+        );
+        return { accion: "creado" as const, staffId: Number(creado.id) };
+      });
+    } catch (e) {
       if (isFkError(e)) return "usuario-no-existe";
       throw e;
     }

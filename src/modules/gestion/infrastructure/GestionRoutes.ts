@@ -14,6 +14,7 @@ import { GestionRepository } from "./gestionRepository.js";
  *   GET    /gestion/staff?q=&areaId=&estado=      GET /gestion/staff/:id
  *   POST   /gestion/staff                         PATCH /gestion/staff/:id     DELETE /gestion/staff/:id
  *   PUT    /gestion/staff/:id/miembro { usuarioId | null }   GET /gestion/staff/buscar-miembros?q=
+ *   PUT    /gestion/usuarios/:id/staff { esStaff }   (el checkbox "Staff" de Usuarios; ver setStaffDeUsuario)
  * El vínculo con la cuenta de la app (miembro, sugerencias) solo lo ve quien tiene "gestion-staff":
  * el listado también lo leen Áreas y Merchandising, y a ellos les llega sin ese dato.
  *   GET    /gestion/areas?q=&encargadoId=         GET /gestion/areas/:id
@@ -52,6 +53,11 @@ export const buildGestionRouter = (auth: RequestHandler, service: IGestionServic
     "/gestion/staff/:id/miembro",
     guard,
     handle(200, "Vínculo con el miembro actualizado.", (req) => service.vincularMiembro(req.params.id, req.body)),
+  );
+  router.put(
+    "/gestion/usuarios/:id/staff",
+    guard,
+    handle(200, "Staff actualizado.", (req) => service.staffDeUsuario(req.params.id, req.body)),
   );
   router.post("/gestion/staff", guard, handle(201, "Miembro del staff creado.", (req) => service.createStaff(req.body)));
   router.patch(

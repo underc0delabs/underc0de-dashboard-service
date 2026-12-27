@@ -139,6 +139,7 @@ gestionCrud("staff", "gestion-staff", ["gestion-areas", "gestion-merchandising"]
 // Vínculo staff ↔ cuenta de la app: solo la página de staff (datos personales).
 allow("GET", "/gestion/staff/buscar-miembros", "gestion-staff");
 allow("PUT", "/gestion/staff/:n/miembro", "gestion-staff");
+allow("PUT", "/gestion/usuarios/:n/staff", "gestion-staff");
 gestionCrud("areas", "gestion-areas", ["gestion-staff"]);
 gestionCrud("empresas", "gestion-empresas");
 gestionCrud("tipos-donacion", "gestion-tipos-donacion");

@@ -40,6 +40,7 @@ const start = async () => {
     deleteArea: rec("deleteArea") as any,
     vincularMiembro: rec("vincularMiembro") as any,
     buscarMiembros: rec("buscarMiembros") as any,
+    staffDeUsuario: rec("staffDeUsuario") as any,
   };
   const app = express();
   app.use(express.json());
@@ -66,6 +67,7 @@ const ROUTES: Array<[string, string]> = [
   ["DELETE", "/gestion/staff/1"],
   ["GET", "/gestion/staff/buscar-miembros?q=ana"],
   ["PUT", "/gestion/staff/1/miembro"],
+  ["PUT", "/gestion/usuarios/1/staff"],
   ["GET", "/gestion/areas"],
   ["GET", "/gestion/areas/1"],
   ["POST", "/gestion/areas"],
@@ -127,6 +129,14 @@ test("/gestion/staff: el vínculo con la app solo con el permiso de staff; busca
     const v = await s.call("PUT", "/gestion/staff/4/miembro", "perms:gestion-staff", { usuarioId: 9 });
     assert.equal(v.status, 200);
     assert.deepEqual(v.body.result.args.slice(0, 2), ["4", { usuarioId: 9 }]);
+    // El checkbox "Staff" de Usuarios: solo con el permiso de staff (no alcanza con "usuarios").
+    for (const perm of ["usuarios", "gestion-areas", "gestion-merchandising"]) {
+      assert.equal((await s.call("PUT", "/gestion/usuarios/7/staff", `perms:${perm}`, { esStaff: true })).status, 403);
+    }
+    const m = await s.call("PUT", "/gestion/usuarios/7/staff", "perms:gestion-staff", { esStaff: true });
+    assert.equal(m.status, 200);
+    assert.deepEqual(m.body.result.args.slice(0, 2), ["7", { esStaff: true }]);
+    assert.equal((await s.call("PUT", "/gestion/usuarios/abc/staff", "perms:gestion-staff", { esStaff: true })).status, 403);
     // Variantes raras de la ruta no pasan la tabla de permisos.
     assert.equal((await s.call("PUT", "/gestion/staff/abc/miembro", "perms:gestion-staff", { usuarioId: 9 })).status, 403);
   } finally {

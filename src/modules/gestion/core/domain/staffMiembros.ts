@@ -110,6 +110,31 @@ export const sugerir = (staff: StaffParaSugerir, candidatas: CandidataMiembro[])
 
 const badInput = (msg: string) => new CodedError(ERROR_CODES.GES_INVALID_INPUT, msg, 400);
 
+/** Body de PUT /gestion/usuarios/:id/staff: { esStaff: true | false }. */
+export const parseEsStaff = (body: unknown): boolean => {
+  const v = body && typeof body === "object" ? (body as { esStaff?: unknown }).esStaff : undefined;
+  if (typeof v !== "boolean") throw badInput("Falta esStaff (true o false).");
+  return v;
+};
+
+/** Integrante del staff sin cuenta vinculada (uso interno del servidor). */
+export type StaffSinCuenta = { id: number; nombreApellido: string | null; telefono: string | null; email: string | null };
+
+/**
+ * Al marcar una cuenta como staff desde Usuarios: la persona del staff (todavía sin cuenta) que es
+ * esa misma persona, para vincularla en vez de crear un duplicado. Primero por teléfono o email; si
+ * no hay, por nombre completo. Solo si hay exactamente una: con dos o más no se adivina (null).
+ */
+export const staffParaCuenta = (cuenta: CandidataMiembro, staff: StaffSinCuenta[]): number | null => {
+  const tel = phoneKey(cuenta.phone);
+  const mail = emailKey(cuenta.email);
+  const nom = nameKey(fullName(cuenta));
+  const unico = (ids: number[]) => (ids.length === 1 ? ids[0] : null);
+  const fuertes = staff.filter((s) => (tel && phoneKey(s.telefono) === tel) || (mail && emailKey(s.email) === mail));
+  if (fuertes.length) return unico(fuertes.map((s) => s.id));
+  return nom ? unico(staff.filter((s) => nameKey(s.nombreApellido) === nom).map((s) => s.id)) : null;
+};
+
 /** Body de PUT /gestion/staff/:id/miembro: { usuarioId: id | null }. null desvincula. */
 export const parseVinculo = (body: unknown): number | null => {
   if (!body || typeof body !== "object" || !("usuarioId" in body)) {
